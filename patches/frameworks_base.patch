@@ -1,0 +1,97 @@
+diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
+index f94ff44039c9..275e0c30ac22 100644
+--- a/services/core/java/com/android/server/audio/AudioService.java
++++ b/services/core/java/com/android/server/audio/AudioService.java
+@@ -14669,8 +14669,11 @@ public class AudioService extends IAudioService.Stub
+ 
+     @GuardedBy("mHdmiClientLock")
+     private void updateHdmiCecSinkLocked(boolean hdmiCecSink) {
++        mHdmiCecSinkLast = hdmiCecSink;
+         if (!hasDeviceVolumeBehavior(AudioSystem.DEVICE_OUT_HDMI)) {
+-            if (hdmiCecSink) {
++            // franklin: a playback device only hands volume to the TV (full volume on HDMI) while
++            // HDMI-CEC volume control is enabled; otherwise it applies its own software volume.
++            if (hdmiCecSink && (mHdmiPlaybackClient == null || mHdmiCecVolumeControlEnabled)) {
+                 if (DEBUG_VOL) {
+                     Slog.d(TAG, "CEC sink: setting HDMI as full vol device");
+                 }
+@@ -14714,6 +14717,10 @@ public class AudioService extends IAudioService.Stub
+                 if (mHdmiManager == null) return;
+                 mHdmiCecVolumeControlEnabled =
+                         hdmiCecVolumeControl == HdmiControlManager.VOLUME_CONTROL_ENABLED;
++                // franklin: HDMI volume behaviour depends on this setting (updateHdmiCecSinkLocked)
++                if (mHdmiPlaybackClient != null) {
++                    updateHdmiCecSinkLocked(mHdmiCecSinkLast);
++                }
+             }
+         }
+     };
+@@ -14751,6 +14758,9 @@ public class AudioService extends IAudioService.Stub
+     // True when volume control over HDMI CEC is used when CEC is enabled (meaningless otherwise)
+     @GuardedBy("mHdmiClientLock")
+     private boolean mHdmiCecVolumeControlEnabled;
++    // franklin: last value passed to updateHdmiCecSinkLocked()
++    @GuardedBy("mHdmiClientLock")
++    private boolean mHdmiCecSinkLast;
+ 
+     private MyHdmiControlStatusChangeListenerCallback mHdmiControlStatusChangeListenerCallback =
+             new MyHdmiControlStatusChangeListenerCallback();
+diff --git a/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java b/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java
+index 31fae269b0f6..26a0f73aef7c 100644
+--- a/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java
++++ b/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java
+@@ -302,14 +302,11 @@ public class HdmiCecLocalDevicePlayback extends HdmiCecLocalDeviceSource {
+             invokeStandbyCompletedCallback(callback);
+             return;
+         }
+-        boolean wasActiveSource = isActiveSource();
+         // Invalidate the internal active source record when going to standby
+         mService.setActiveSource(Constants.ADDR_INVALID, Constants.INVALID_PHYSICAL_ADDRESS,
+                 "HdmiCecLocalDevicePlayback#onStandby()");
+-        if (!wasActiveSource) {
+-            invokeStandbyCompletedCallback(callback);
+-            return;
+-        }
++        // franklin: single-source box - always turn the TV off on screen-off, even if
++        // active source was never claimed (LOS 18.1 PATCHES 12b: no !wasActiveSource gate).
+         SendMessageCallback sendMessageCallback = new SendMessageCallback() {
+             @Override
+             public void onSendCompleted(int error) {
+@@ -377,7 +374,10 @@ public class HdmiCecLocalDevicePlayback extends HdmiCecLocalDeviceSource {
+     @Override
+     @ServiceThreadOnly
+     protected void onInitializeCecComplete(int initiatedBy) {
+-        if (initiatedBy != HdmiControlService.INITIATED_BY_SCREEN_ON) {
++        // franklin: also claim the TV after a cold boot, not only on screen-on
++        if (initiatedBy != HdmiControlService.INITIATED_BY_SCREEN_ON
++                && initiatedBy != HdmiControlService.INITIATED_BY_BOOT_UP
++                && initiatedBy != HdmiControlService.INITIATED_BY_WAKE_UP_MESSAGE) {
+             return;
+         }
+         @HdmiControlManager.PowerControlMode
+diff --git a/services/core/java/com/android/server/hdmi/HdmiControlService.java b/services/core/java/com/android/server/hdmi/HdmiControlService.java
+index 2841e956c4f9..c07abc0a1d53 100644
+--- a/services/core/java/com/android/server/hdmi/HdmiControlService.java
++++ b/services/core/java/com/android/server/hdmi/HdmiControlService.java
+@@ -1340,15 +1340,17 @@ public class HdmiControlService extends SystemService {
+                 break;
+             case INITIATED_BY_SCREEN_ON:
+                 reason = HdmiControlManager.CONTROL_STATE_CHANGED_REASON_WAKEUP;
+-                final List<HdmiCecLocalDevice> devices = getAllCecLocalDevices();
+-                for (HdmiCecLocalDevice device : devices) {
+-                    device.onInitializeCecComplete(initiatedBy);
+-                }
+                 break;
+             case INITIATED_BY_WAKE_UP_MESSAGE:
+                 reason = HdmiControlManager.CONTROL_STATE_CHANGED_REASON_WAKEUP;
+                 break;
+         }
++        // franklin: single-source TV box - notify local devices on EVERY init completion
++        // (boot / screen-on / CEC wake) so playback can claim the TV (LOS 18.1 PATCHES 12b).
++        final List<HdmiCecLocalDevice> devices = getAllCecLocalDevices();
++        for (HdmiCecLocalDevice device : devices) {
++            device.onInitializeCecComplete(initiatedBy);
++        }
+         if (reason != -1) {
+             invokeVendorCommandListenersOnControlStateChanged(true, reason);
+             announceHdmiControlStatusChange(HDMI_CEC_CONTROL_ENABLED);

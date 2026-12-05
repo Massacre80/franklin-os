@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+// franklin: vendor-only replacements for two AOSP 17 system-only libraries that the
+// LineageOS g12 audio blob libamlaudiohal@7.0.so (needed by audio.primary.amlogic) links against.
+// Output names match the blob DT_NEEDED entries. Blob imports (llvm-nm -D -u):
+//   av-types-aidl-cpp:              vtable for android::media::MicrophoneInfoFw
+//   libaudioclient_aidl_conversion: android::legacy2aidl_audio_microphone_characteristic_t_MicrophoneInfoFw
+
+filegroup {
+    name: "franklin_microphoneinfofw_aidl",
+    srcs: ["aidl/android/media/MicrophoneInfoFw.aidl"],
+    path: "aidl",
+}
+
+cc_library_shared {
+    name: "libfranklin_av_types_aidl_cpp_vendor",
+    stem: "av-types-aidl-cpp",
+    vendor: true,
+    srcs: [":franklin_microphoneinfofw_aidl"],
+    aidl: {
+        local_include_dirs: ["aidl"],
+        include_dirs: ["system/hardware/interfaces/media/aidl_api/android.media.audio.common.types/5"],
+        export_aidl_headers: true,
+    },
+    shared_libs: [
+        "android.media.audio.common.types-V5-cpp",
+        "libbinder",
+        "libutils",
+    ],
+    export_shared_lib_headers: ["android.media.audio.common.types-V5-cpp"],
+}
+
+cc_library_shared {
+    name: "libfranklin_audioclient_aidl_conversion_vendor",
+    stem: "libaudioclient_aidl_conversion",
+    vendor: true,
+    srcs: ["MicrophoneInfoFwConversion.cpp"],
+    shared_libs: [
+        "android.media.audio.common.types-V5-cpp",
+        "libfranklin_av_types_aidl_cpp_vendor",
+        "libbase",
+        "libbinder",
+        "liblog",
+        "libstagefright_foundation",
+        "libutils",
+    ],
+    static_libs: ["libaudio_aidl_conversion_common_cpp"],
+    header_libs: [
+        "libaudio_aidl_conversion_common_util_cpp",
+        "libaudio_system_headers",
+    ],
+}

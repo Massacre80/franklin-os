@@ -1,0 +1,11 @@
+// franklin: status LED input feedback (see led_feedback.c and PATCHES_A17.md)
+cc_binary {
+    name: "franklin_led_feedback",
+    vendor: true,
+    srcs: ["led_feedback.c"],
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+    init_rc: ["franklin_led_feedback.rc"],
+}

@@ -1,0 +1,35 @@
+# Jio JHSD200 franklin board init (imported by g12-common init.amlogic.rc).
+# NOTE: unlike dopinder, the factory partition is NOT mounted (nothing here may write stock partitions).
+
+on boot
+    # LEDs (both active-low GPIO LEDs, see DTS): green sys_led solid while running,
+    # remote_led (reads RED when solid) off. sys_led must not keep a blinking trigger (18.1 PATCHES 13).
+    write /sys/class/leds/sys_led/trigger none
+    write /sys/class/leds/sys_led/brightness 255
+    # remote_led: no kernel trigger (DT default rc_feedback covers IR only); franklin_led_feedback
+    # pulses it on any input (IR + Bluetooth remotes, keyboards, mice) and runs as system.
+    write /sys/class/leds/remote_led/trigger none
+    write /sys/class/leds/remote_led/brightness 0
+    chown system system /sys/class/leds/remote_led/brightness
+
+    # Shallow TV standby: this board has no working suspend-to-RAM wake source
+    # (18.1 PATCHES 12) - keep the SoC out of deep suspend. Screen-off/CEC standby still works.
+    write /sys/power/wake_lock franklin_tv_standby
+
+# Awake/asleep status LEDs. DisplayPowerController publishes the display state in
+# debug.tracing.screen_state on every change (android.view.Display: 1 off, 2 on, 3/4 doze).
+on property:debug.tracing.screen_state=2
+    write /sys/class/leds/sys_led/brightness 255
+    write /sys/class/leds/remote_led/brightness 0
+
+on property:debug.tracing.screen_state=1
+    write /sys/class/leds/sys_led/brightness 0
+    write /sys/class/leds/remote_led/brightness 255
+
+on property:debug.tracing.screen_state=3
+    write /sys/class/leds/sys_led/brightness 0
+    write /sys/class/leds/remote_led/brightness 255
+
+on property:debug.tracing.screen_state=4
+    write /sys/class/leds/sys_led/brightness 0
+    write /sys/class/leds/remote_led/brightness 255

@@ -1,0 +1,5 @@
+uboot_runtime_franklin.dtb: the FDT Jio U-Boot actually hands a kernel on this box (TWRP /sys/firmware/fdt,
+2026-12-04): stored _aml_dtb (reserved) + U-Boot runtime fixups (memreserve, /chosen, memory reg, secmon
+64 MiB, ramoops 0x9000000) + stock dtbo overlay. Used by verify_a17.sh to execute the packed boot kernel
+in Unicorn (emu_loader.py) exactly as U-Boot enters it.
+test_host.c: host build of merge.c for quick checks.

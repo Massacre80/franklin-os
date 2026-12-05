@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- HDMI-CEC volume control default: disabled. The box applies its own volume on HDMI
+         (AudioService franklin patch: HDMI is full-volume only while CEC volume control is on).
+         Users with a TV that honours CEC volume keys can enable it in Settings > HDMI-CEC. -->
+    <bool name="config_cecVolumeControlModeEnabled_default">false</bool>
+    <bool name="config_cecVolumeControlModeDisabled_default">true</bool>
+</resources>

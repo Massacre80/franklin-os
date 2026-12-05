@@ -1,0 +1,14 @@
+# franklin status LED input feedback daemon (vendor)
+type franklin_led_feedback, domain;
+type franklin_led_feedback_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(franklin_led_feedback)
+
+# read input events, follow input device hotplug
+allow franklin_led_feedback input_device:dir { r_dir_perms watch };
+allow franklin_led_feedback input_device:chr_file r_file_perms;
+
+# remote_led brightness (/sys/class/leds/* -> /sys/devices/platform/gpioleds/leds/*)
+allow franklin_led_feedback sysfs_leds:dir r_dir_perms;
+allow franklin_led_feedback sysfs_leds:lnk_file read;
+allow franklin_led_feedback sysfs_leds:file rw_file_perms;
+# debug.tracing.screen_state: debug_prop is readable by every domain (system/sepolicy private/domain.te)

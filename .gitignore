@@ -1,0 +1,16 @@
+# macOS / editor junk
+.DS_Store
+._*
+*.swp
+*~
+
+# Temporary backups and build outputs
+*.bak
+*.bak_*
+*.gapps_disabled
+*.log
+*.img
+!device/jio/franklin/prebuilt/kernel/*
+*.zip
+__pycache__/
+*.pyc

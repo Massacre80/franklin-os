@@ -1,0 +1,40 @@
+diff --git a/BoardConfigAmlogic.mk b/BoardConfigAmlogic.mk
+index 0bc9ae7..f6085aa 100644
+--- a/BoardConfigAmlogic.mk
++++ b/BoardConfigAmlogic.mk
+@@ -112,7 +112,7 @@ TARGET_USERIMAGES_USE_EXT4 := true
+ TARGET_USERIMAGES_USE_F2FS := true
+ 
+ ifeq ($(PRODUCT_USE_DYNAMIC_PARTITIONS), true)
+-include vendor/lineage/config/BoardConfigReservedSize.mk
++-include vendor/lineage/config/BoardConfigReservedSize.mk  # franklin/AOSP: absent, reserves set in BoardConfig.mk
+ endif
+ 
+ ifeq ($(WITH_GMS),true)
+diff --git a/amlogic.mk b/amlogic.mk
+index cbe32cb..5dd25a6 100644
+--- a/amlogic.mk
++++ b/amlogic.mk
+@@ -117,8 +117,7 @@ endif
+ 
+ ## Overlays
+ PRODUCT_PACKAGES += \
+-    FrameworksOverlayAmlogic \
+-    LineageSDKOverlayAmlogic
++    FrameworksOverlayAmlogic
+ 
+ ifneq ($(PRODUCT_IS_ATV),true)
+ PRODUCT_PACKAGES += \
+diff --git a/vendor.prop b/vendor.prop
+index e375e11..3c08abb 100644
+--- a/vendor.prop
++++ b/vendor.prop
+@@ -25,7 +25,7 @@ ro.media.maxmem=629145600
+ ro.vendor.platform.support.dolby=true
+ 
+ ## Platform
+-ro.vendor.platform.is.tv=0
++# franklin: ro.vendor.platform.is.tv set to 1 in device/jio/franklin/vendor.prop (stock JHSD200 value; 18.1 PATCHES 7b)
+ vendor.sys.pq.supports=false
+ 
+ # Recovery

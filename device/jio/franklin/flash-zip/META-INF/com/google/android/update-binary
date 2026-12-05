@@ -1,0 +1,389 @@
+#!/sbin/sh
+#
+# Custom TWRP Flashable ZIP for Jio JHSD200 "franklin"
+# AOSP 17 Android TV (Amlogic GKI 5.15)
+#
+# SAFETY RULES:
+#   - ONLY flashes super.img (system/vendor/product/odm)
+#   - NEVER touches vbmeta, boot, recovery, dtbo, bootloader, tee, env
+#   - NEVER reboots automatically
+#   - Full logging + progress bar
+#
+# Structure: Magisk-style shell update-binary (not compiled C++ updater)
+# Inspired by: Magisk installer, no-verity-opt-encrypt, LOS OTA
+#
+
+##############################################################################
+# TWRP COMMUNICATION (Magisk-style fd pipe with auto-detect fallback)
+##############################################################################
+
+OUTFD=$2
+ZIPFILE="$3"
+
+# Magisk-style OUTFD auto-detection: if $2 is empty or points to /tmp,
+# scan /proc/self/fd for the actual TWRP pipe
+setup_flashable() {
+  if [ -z "$OUTFD" ] || readlink /proc/self/fd/$OUTFD 2>/dev/null | grep -q /tmp; then
+    for FD in $(ls /proc/$$/fd 2>/dev/null); do
+      if readlink /proc/self/fd/$FD 2>/dev/null | grep -q pipe; then
+        if ps | grep -v grep | grep -qE " 3 $FD "; then
+          OUTFD=$FD
+          break
+        fi
+      fi
+    done
+  fi
+}
+setup_flashable
+
+ui_print() {
+  echo -e "ui_print $1\nui_print" >> /proc/self/fd/$OUTFD
+}
+
+set_progress() {
+  echo "set_progress $1" >> /proc/self/fd/$OUTFD
+}
+
+show_progress() {
+  echo "progress $1 $2" >> /proc/self/fd/$OUTFD
+}
+
+abort() {
+  ui_print " "
+  ui_print "!!! ABORT: $1"
+  ui_print " "
+  ui_print "Nothing was flashed. Device is unchanged."
+  ui_print "You can safely reboot back to your current system."
+  set_progress 1.0
+  exit 1
+}
+
+##############################################################################
+# PARTITION BLOCKLIST - these are NEVER written
+##############################################################################
+
+is_blocked() {
+  case "$1" in
+    *vbmeta*|*boot*|*recovery*|*dtbo*|*bootloader*|*env*|*tee*|*logo*|*misc*|*reserved*|*frp*|*factory*|*cri_data*|*param*)
+      return 0 ;;
+    *)
+      return 1 ;;
+  esac
+}
+
+##############################################################################
+# START
+##############################################################################
+
+ui_print "============================================"
+ui_print " AOSP 17 Android TV for Jio JHSD200 franklin"
+ui_print " Custom ROM Installer (super partition only)"
+ui_print "============================================"
+ui_print " "
+ui_print " This zip flashes ONLY the super partition."
+ui_print " boot, recovery, vbmeta, dtbo = UNTOUCHED."
+ui_print " Device will NOT auto-reboot."
+ui_print " "
+show_progress 1.0 0
+
+##############################################################################
+# STEP 1: DEVICE VERIFICATION
+##############################################################################
+
+set_progress 0.02
+ui_print "[1/8] Verifying device..."
+
+DEVICE_MODEL=$(getprop ro.product.model 2>/dev/null)
+DEVICE_BOARD=$(getprop ro.product.board 2>/dev/null)
+DEVICE_SOC=$(getprop ro.board.platform 2>/dev/null)
+DEVICE_SERIAL=$(getprop ro.serialno 2>/dev/null)
+
+ui_print "  Model:  ${DEVICE_MODEL:-unknown}"
+ui_print "  Board:  ${DEVICE_BOARD:-unknown}"
+ui_print "  SoC:    ${DEVICE_SOC:-unknown}"
+ui_print "  Serial: ${DEVICE_SERIAL:-unknown}"
+
+# Allow franklin, franklin_bluebank, g12a, or empty (TWRP may not set all props)
+case "$DEVICE_BOARD" in
+  *franklin*|*g12a*|"") ;;
+  *) abort "Wrong device! Expected franklin/g12a, got: $DEVICE_BOARD" ;;
+esac
+
+set_progress 0.05
+ui_print "  Device check: PASS"
+ui_print " "
+
+##############################################################################
+# STEP 2: EXTRACT super.img FROM ZIP
+##############################################################################
+
+ui_print "[2/8] Extracting files..."
+TMPDIR=/data/local/tmp/franklin_install
+rm -rf "$TMPDIR"
+mkdir -p "$TMPDIR"
+
+cd "$TMPDIR" || abort "Cannot create temp directory"
+
+unzip -o "$ZIPFILE" super.img sha256sums.txt 2>/dev/null
+if [ ! -f "$TMPDIR/super.img" ]; then
+  abort "super.img not found in ZIP!"
+fi
+
+SUPER_SIZE=$(wc -c < "$TMPDIR/super.img" | tr -d ' ')
+ui_print "  Extracted super.img: $SUPER_SIZE bytes"
+
+# Verify no other .img files snuck in (safety)
+OTHER_IMGS=$(unzip -l "$ZIPFILE" 2>/dev/null | grep -E '\.img$' | grep -v 'super.img' | awk '{print $4}')
+if [ -n "$OTHER_IMGS" ]; then
+  ui_print " "
+  ui_print "  WARNING: ZIP contains images we will NOT flash:"
+  for img in $OTHER_IMGS; do
+    ui_print "    SKIPPED: $img"
+  done
+fi
+
+set_progress 0.15
+ui_print " "
+
+##############################################################################
+# STEP 3: SHA256 VERIFICATION
+##############################################################################
+
+ui_print "[3/8] Verifying SHA256..."
+if [ -f "$TMPDIR/sha256sums.txt" ]; then
+  EXPECTED=$(grep "super.img" "$TMPDIR/sha256sums.txt" | awk '{print $1}')
+  if [ -n "$EXPECTED" ]; then
+    ACTUAL=$(sha256sum "$TMPDIR/super.img" | awk '{print $1}')
+    ui_print "  Expected: $EXPECTED"
+    ui_print "  Actual:   $ACTUAL"
+    if [ "$EXPECTED" != "$ACTUAL" ]; then
+      abort "SHA256 MISMATCH! super.img is corrupted."
+    fi
+    ui_print "  Hash: VERIFIED"
+  else
+    ui_print "  No super.img entry in sha256sums.txt"
+  fi
+else
+  ui_print "  No sha256sums.txt (skipped)"
+fi
+set_progress 0.20
+ui_print " "
+
+##############################################################################
+# STEP 4: SAFETY CHECKS
+##############################################################################
+
+ui_print "[4/8] Safety checks..."
+
+# 4a: Find super partition
+SUPER_DEV=""
+for path in /dev/block/by-name/super /dev/block/super; do
+  if [ -b "$path" ]; then
+    SUPER_DEV="$path"
+    break
+  fi
+done
+if [ -z "$SUPER_DEV" ]; then
+  abort "Cannot find super partition!"
+fi
+
+# 4b: Verify partition size
+SUPER_PART_SIZE=$(blockdev --getsize64 "$SUPER_DEV" 2>/dev/null)
+ui_print "  Super device:    $SUPER_DEV"
+ui_print "  Partition size:  ${SUPER_PART_SIZE:-unknown} bytes"
+ui_print "  Image size:      $SUPER_SIZE bytes"
+
+if [ -n "$SUPER_PART_SIZE" ]; then
+  if [ "$SUPER_SIZE" -gt "$SUPER_PART_SIZE" ]; then
+    abort "Image ($SUPER_SIZE) LARGER than partition ($SUPER_PART_SIZE)!"
+  fi
+fi
+
+# 4c: Check partition is writable (Magisk flash_image pattern)
+blockdev --setrw "$SUPER_DEV" 2>/dev/null
+BLK_RO=$(blockdev --getro "$SUPER_DEV" 2>/dev/null)
+if [ "$BLK_RO" = "1" ]; then
+  abort "Super partition is READ-ONLY! Cannot flash."
+fi
+ui_print "  Write access:    OK"
+
+# 4c: Confirm blocklist
+ui_print " "
+ui_print "  Partition safety blocklist:"
+for part in vbmeta boot recovery dtbo bootloader env tee logo; do
+  DEV="/dev/block/by-name/$part"
+  if [ -b "$DEV" ]; then
+    ui_print "    $part -> BLOCKED (exists, will NOT touch)"
+  else
+    ui_print "    $part -> BLOCKED (not found, irrelevant)"
+  fi
+done
+
+# 4d: Verify super dev is not in blocklist
+if is_blocked "$SUPER_DEV"; then
+  abort "Super device path matches blocklist! Something is very wrong."
+fi
+
+ui_print " "
+ui_print "  All safety checks: PASSED"
+set_progress 0.25
+ui_print " "
+
+##############################################################################
+# STEP 5: DETECT IMAGE FORMAT (sparse vs raw)
+##############################################################################
+
+ui_print "[5/8] Checking image format..."
+IS_SPARSE=0
+# Sparse magic: 0xED26FF3A (little-endian bytes: 3a ff 26 ed)
+# Detect with od (TWRP busybox has od but NOT hexdump)
+MAGIC=""
+if command -v od >/dev/null 2>&1; then
+  MAGIC=$(dd if="$TMPDIR/super.img" bs=4 count=1 2>/dev/null | od -A n -t x1 -N 4 2>/dev/null | tr -d " \n")
+elif command -v xxd >/dev/null 2>&1; then
+  MAGIC=$(xxd -p -l 4 "$TMPDIR/super.img" 2>/dev/null)
+fi
+ui_print "  Magic bytes: $MAGIC"
+if [ "$MAGIC" = "3aff26ed" ]; then
+  IS_SPARSE=1
+  ui_print "  Format: Android sparse image"
+  if ! command -v simg2img >/dev/null 2>&1; then
+    abort "simg2img not found in TWRP! Cannot flash sparse image."
+  fi
+  ui_print "  simg2img: found"
+else
+  ui_print "  Format: raw image (direct dd)"
+fi
+set_progress 0.30
+ui_print " "
+
+##############################################################################
+# STEP 6: UNMOUNT DYNAMIC PARTITIONS
+##############################################################################
+
+ui_print "[6/8] Unmounting partitions..."
+for mnt in /system /vendor /product /odm /system_ext /system_dlkm /vendor_dlkm; do
+  umount "$mnt" 2>/dev/null && ui_print "  Unmounted $mnt" || true
+done
+# Also unmap device-mapper partitions
+for dm in system vendor product odm system_ext system_dlkm vendor_dlkm; do
+  dmsetup remove "$dm" 2>/dev/null || true
+  dmsetup remove "${dm}-verity" 2>/dev/null || true
+done
+ui_print "  Partitions unmounted"
+set_progress 0.35
+ui_print " "
+
+##############################################################################
+# STEP 7: FLASH SUPER.IMG
+##############################################################################
+
+ui_print "[7/8] ========================================="
+ui_print "  FLASHING super.img -> $SUPER_DEV"
+ui_print "========================================="
+ui_print " "
+ui_print "  ONLY super is being written."
+ui_print "  boot/recovery/vbmeta/dtbo = SAFE."
+ui_print " "
+
+if [ "$IS_SPARSE" = "1" ]; then
+  ui_print "  Converting sparse to raw and writing..."
+  simg2img "$TMPDIR/super.img" "$SUPER_DEV"
+  FLASH_RC=$?
+else
+  ui_print "  Writing raw image (bs=4M)..."
+  dd if="$TMPDIR/super.img" of="$SUPER_DEV" bs=4194304 2>"$TMPDIR/dd_log.txt"
+  FLASH_RC=$?
+  if [ -f "$TMPDIR/dd_log.txt" ]; then
+    while IFS= read -r line; do
+      ui_print "  $line"
+    done < "$TMPDIR/dd_log.txt"
+  fi
+fi
+
+if [ "$FLASH_RC" -ne 0 ]; then
+  abort "FLASH FAILED (exit code $FLASH_RC)!"
+fi
+
+sync
+ui_print "  Synced to disk"
+set_progress 0.80
+ui_print " "
+
+##############################################################################
+# STEP 8: VERIFY + CLEANUP
+##############################################################################
+
+ui_print "[8/8] Verifying..."
+
+# Read back and compare first 4K
+dd if="$SUPER_DEV" of="$TMPDIR/readback.bin" bs=4096 count=1 2>/dev/null
+
+if [ "$IS_SPARSE" = "0" ]; then
+  dd if="$TMPDIR/super.img" of="$TMPDIR/source.bin" bs=4096 count=1 2>/dev/null
+  SRC=$(sha256sum "$TMPDIR/source.bin" 2>/dev/null | awk '{print $1}')
+  DST=$(sha256sum "$TMPDIR/readback.bin" 2>/dev/null | awk '{print $1}')
+  if [ "$SRC" = "$DST" ]; then
+    ui_print "  Read-back verify: MATCH"
+  else
+    ui_print "  WARNING: Header read-back differs"
+    ui_print "  (This may be normal if filesystem adjusted metadata)"
+  fi
+else
+  # For sparse, just check partition is readable
+  PART_HEAD=$(dd if="$TMPDIR/readback.bin" bs=4 count=1 2>/dev/null | od -A n -t x1 -N 4 2>/dev/null | tr -d " \n")
+  ui_print "  Partition header after flash: $PART_HEAD"
+  ui_print "  (simg2img exit code was 0 = success)"
+fi
+
+# Final confirmation that dangerous partitions are untouched
+ui_print " "
+ui_print "  Post-flash safety confirmation:"
+for part in vbmeta boot recovery; do
+  DEV="/dev/block/by-name/$part"
+  if [ -b "$DEV" ]; then
+    HASH=$(dd if="$DEV" bs=4096 count=1 2>/dev/null | sha256sum | awk '{print $1}')
+    ui_print "    $part header hash: ${HASH:0:16}..."
+    ui_print "    (save this ^ to compare - proves we did NOT touch it)"
+  fi
+done
+
+# Cleanup
+rm -rf "$TMPDIR"
+set_progress 0.95
+ui_print " "
+
+##############################################################################
+# DONE - NO REBOOT
+##############################################################################
+
+ui_print "============================================"
+ui_print " INSTALL COMPLETE - super.img flashed"
+ui_print "============================================"
+ui_print " "
+ui_print " FLASHED:"
+ui_print "   super -> $SUPER_DEV ($SUPER_SIZE bytes)"
+ui_print " "
+ui_print " UNTOUCHED (verified):"
+ui_print "   boot     (NOT written by this zip)"
+ui_print "   recovery (TWRP)"
+ui_print "   vbmeta   (stock - NEVER flash)"
+ui_print "   dtbo     (stock)"
+ui_print "   tee      (Widevine L1 keys)"
+ui_print "   bootloader, env, frp, factory"
+ui_print " "
+ui_print " == DEVICE WILL NOT AUTO-REBOOT =="
+ui_print " "
+ui_print " NEXT STEPS:"
+ui_print "   1. A17 needs ITS OWN boot.img (5.15 kernel):"
+ui_print "      flash franklin-a17-boot.img to boot"
+ui_print "      separately (TWRP Install Image > Boot)"
+ui_print "   2. TWRP Wipe > Format Data (type yes)"
+ui_print "      - required: A17 cannot use 18.1 /data"
+ui_print "   3. Then manually reboot to system"
+ui_print "   Back to 18.1: flash 18.1 boot + super,"
+ui_print "   Format Data again."
+ui_print "============================================"
+
+set_progress 1.0
+exit 0

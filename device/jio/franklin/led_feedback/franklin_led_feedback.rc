@@ -1,0 +1,7 @@
+# Pulses remote_led on remote/keyboard/mouse input while the screen is on.
+# The awake/asleep LED state itself is set by init.amlogic.target.rc.
+service franklin_led_feedback /vendor/bin/franklin_led_feedback
+    class main
+    user system
+    group system input
+    capabilities

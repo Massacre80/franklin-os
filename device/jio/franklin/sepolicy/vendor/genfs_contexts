@@ -1,0 +1,2 @@
+# gpio-leds device (DT node "gpioleds"): the files behind the /sys/class/leds symlinks
+genfscon sysfs /devices/platform/gpioleds/leds u:object_r:sysfs_leds:s0

@@ -1,0 +1,14 @@
+## franklin (JHSD200) kernel config deltas, merged last.
+##
+## U-Boot (Jio, env loadaddr=0x3080000) reads boot.img to 0x3080000 and inflates the
+## Image.gz kernel to 0x1080000, so the uncompressed Image must end below 0x3080800
+## (<= 33,556,480 bytes) or bootm aborts with "image overwritten - must RESET" and the
+## box loops on the logo. The full GKI+Amlogic Image is 33,765,384 bytes.
+## KALLSYMS_ALL adds every data symbol to kallsyms (63% of 173k symbols, ~1.8 MiB);
+## function symbols (backtraces, ftrace, kprobes, BPF, perfetto) are unaffected.
+## The vendor sm1 sabrina config clears it for the same reason.
+# CONFIG_KALLSYMS_ALL is not set
+## user_fault.ko is a debug-only module (prints PFNs on userspace faults). As a module it
+## can only build with KALLSYMS_ALL (its non-KALLSYMS_ALL path uses the unexported init_mm).
+## Nothing depends on it.
+# CONFIG_AMLOGIC_USER_FAULT is not set

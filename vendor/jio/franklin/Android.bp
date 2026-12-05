@@ -1,0 +1,53 @@
+// Jio JHSD200 franklin: Mali-G31 r47p0 userspace, byte copy of LineageOS dopinder blob (same GPU,
+// same kernel gpu-modules r47p0). Module definitions copied from vendor/askey/dopinder/Android.bp.
+
+soong_namespace {
+    imports: ["vendor/amlogic/g12-common"],
+}
+
+cc_prebuilt_library_shared {
+    name: "libGLES_mali",
+    owner: "jio",
+    strip: {
+        none: true,
+    },
+    target: {
+        android_arm: {
+            srcs: [
+                "proprietary/vendor/lib/egl/libGLES_mali.so",
+            ],
+            shared_libs: [
+                "android.hardware.graphics.allocator-V2-ndk",
+                "libbinder_ndk",
+                "libnativewindow",
+                "libutils",
+                "android.hardware.graphics.mapper@4.0",
+                "libgralloctypes",
+                "libhidlbase",
+                "liblog",
+                "libcutils",
+                "libhardware",
+                "android.hardware.graphics.common-V7-ndk",
+                "libbase",
+                "libdmabufheap",
+                "libz",
+                "libc++",
+                "libc",
+                "libm",
+                "libdl",
+            ],
+        },
+    },
+    compile_multilib: "32",
+    relative_install_path: "egl",
+    prefer: true,
+    soc_specific: true,
+}
+
+install_symlink {
+    name: "vendor_lib_hw_vulkan_amlogic_so",
+    soc_specific: true,
+    installed_location: "lib/hw/vulkan.amlogic.so",
+    symlink_target: "/vendor/lib/egl/libGLES_mali.so",
+}
+

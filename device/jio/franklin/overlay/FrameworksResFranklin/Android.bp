@@ -1,0 +1,5 @@
+// franklin framework resource overlay (static, vendor)
+runtime_resource_overlay {
+    name: "FrameworksResOverlayFranklin",
+    vendor: true,
+}
