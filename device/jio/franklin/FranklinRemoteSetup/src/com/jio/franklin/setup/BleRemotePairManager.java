@@ -514,8 +514,7 @@ public class BleRemotePairManager {
         }
         try {
             mHidHost.setConnectionPolicy(device, BluetoothProfile.CONNECTION_POLICY_ALLOWED);
-            mHidHost.connect(device);
-            Log.i(TAG, "Requested HID_HOST connect for " + device.getAddress());
+            Log.i(TAG, "Requested HID_HOST connect via setConnectionPolicy for " + device.getAddress());
         } catch (Throwable t) {
             Log.e(TAG, "HID connect error", t);
         }
