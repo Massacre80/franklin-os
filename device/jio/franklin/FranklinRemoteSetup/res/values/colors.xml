@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_top">#090D16</color>
+    <color name="bg_bottom">#131B2E</color>
+    <color name="card_surface">#182235</color>
+    <color name="card_stroke">#293855</color>
+    <color name="pill_surface">#1E2A42</color>
+    <color name="accent_cyan">#38BDF8</color>
+    <color name="accent_indigo">#6366F1</color>
+    <color name="accent_green">#22C55E</color>
+    <color name="accent_amber">#F59E0B</color>
+    <color name="accent_red">#EF4444</color>
+    <color name="text_primary">#F8FAFC</color>
+    <color name="text_secondary">#94A3B8</color>
+    <color name="text_muted">#64748B</color>
+    <color name="btn_primary_bg">#2563EB</color>
+    <color name="btn_primary_focused">#38BDF8</color>
+    <color name="btn_secondary_bg">#1E293B</color>
+    <color name="btn_secondary_focused">#334155</color>
+    <color name="focus_ring">#F8FAFC</color>
+</resources>
