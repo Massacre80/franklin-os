@@ -53,17 +53,6 @@ PRODUCT_PACKAGES += \
     libGLES_mali \
     vendor_lib_hw_vulkan_amlogic_so
 
-## Lean TV: low-RAM friendly defaults for a 2 GB box
-PRODUCT_PACKAGES += \
-    android.hardware.health-service.example
-
-## Video decoder ucode: must match the 5.15 V4L2 decoder modules. The g12-common blob is a
-## 4.9-era ucode (VP9 ver 201602101) -> hardware decoder timeouts / no YouTube playback.
-## This is the media-modules tm2/G12A ucode (S905X2), version-matched to the 5.15 modules.
-## First entry wins over g12-common-vendor.mk (LOS PATCHES 22 pattern).
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/firmware/video_ucode.bin:$(TARGET_COPY_OUT_VENDOR)/lib/firmware/video/video_ucode.bin
-
 ## Common G12 platform
 $(call inherit-product, device/amlogic/g12-common/g12.mk)
 
@@ -75,8 +64,3 @@ PRODUCT_PACKAGES += \
 ## Debug only: ALSA mixer inspection on userdebug
 PRODUCT_PACKAGES_DEBUG += \
     tinymix.vendor
-
-## Boot-time display fix hook (lean base: GApps companions removed, Phase 0).
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/init/init.franklin.bootfix.rc:$(TARGET_COPY_OUT_PRODUCT)/etc/init/init.franklin.bootfix.rc
-    

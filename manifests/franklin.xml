@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- JHSD200 franklin: Amlogic G12A pieces for AOSP android-17.0.0_r2.
+     Paths/branches copied from LineageOS lineage-24.0 lineage.dependencies + TheMuppets muppets.xml (verified 2026-12-03). -->
+<manifest>
+  <remote name="github" fetch="https://github.com/" />
+  <!-- device / tools -->
+  <project path="device/amlogic/common"              name="LineageOS/android_device_amlogic_common"              remote="github" revision="lineage-24.0" />
+  <project path="device/amlogic/g12-common"          name="LineageOS/android_device_amlogic_g12-common"          remote="github" revision="lineage-24.0" />
+  <project path="device/amlogic/sepolicy"            name="LineageOS/android_device_amlogic_sepolicy"            remote="github" revision="lineage-24.0" />
+  <project path="device/askey/dopinder"              name="LineageOS/android_device_askey_dopinder"              remote="github" revision="lineage-24.0" />
+  <project path="hardware/amlogic/tools/dtbtool"     name="LineageOS/android_hardware_amlogic_tools_dtbtool"     remote="github" revision="lineage-24.0" />
+  <project path="hardware/amlogic/tools/imagepacker" name="LineageOS/android_hardware_amlogic_tools_imagepacker" remote="github" revision="lineage-24.0" />
+  <project path="hardware/amlogic/tools/respacker"   name="LineageOS/android_hardware_amlogic_tools_respacker"   remote="github" revision="lineage-24.0" />
+  <project path="hardware/realtek"                   name="LineageOS/android_hardware_realtek"                   remote="github" revision="lineage-24.0" />
+  <!-- kernel 5.15 (Amlogic GKI) -->
+  <project path="kernel/platform/kernel-5.15/vendor/amlogic/kernel"                name="LineageOS/android_kernel_amlogic_kernel-5.15"           remote="github" revision="lineage-24.0" />
+  <project path="kernel/platform/kernel-5.15/vendor/amlogic/common_drivers"        name="LineageOS/android_kernel_amlogic_common_drivers"        remote="github" revision="lineage-24.0" />
+  <project path="kernel/platform/kernel-5.15/vendor/amlogic/gpu-modules"           name="LineageOS/android_kernel_amlogic_gpu-modules"           remote="github" revision="lineage-24.0" />
+  <project path="kernel/platform/kernel-5.15/vendor/amlogic/media-modules"         name="LineageOS/android_kernel_amlogic_media-modules"         remote="github" revision="lineage-24.0" />
+  <project path="kernel/platform/kernel-5.15/vendor/amlogic/realtek-drivers/8822cs" name="LineageOS/android_kernel_amlogic_realtek-drivers_8822cs" remote="github" revision="lineage-24.0" />
+  <project path="kernel/platform/kernel-5.15/vendor/askey/dopinder-build"          name="LineageOS/android_kernel_askey_dopinder-build"          remote="github" revision="lineage-24.0" />
+  <!-- vendor blobs -->
+  <project path="vendor/amlogic/g12-common" name="TheMuppets/proprietary_vendor_amlogic_g12-common" remote="github" revision="lineage-24.0" clone-depth="1" />
+  <project path="vendor/askey/dopinder"     name="TheMuppets/proprietary_vendor_askey_dopinder"     remote="github" revision="lineage-24.0" clone-depth="1" />
+  <!-- power-libperfmgr (real powerhint.json Power HAL for g12-common) -->
+  <project path="hardware/google/pixel"              name="LineageOS/android_hardware_google_pixel"              remote="github" revision="lineage-24.0" clone-depth="1" />
+  <project path="hardware/lineage/interfaces"        name="LineageOS/android_hardware_lineage_interfaces"        remote="github" revision="lineage-24.0" clone-depth="1" />
+</manifest>

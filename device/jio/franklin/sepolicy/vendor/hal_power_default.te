@@ -1,0 +1,13 @@
+# franklin: LineageOS libperfmgr Power HAL permissions (drives powerhint.json)
+set_prop(hal_power_default, vendor_power_prop)
+get_prop(hal_power_default, vendor_power_prop)
+set_prop(vendor_init, vendor_power_prop)
+get_prop(vendor_init, vendor_power_prop)
+
+# CPU scaling_governor & uclamp (powerhint.json)
+allow hal_power_default sysfs_devices_system_cpu:file rw_file_perms;
+allow hal_power_default cgroup:dir r_dir_perms;
+allow hal_power_default cgroup:file rw_file_perms;
+
+# ThermalStateListener in power-libperfmgr
+hal_client_domain(hal_power_default, hal_thermal)

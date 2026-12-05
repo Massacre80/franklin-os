@@ -1,1 +1,5 @@
-/vendor/bin/franklin_led_feedback    u:object_r:franklin_led_feedback_exec:s0
+/vendor/bin/franklin_led_feedback                                    u:object_r:franklin_led_feedback_exec:s0
+/vendor/bin/hw/android\.hardware\.power-service\.lineage-libperfmgr  u:object_r:hal_power_default_exec:s0
+/vendor/bin/hw/android\.hardware\.health-service\.batteryless        u:object_r:hal_health_default_exec:s0
+/dev/block/by-name/odm_ext                                           u:object_r:param_block_device:s0
+/dev/block/odm_ext                                                   u:object_r:param_block_device:s0

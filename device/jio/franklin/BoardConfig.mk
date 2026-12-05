@@ -26,7 +26,6 @@ TARGET_RECOVERY_FSTAB := device/jio/franklin/init/fstab_no_avb.amlogic
 
 ## Kernel: Amlogic GKI 5.15 prebuilt (Kleaf), DTB embedded in boot.img (header v2, also as "second", like stock)
 BOARD_PREBUILT_DTBIMAGE_DIR := $(FRANKLIN_KERNEL_DIR)/dtb
-BOARD_KERNEL_CMDLINE += androidboot.selinux=permissive
 BOARD_KERNEL_CMDLINE += loglevel=7 printk.devkmsg=on
 
 FRANKLIN_RAMDISK_MODULES := $(strip $(shell cat $(DEVICE_PATH)/ramdisk.modules.load))

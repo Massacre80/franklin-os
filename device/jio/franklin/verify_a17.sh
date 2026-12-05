@@ -48,7 +48,7 @@ fdt = open(os.path.join(K, 'dtb', 'g12a_s905x2_u212_franklin.dtb'), 'rb').read()
 ok(kern == img, 'kernel == prebuilt Image-dtbloader.gz (sha %s)' % hashlib.sha256(kern).hexdigest()[:12])
 ok(dtb == fdt, 'v2 dtb == franklin dtb (%d B)' % len(dtb))
 ok(sec == fdt, 'second == franklin dtb (stock layout)')
-ok(b'androidboot.selinux=permissive' in d[64:576] + d[1088:1088 + 1024], 'cmdline selinux permissive')
+ok(b'androidboot.selinux=permissive' not in d[64:576] + d[1088:1088 + 1024], 'cmdline selinux enforcing (no permissive)')
 open('/tmp/a17_ramdisk.img', 'wb').write(rd)
 sys.exit(min(NF[0], 100))
 EOF
@@ -70,7 +70,9 @@ for f in vendor/lib/egl/libGLES_mali.so vendor/lib/av-types-aidl-cpp.so vendor/l
          vendor/lib/libamlaudiohal@7.0.so vendor/lib/hw/audio.primary.amlogic.so vendor/lib/firmware/video/video_ucode.bin \
          vendor/etc/init/hw/init.amlogic.target.rc vendor/etc/init/hw/init.amlogic.wifi_buildin.rc vendor/etc/fstab.amlogic \
          vendor/usr/keylayout/Vendor_1d5a_Product_c081.kl vendor/usr/keylayout/Vendor_0001_Product_0001.kl vendor/etc/task_profiles.json \
-         vendor/lib/hw/hwcomposer.amlogic.so vendor/lib/libui_shim.so vendor/lib/libbluetooth_audio_session_aidl_shim.so; do
+         vendor/lib/hw/hwcomposer.amlogic.so \
+  vendor/bin/hw/android.hardware.power-service.lineage-libperfmgr \
+  vendor/etc/powerhint.json vendor/lib/libui_shim.so vendor/lib/libbluetooth_audio_session_aidl_shim.so; do
   [ -e $O/$f ] && ok "$f" || bad "$f missing"
 done
 for f in vendor/bin/tee-supplicant vendor/bin/tee_preload_fw vendor/bin/tee_key_inject vendor/bin/hw/android.hardware.security.keymint-service.amlogic; do
@@ -168,6 +170,26 @@ for i in boot system system_ext product vendor odm vendor_dlkm system_dlkm; do
   $H/avbtool info_image --image $O/$i.img >/dev/null 2>&1 && bad "$i.img has an AVB footer" || ok "$i.img: no AVB footer"
 done
 grep -q "fileencryption=aes-256-xts:aes-256-cts:v2" $O/vendor/etc/fstab.amlogic && ok "/data FBE v2" || bad "/data not FBE v2"
+echo "== vendor VINTF manifest: zero duplicate HAL instances"
+python3 -I - $O << 'PYV' && ok "vendor VINTF has zero duplicate HAL instances" || bad "duplicate VINTF HAL entries (see above)"
+import glob, sys, xml.etree.ElementTree as ET
+from collections import defaultdict
+o = sys.argv[1]
+seen = defaultdict(list)
+for p in sorted(glob.glob(f"{o}/vendor/etc/vintf/manifest/*.xml")) + [f"{o}/vendor/etc/vintf/manifest.xml"]:
+    tree = ET.parse(p)
+    for hal in tree.findall(".//hal"):
+        name, fmt = hal.findtext("name"), hal.attrib.get("format")
+        for fq in hal.findall("fqname"):
+            seen[(fmt, name, fq.text)].append(p.split("/")[-1])
+        for iface in hal.findall("interface"):
+            for inst in iface.findall("instance"):
+                seen[(fmt, name, f"{iface.findtext('name')}/{inst.text}")].append(p.split("/")[-1])
+dups = {k: v for k, v in seen.items() if len(v) > 1}
+for k, v in dups.items():
+    print("  DUP VINTF:", k, "->", v)
+sys.exit(1 if dups else 0)
+PYV
 echo "== props"
 grep -E "ro.product.vendor.model|ro.build.type|ro.adb.secure|ro.vendor.platform.is.tv" $O/vendor/build.prop $O/system/build.prop 2>/dev/null | head
 echo "== RESULT: $fail failure(s)"
