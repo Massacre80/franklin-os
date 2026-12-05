@@ -1,0 +1,46 @@
+diff --git a/libs/ui/Gralloc5.cpp b/libs/ui/Gralloc5.cpp
+index d4ec87d..5889f95 100644
+--- a/libs/ui/Gralloc5.cpp
++++ b/libs/ui/Gralloc5.cpp
+@@ -17,6 +17,7 @@
+ #define LOG_TAG "Gralloc5"
+ #define ATRACE_TAG ATRACE_TAG_GRAPHICS
+ 
++#include <atomic>
+ #include <ui/Gralloc5.h>
+ 
+ #include <aidl/android/hardware/graphics/allocator/AllocationError.h>
+@@ -1046,7 +1047,32 @@ status_t Gralloc5Mapper::getStride(buffer_handle_t bufferHandle, uint32_t *outSt
+ 
+ status_t Gralloc5Mapper::getSmpte2094_50(
+         buffer_handle_t bufferHandle, std::optional<std::vector<uint8_t>>* outSmpte2094_50) const {
+-    auto value = getStandardMetadata<StandardMetadataType::SMPTE2094_50>(mMapper, bufferHandle);
++    static std::atomic<bool> sUnsupported{false};
++    if (sUnsupported.load(std::memory_order_relaxed)) {
++        return UNKNOWN_TRANSACTION;
++    }
++    FatVector<uint8_t, 128> buffer;
++    int32_t sizeRequired = mMapper->v5.getStandardMetadata(
++            bufferHandle, static_cast<int64_t>(StandardMetadataType::SMPTE2094_50),
++            buffer.data(), buffer.size());
++    if (sizeRequired == -AIMAPPER_ERROR_UNSUPPORTED) {
++        sUnsupported.store(true, std::memory_order_relaxed);
++        return UNKNOWN_TRANSACTION;
++    }
++    if (sizeRequired < 0) {
++        return UNKNOWN_TRANSACTION;
++    }
++    if (static_cast<size_t>(sizeRequired) > buffer.size()) {
++        buffer.resize(sizeRequired);
++        sizeRequired = mMapper->v5.getStandardMetadata(
++                bufferHandle, static_cast<int64_t>(StandardMetadataType::SMPTE2094_50),
++                buffer.data(), buffer.size());
++        if (sizeRequired < 0 || static_cast<size_t>(sizeRequired) > buffer.size()) {
++            return UNKNOWN_TRANSACTION;
++        }
++    }
++    auto value = StandardMetadata<StandardMetadataType::SMPTE2094_50>::value::decode(
++            buffer.data(), sizeRequired);
+     if (value.has_value()) {
+         *outSmpte2094_50 = std::move(*value);
+         return OK;

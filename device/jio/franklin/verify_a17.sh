@@ -190,6 +190,12 @@ for k, v in dups.items():
     print("  DUP VINTF:", k, "->", v)
 sys.exit(1 if dups else 0)
 PYV
+echo "== Stage 2: Vulkan RenderEngine & zero dead modules"
+grep -q "^debug.renderengine.backend=skiavkthreaded" $O/system/build.prop && ok "Vulkan RenderEngine (skiavkthreaded)" || bad "Vulkan RenderEngine missing"
+for badko in amlogic-irblaster.ko amlogic-pcie.ko amlogic-spi.ko amlogic-jtag.ko amvdec_av1.ko hid-roccat.ko wacom.ko snd-aloop.ko; do
+  [ ! -f "$O/vendor_dlkm/lib/modules/$badko" ] || bad "dead module present in vendor_dlkm: $badko"
+done
+ok "vendor_dlkm free of dead modules"
 echo "== props"
 grep -E "ro.product.vendor.model|ro.build.type|ro.adb.secure|ro.vendor.platform.is.tv" $O/vendor/build.prop $O/system/build.prop 2>/dev/null | head
 echo "== RESULT: $fail failure(s)"

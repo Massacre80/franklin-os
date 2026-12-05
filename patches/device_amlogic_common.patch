@@ -26,10 +26,10 @@ index cbe32cb..5dd25a6 100644
  ifneq ($(PRODUCT_IS_ATV),true)
  PRODUCT_PACKAGES += \
 diff --git a/vendor.prop b/vendor.prop
-index e375e11..3c08abb 100644
+index e375e11..8a19024 100644
 --- a/vendor.prop
 +++ b/vendor.prop
-@@ -25,7 +25,7 @@ ro.media.maxmem=629145600
+@@ -25,11 +25,10 @@ ro.media.maxmem=629145600
  ro.vendor.platform.support.dolby=true
  
  ## Platform
@@ -38,3 +38,7 @@ index e375e11..3c08abb 100644
  vendor.sys.pq.supports=false
  
  # Recovery
+-ro.recovery.batteryless=true
+ 
+ ## SOC
+ ro.soc.manufacturer=Amlogic

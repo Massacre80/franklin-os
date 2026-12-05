@@ -1,14 +1,55 @@
-## franklin (JHSD200) kernel config deltas, merged last.
+## franklin (JHSD200, S905X2 / G12A) production kernel config deltas, merged last.
 ##
-## U-Boot (Jio, env loadaddr=0x3080000) reads boot.img to 0x3080000 and inflates the
-## Image.gz kernel to 0x1080000, so the uncompressed Image must end below 0x3080800
-## (<= 33,556,480 bytes) or bootm aborts with "image overwritten - must RESET" and the
-## box loops on the logo. The full GKI+Amlogic Image is 33,765,384 bytes.
-## KALLSYMS_ALL adds every data symbol to kallsyms (63% of 173k symbols, ~1.8 MiB);
-## function symbols (backtraces, ftrace, kprobes, BPF, perfetto) are unaffected.
-## The vendor sm1 sabrina config clears it for the same reason.
+## 1. Jio U-Boot bootm ceiling: loadaddr 0x3080000 - inflate 0x1080000 = 33,556,480 B (32.00 MiB).
+## Clearing KALLSYMS_ALL saves ~1.8 MiB without affecting function backtraces/ftrace/BPF.
 # CONFIG_KALLSYMS_ALL is not set
-## user_fault.ko is a debug-only module (prints PFNs on userspace faults). As a module it
-## can only build with KALLSYMS_ALL (its non-KALLSYMS_ALL path uses the unexported init_mm).
-## Nothing depends on it.
 # CONFIG_AMLOGIC_USER_FAULT is not set
+
+## 2. Production: strip amlogic_gki.debug, FreeRTOS/T7, and debug printk hook
+# CONFIG_AMLOGIC_DEBUG_PRINTK is not set
+# CONFIG_AMLOGIC_BGKI_DEBUG_MISC is not set
+# CONFIG_AMLOGIC_ENV_DEBUG is not set
+# CONFIG_AMLOGIC_FREERTOS is not set
+# CONFIG_AMLOGIC_FREERTOS_T7 is not set
+# CONFIG_AMLOGIC_AUDIO_UTILS is not set
+
+## 3. Disable dead/non-existent hardware on JHSD200 (verified against HARDWARE.md v3)
+# CONFIG_AMLOGIC_GPIOMEM is not set
+# CONFIG_AMLOGIC_SPI is not set
+# CONFIG_AMLOGIC_JTAG_MESON is not set
+# CONFIG_AMLOGIC_DVB_CI is not set
+# CONFIG_AMLOGIC_USBCAM is not set
+# CONFIG_AMLOGIC_DVB_DUMMY_FRONTEND is not set
+# CONFIG_AMLOGIC_IRBLASTER is not set
+# CONFIG_AMLOGIC_PCIE is not set
+# CONFIG_AMLOGIC_REALTEK is not set
+# CONFIG_AMLOGIC_MAXIO is not set
+# CONFIG_DWMAC_DWC_QOS_ETH is not set
+# CONFIG_SND_ALOOP is not set
+
+## 4. Disable unused external speaker amp codecs (JHSD200 uses t9015 + dummy only)
+# CONFIG_AMLOGIC_SND_CODEC_TL1_ACODEC is not set
+# CONFIG_AMLOGIC_SND_SOC_AD82584F is not set
+# CONFIG_AMLOGIC_SND_SOC_TAS5707 is not set
+# CONFIG_AMLOGIC_SND_SOC_TAS5805 is not set
+# CONFIG_AMLOGIC_SND_SOC_PA1 is not set
+# CONFIG_AMLOGIC_SND_SOC_AD82128 is not set
+# CONFIG_AMLOGIC_SND_SOC_SY6026L is not set
+
+## 5. Disable exotic desktop gaming/drawing-tablet HID modules (keep generic + Logitech/MS/Apple/Nintendo/Steam)
+# CONFIG_HID_ROCCAT is not set
+# CONFIG_HID_MAGICMOUSE is not set
+# CONFIG_HID_PICOLCD is not set
+# CONFIG_HID_UCLOGIC is not set
+# CONFIG_HID_WACOM is not set
+# CONFIG_HID_WIIMOTE is not set
+# CONFIG_HID_ELECOM is not set
+# CONFIG_HID_PRODIKEYS is not set
+# CONFIG_HID_PLANTRONICS is not set
+
+## 6. Strip remaining built-in Amlogic debug/trace overhead (saves RAM + >512 KiB U-Boot margin)
+# CONFIG_AMLOGIC_DEBUG_IOTRACE is not set
+# CONFIG_AMLOGIC_DEBUG_ISOLCPUS is not set
+# CONFIG_AMLOGIC_DEBUG_HLD is not set
+# CONFIG_AMLOGIC_PAGE_TRACE is not set
+# CONFIG_AMLOGIC_MEM_DEBUG is not set

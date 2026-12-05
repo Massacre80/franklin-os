@@ -196,13 +196,13 @@
 			label = "remote_led";
 			gpios = <&gpio GPIOZ_9 GPIO_ACTIVE_LOW>;
 			default-state = "off";
-			linux,default-trigger = "rc_feedback";
 		};
 
 		sys_led {
 			label = "sys_led";
 			gpios = <&gpio_ao GPIOAO_11 GPIO_ACTIVE_LOW>;
 			default-state = "on";
+			linux,default-trigger = "timer";
 		};
 	};
 
@@ -952,6 +952,8 @@
 
 &pwm_AO_cd {
 		status = "okay";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwm_ao_d_pins3>;
 };
 
 &i2c0 {
@@ -1421,6 +1423,7 @@
 
 &dwc3 {
 	status = "okay";
+	snps,usb2-lpm-disable;
 };
 
 &usb2_phy_v2 {
@@ -1655,4 +1658,38 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&spicc0_pins_c>;
 	cs-gpios = <&gpio GPIOC_2 GPIO_ACTIVE_HIGH>;
+};
+
+/* Stage 2 JHSD200 (G12A) upstream sti6130d3x0 fixes */
+&aocec {
+	ee_cec;
+};
+
+/ {
+	vout {
+		fr_policy = <2>;
+	};
+
+	vout2 {
+		fr_policy = <2>;
+	};
+
+	mesonstream {
+		clocks = <&clkc CLKID_PARSER
+			&clkc CLKID_DEMUX
+			&clkc CLKID_AHB_ARB0
+			&clkc CLKID_DOS
+			&clkc CLKID_VDEC_MUX
+			&clkc CLKID_HCODEC_MUX
+			&clkc CLKID_HEVC_MUX
+			&clkc CLKID_HEVCF_MUX>;
+		clock-names = "parser_top",
+			"demux",
+			"ahbarb0",
+			"vdec",
+			"clk_vdec_mux",
+			"clk_hcodec_mux",
+			"clk_hevc_mux",
+			"clk_hevcb_mux";
+	};
 };

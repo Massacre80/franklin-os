@@ -88,7 +88,7 @@ index fd42d86..4e9b19d 100644
  
  ## Virtual devices
 diff --git a/init/init.amlogic.media.rc b/init/init.amlogic.media.rc
-index b17bd64..b0ad211 100644
+index b17bd64..2b5b9ac 100644
 --- a/init/init.amlogic.media.rc
 +++ b/init/init.amlogic.media.rc
 @@ -25,7 +25,8 @@ on post-fs-data
@@ -101,6 +101,16 @@ index b17bd64..b0ad211 100644
      insmod /vendor/lib/modules/pts_server.ko
      insmod /vendor/lib/modules/decoder_common.ko
      insmod /vendor/lib/modules/stream_input.ko
+@@ -62,9 +63,6 @@ on early-boot
+     insmod /vendor/lib/modules/amvenc_multi.ko
+     insmod /vendor/lib/modules/amvdec_mavs.ko
+     insmod /vendor/lib/modules/amvdec_mavs_v4l.ko
+-    insmod /vendor/lib/modules/amvdec_av1.ko
+-    insmod /vendor/lib/modules/amvdec_av1_v4l.ko
+-    insmod /vendor/lib/modules/amvdec_av1_t5d_v4l.ko
+     insmod /vendor/lib/modules/video_framerate_adapter.ko
+ 
+     chmod 666 /sys/class/amstream/vcodec_feature
 diff --git a/vendor.prop b/vendor.prop
 index 38386bf..2482b3a 100644
 --- a/vendor.prop

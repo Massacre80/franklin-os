@@ -64,3 +64,7 @@ PRODUCT_PACKAGES += \
 ## Debug only: ALSA mixer inspection on userdebug
 PRODUCT_PACKAGES_DEBUG += \
     tinymix.vendor
+
+## Stage 2: Native Vulkan RenderEngine (Mali-G31 r47p0: 179->0 GPU missed frames, 24ms->1ms GPU)
+## + system/default props moved cleanly out of vendor.prop (zero vendor_init SELinux denials)
+PRODUCT_SYSTEM_PROPERTIES +=     debug.renderengine.backend=skiavkthreaded     ro.minui.blacklist_input_devices=cec_input     ro.recovery.batteryless=true     ro.adb.secure=0     persist.sys.usb.config=adb

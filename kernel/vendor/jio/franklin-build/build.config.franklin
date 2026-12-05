@@ -1,11 +1,14 @@
 export COMMON_DRIVERS_DIR=common_drivers
 
-# Mali Bifrost GPU driver version (franklin JHSD200 = Mali-G31 dvalin, same SoC as dopinder). Override Makefile default r25p0.
+# Mali Bifrost GPU driver version (franklin JHSD200 = Mali-G31 dvalin, same SoC as dopinder).
 export GPU_DRV_VERSION=r47p0
 export GPU_TYPE=dvalin
 export GPU_ARCH=bifrost
 
 export DTC_INCLUDE="${ROOT_DIR}/${KERNEL_DIR}/../common_drivers/include"
+
+# Schedule instructions for Jio JHSD200's 4x Cortex-A53 while keeping arm64 GKI KMI intact.
+KCFLAGS="${KCFLAGS} -mtune=cortex-a53"
 
 DEFCONFIG=amlogic_gki_defconfig
 
@@ -15,7 +18,6 @@ function pre_defconfig_cmds() {
 			${ROOT_DIR}/${KERNEL_DIR}/arch/arm64/configs/gki_defconfig \
 			${ROOT_DIR}/${KERNEL_DIR}/../common_drivers/arch/arm64/configs/amlogic_gki.fragment \
 			${ROOT_DIR}/${KERNEL_DIR}/../common_drivers/arch/arm64/configs/amlogic_gki.10 \
-			${ROOT_DIR}/${KERNEL_DIR}/../common_drivers/arch/arm64/configs/amlogic_gki.debug \
 			${ROOT_DIR}/${KERNEL_DIR}/../common_drivers/arch/arm64/configs/amlogic_upgrade_u.defconfig \
 			${ROOT_DIR}/${KERNEL_DIR}/../common_drivers/arch/arm64/configs/amlogic_common.defconfig \
 			${ROOT_DIR}/${KERNEL_DIR}/../common_drivers/arch/arm64/configs/amlogic_g12.fragment \
@@ -31,3 +33,4 @@ export -f post_defconfig_cmds
 POST_DEFCONFIG_CMDS=post_defconfig_cmds
 
 KMI_SYMBOL_LIST=android/abi_gki_aarch64_amlogic
+export FRANKLIN_FRAGMENT_REV=5
