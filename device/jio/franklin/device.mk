@@ -6,10 +6,11 @@
 LOCAL_PATH := device/jio/franklin
 FRANKLIN_KERNEL_DIR := $(LOCAL_PATH)/prebuilt/kernel
 
-## First build: TEE userland OFF (Jio BL32 + dopinder TA compatibility unverified, and the
-## stock tee/param partitions must never be written). Software KeyMint/Gatekeeper; video
-## firmware loaded by the kernel (firmware.ko dos_tee_enabled=0). Widevine runs at L3.
+## Keep g12-common TARGET_HAS_TEE := false so we retain software Keymaster, plaintext /data,
+## and no-AVB fstab (without formattable on param/tee). Stock JHSD200 OP-TEE 2.4 (HSTO 0x0204)
+## video firmware preload + Widevine L1 OEMCrypto v16 are wired explicitly below.
 TARGET_HAS_TEE := false
+TARGET_CUSTOM_VOLUME_TABLES := true
 
 ## Kernel (prebuilt from kernel/platform/kernel-5.15 //vendor/jio/franklin-build:franklin_dist).
 ## boot.img gets Image-dtbloader.gz = Image.gz + the 5.15 DTB + dtbloader/ (Jio U-Boot always passes the
@@ -68,3 +69,35 @@ PRODUCT_PACKAGES_DEBUG += \
 ## Stage 2: Native Vulkan RenderEngine (Mali-G31 r47p0: 179->0 GPU missed frames, 24ms->1ms GPU)
 ## + system/default props moved cleanly out of vendor.prop (zero vendor_init SELinux denials)
 PRODUCT_SYSTEM_PROPERTIES +=     debug.renderengine.backend=skiavkthreaded     ro.minui.blacklist_input_devices=cec_input     ro.recovery.batteryless=true     ro.adb.secure=0     persist.sys.usb.config=adb
+
+## Stage 3: Stock JHSD200 OP-TEE 2.4 (HSTO 0x0204) Video FW Preload + Widevine L1
+PRODUCT_PACKAGES += \
+    tee-supplicant \
+    tee_preload_fw \
+    libtee_load_video_fw \
+    liboemcrypto \
+    libsecmem \
+    libamavutils \
+    tee-supplicant.rc \
+    tee_preload_fw.rc
+
+PRODUCT_VENDOR_LINKER_CONFIG_FRAGMENTS += \
+    device/amlogic/common/configs/drm/linker.config.json
+
+PRODUCT_COPY_FILES += \
+    vendor/jio/franklin/proprietary/vendor/lib/teetz/526fc4fc-7ee6-4a12-96e3-83da9565bce8.ta:$(TARGET_COPY_OUT_VENDOR)/lib/teetz/526fc4fc-7ee6-4a12-96e3-83da9565bce8.ta \
+    vendor/jio/franklin/proprietary/vendor/lib/teetz/e043cde0-61d0-11e5-9c26-0002a5d5c51b.ta:$(TARGET_COPY_OUT_VENDOR)/lib/teetz/e043cde0-61d0-11e5-9c26-0002a5d5c51b.ta \
+    vendor/jio/franklin/proprietary/vendor/lib/teetz/2c1a33c0-44cc-11e5-bc3b-0002a5d5c51b.ta:$(TARGET_COPY_OUT_VENDOR)/lib/teetz/2c1a33c0-44cc-11e5-bc3b-0002a5d5c51b.ta \
+    vendor/jio/franklin/proprietary/vendor/lib/teetz/ff2a4bea-ef6d-11e6-89cc-d4ae52a7b3b3.ta:$(TARGET_COPY_OUT_VENDOR)/lib/teetz/ff2a4bea-ef6d-11e6-89cc-d4ae52a7b3b3.ta
+
+## Stage 3: Stock JHSD200 louder audio volume curve + 100-step TV media volume
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/audio/default_volume_tables.xml:$(TARGET_COPY_OUT_VENDOR)/etc/default_volume_tables.xml
+
+PRODUCT_SYSTEM_PROPERTIES += \
+    ro.config.media_vol_steps=100 \
+    ro.config.media_vol_default=80
+
+## Stage 3: First-boot BLE remote pairing app (zero-blur Material TV UI)
+PRODUCT_PACKAGES += \
+    FranklinRemoteSetup

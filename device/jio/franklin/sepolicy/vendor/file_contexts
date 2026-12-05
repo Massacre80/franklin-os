@@ -3,3 +3,4 @@
 /vendor/bin/hw/android\.hardware\.health-service\.batteryless        u:object_r:hal_health_default_exec:s0
 /dev/block/by-name/odm_ext                                           u:object_r:param_block_device:s0
 /dev/block/odm_ext                                                   u:object_r:param_block_device:s0
+/dev/block/tee                                                       u:object_r:tee_block_device:s0

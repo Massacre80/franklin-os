@@ -12,10 +12,27 @@ index 0bc9ae7..f6085aa 100644
  
  ifeq ($(WITH_GMS),true)
 diff --git a/amlogic.mk b/amlogic.mk
-index cbe32cb..5dd25a6 100644
+index cbe32cb..e2469df 100644
 --- a/amlogic.mk
 +++ b/amlogic.mk
-@@ -117,8 +117,7 @@ endif
+@@ -16,11 +16,15 @@ TARGET_SUPPORTS_32_BIT_APPS := true
+ ## Audio
+ PRODUCT_COPY_FILES += \
+     frameworks/av/services/audiopolicy/config/audio_policy_volumes.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_volumes.xml \
+-    frameworks/av/services/audiopolicy/config/default_volume_tables.xml:$(TARGET_COPY_OUT_VENDOR)/etc/default_volume_tables.xml \
+     frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/r_submix_audio_policy_configuration.xml \
+     frameworks/av/services/audiopolicy/config/surround_sound_configuration_5_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/surround_sound_configuration_5_0.xml \
+     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml
+ 
++ifneq ($(TARGET_CUSTOM_VOLUME_TABLES),true)
++PRODUCT_COPY_FILES += \
++    frameworks/av/services/audiopolicy/config/default_volume_tables.xml:$(TARGET_COPY_OUT_VENDOR)/etc/default_volume_tables.xml
++endif
++
+ PRODUCT_COPY_FILES += \
+     frameworks/native/data/etc/android.hardware.audio.output.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.audio.output.xml
+ 
+@@ -117,8 +121,7 @@ endif
  
  ## Overlays
  PRODUCT_PACKAGES += \
@@ -26,10 +43,10 @@ index cbe32cb..5dd25a6 100644
  ifneq ($(PRODUCT_IS_ATV),true)
  PRODUCT_PACKAGES += \
 diff --git a/vendor.prop b/vendor.prop
-index e375e11..8a19024 100644
+index e375e11..08e06a6 100644
 --- a/vendor.prop
 +++ b/vendor.prop
-@@ -25,11 +25,10 @@ ro.media.maxmem=629145600
+@@ -25,16 +25,15 @@ ro.media.maxmem=629145600
  ro.vendor.platform.support.dolby=true
  
  ## Platform
@@ -42,3 +59,9 @@ index e375e11..8a19024 100644
  
  ## SOC
  ro.soc.manufacturer=Amlogic
+ 
+ ## Wi-Fi
+-ro.boot.wificountrycode=US
++ro.boot.wificountrycode?=US
+ ro.carrier?=wifi-only
+ wifi.interface=wlan0

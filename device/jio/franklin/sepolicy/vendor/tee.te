@@ -1,0 +1,2 @@
+# franklin: tee-supplicant reads eMMC CID (/sys/class/mmc_host/mmc0/mmc0:0001/cid) for RPMB
+allow tee sysfs:file r_file_perms;

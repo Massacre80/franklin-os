@@ -1,0 +1,2 @@
+# franklin: tee_preload_fw reads /vendor/lib/firmware/video/video_ucode.bin
+allow tee_firmload vendor_firmware_gpu_file:file r_file_perms;

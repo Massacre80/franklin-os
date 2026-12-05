@@ -12,3 +12,17 @@ prebuilt_etc {
     sub_dir: "init/hw",
     soc_specific: true,
 }
+
+prebuilt_etc {
+    name: "tee-supplicant.rc",
+    src: "tee-supplicant.rc",
+    sub_dir: "init",
+    soc_specific: true,
+}
+
+prebuilt_etc {
+    name: "tee_preload_fw.rc",
+    src: "tee_preload_fw.rc",
+    sub_dir: "init",
+    soc_specific: true,
+}

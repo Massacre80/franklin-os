@@ -29,3 +29,7 @@ service.adb.tcp.port=5555
 
 ## HDMI-CEC: playback device
 ro.hdmi.cec_device_types=playback_device
+
+## Stage 3: Stock JHSD200 DTS/Dolby passthrough & India Wi-Fi regdomain
+ro.vendor.platform.support.dts=true
+ro.boot.wificountrycode=IN

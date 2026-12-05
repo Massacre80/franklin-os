@@ -22,6 +22,7 @@ vendor_dlkm           /vendor_dlkm        erofs     ro                          
 /dev/block/param      /mnt/vendor/param   ext4      ro,noatime,nosuid,nodev,nodelalloc,nomblk_io_submit                wait,nofail
 /dev/block/odm_ext    /mnt/vendor/odm_ext ext4      ro,noatime,nosuid,nodev,nodelalloc,nomblk_io_submit                wait,nofail
 /dev/block/recovery   /recovery           emmc      defaults                                                         recoveryonly
+/dev/block/tee        /mnt/vendor/tee     ext4      noatime,nosuid,nodev,nodelalloc,nomblk_io_submit,errors=panic    wait,check,nofail
 
 ## Virtual devices
 /dev/block/loop       auto                loop      defaults                                                         voldmanaged=loop:auto

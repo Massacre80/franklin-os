@@ -75,11 +75,11 @@ for f in vendor/lib/egl/libGLES_mali.so vendor/lib/av-types-aidl-cpp.so vendor/l
   vendor/etc/powerhint.json vendor/lib/libui_shim.so vendor/lib/libbluetooth_audio_session_aidl_shim.so; do
   [ -e $O/$f ] && ok "$f" || bad "$f missing"
 done
-for f in vendor/bin/tee-supplicant vendor/bin/tee_preload_fw vendor/bin/tee_key_inject vendor/bin/hw/android.hardware.security.keymint-service.amlogic; do
+for f in vendor/bin/tee_key_inject vendor/bin/hw/android.hardware.security.keymint-service.amlogic; do
   [ -e $O/$f ] && bad "$f present (TEE userland must be excluded)" || ok "no $f"
 done
 grep -rl "mnt/vendor/factory\|firmware.le" $O/vendor/etc/init/ 2>/dev/null && bad "init writes factory/param" || ok "no factory/param writers in vendor init"
-grep -n "dos_tee_enabled=0" $O/vendor/etc/init/hw/init.amlogic.media.rc && ok "firmware.ko LOCAL load" || bad "dos_tee_enabled param missing"
+! grep -q "dos_tee_enabled=0" $O/vendor/etc/init/hw/init.amlogic.media.rc && grep -q "insmod /vendor/lib/modules/firmware.ko" $O/vendor/etc/init/hw/init.amlogic.media.rc && ok "firmware.ko TEE load (OP-TEE 2.4)" || bad "firmware.ko still using dos_tee_enabled=0"
 echo " vendor_dlkm modules: $(ls $O/vendor_dlkm/lib/modules/*.ko 2>/dev/null | wc -l)  system_dlkm: $(ls $O/system_dlkm/lib/modules/*/*.ko $O/system_dlkm/lib/modules/*.ko 2>/dev/null | wc -l)"
 [ -f $O/vendor_dlkm/lib/modules/8822cs.ko ] && ok "8822cs.ko in vendor_dlkm" || bad "8822cs.ko missing"
 [ -f $O/vendor_dlkm/lib/modules/mali_kbase.ko ] && ok "mali_kbase.ko in vendor_dlkm" || bad "mali_kbase.ko missing"
@@ -196,6 +196,19 @@ for badko in amlogic-irblaster.ko amlogic-pcie.ko amlogic-spi.ko amlogic-jtag.ko
   [ ! -f "$O/vendor_dlkm/lib/modules/$badko" ] || bad "dead module present in vendor_dlkm: $badko"
 done
 ok "vendor_dlkm free of dead modules"
+echo "== Stage 3: OP-TEE 2.4, Widevine L1, 100-step Audio & FranklinRemoteSetup"
+for f in vendor/lib/libtee_load_video_fw.so vendor/lib/liboemcrypto.so vendor/lib/libsecmem.so vendor/lib/libamavutils.so vendor/lib/teetz/526fc4fc-7ee6-4a12-96e3-83da9565bce8.ta vendor/lib/teetz/e043cde0-61d0-11e5-9c26-0002a5d5c51b.ta vendor/lib/teetz/2c1a33c0-44cc-11e5-bc3b-0002a5d5c51b.ta vendor/lib/teetz/ff2a4bea-ef6d-11e6-89cc-d4ae52a7b3b3.ta vendor/etc/init/tee-supplicant.rc vendor/etc/init/tee_preload_fw.rc; do
+  [ -f "$O/$f" ] && ok "Stage 3: $f" || bad "Stage 3 missing: $f"
+done
+grep -q "liboemcrypto.so" $O/vendor/etc/linker.config.pb $O/vendor/etc/linker.config.json 2>/dev/null && ok "vendor linker config provides liboemcrypto.so" || bad "vendor linker config missing liboemcrypto.so"
+grep -q "/dev/block/tee" $O/vendor/etc/fstab.amlogic && ! grep "/dev/block/tee" $O/vendor/etc/fstab.amlogic | grep -q "formattable" && ok "/dev/block/tee mounted without formattable" || bad "/dev/block/tee fstab missing or has formattable!"
+grep -q "^ro.config.media_vol_steps=100" $O/system/build.prop && ok "100 media volume steps" || bad "ro.config.media_vol_steps=100 missing"
+grep -q "^ro.config.media_vol_default=80" $O/system/build.prop && ok "default media volume 80/100" || bad "ro.config.media_vol_default=80 missing"
+grep -q "<point>60,-700</point>" $O/vendor/etc/default_volume_tables.xml && ok "stock JHSD200 louder volume curve" || bad "default_volume_tables.xml not using louder stock curve"
+grep -q "^ro.vendor.platform.support.dts=true" $O/vendor/build.prop && ok "ro.vendor.platform.support.dts=true" || bad "ro.vendor.platform.support.dts not true"
+[ -f "$O/system_ext/priv-app/FranklinRemoteSetup/FranklinRemoteSetup.apk" ] && ok "FranklinRemoteSetup.apk" || bad "FranklinRemoteSetup.apk missing"
+[ -f "$O/system_ext/etc/permissions/privapp-permissions-franklin-setup.xml" ] && ok "FranklinRemoteSetup privapp permissions" || bad "FranklinRemoteSetup privapp permissions missing"
+[ -f "$O/system_ext/etc/default-permissions/default-permissions-franklin-setup.xml" ] && ok "FranklinRemoteSetup default permissions" || bad "FranklinRemoteSetup default permissions missing"
 echo "== props"
 grep -E "ro.product.vendor.model|ro.build.type|ro.adb.secure|ro.vendor.platform.is.tv" $O/vendor/build.prop $O/system/build.prop 2>/dev/null | head
 echo "== RESULT: $fail failure(s)"

@@ -1,0 +1,13 @@
+# Jio JHSD200 franklin: stock OP-TEE 2.4 supplicant (5.15 kernel has optee built-in)
+on post-fs
+    restorecon_recursive /mnt/vendor/tee
+    start vendor.tee_supplicant
+
+on property:vold.post_fs_data_done=1
+    start vendor.tee_supplicant
+
+service vendor.tee_supplicant /vendor/bin/tee-supplicant
+    class core
+    user root
+    group system
+    seclabel u:r:tee:s0
