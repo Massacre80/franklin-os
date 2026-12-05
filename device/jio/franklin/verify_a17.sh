@@ -157,9 +157,16 @@ KG=$DT/bootkernel.gz; python3 -I -c "import struct,sys;b=open(sys.argv[1],'rb').
 if [ -x $EMU ] && $EMU $DL/test/emu_loader.py $KG $KP/Image.gz $DL/test/uboot_runtime_franklin.dtb $DT/merged.dtb > $DT/emu.log 2>&1; then
   ok "boot kernel executed in Unicorn as U-Boot enters it: $(grep -c ^PASS $DT/emu.log)/7 checks"
 else bad "loader emulation (see $DT/emu.log)"; cat $DT/emu.log 2>/dev/null | tail -9; fi
-echo "== AOSP TV reference apps (provisioning, keyboard, launcher)"
-for a in TvProvision LeanbackIME TvSampleLeanbackLauncher; do
+echo "== AOSP TV apps & Stage 4 MindTheGapps ATV Minimal (zero Google ads/launcher)"
+for a in LeanbackIME TvSampleLeanbackLauncher; do
   [ -n "$(find $O/system $O/system_ext $O/product -name "$a.apk" 2>/dev/null | head -1)" ] && ok "$a" || bad "$a missing"
+done
+[ ! -e "$O/system_ext/priv-app/TvProvision/TvProvision.apk" ] && ok "no TvProvision (SetupWraith owns provisioning)" || bad "TvProvision still present alongside SetupWraith!"
+[ ! -e "$O/product/priv-app/TVLauncher/TVLauncher.apk" ] && ok "no TVLauncher (zero Google TV launcher bloat)" || bad "TVLauncher bloat present!"
+[ ! -e "$O/product/priv-app/TVRecommendations/TVRecommendations.apk" ] && ok "no TVRecommendations (zero Google TV ads)" || bad "TVRecommendations ad bloat present!"
+[ ! -e "$O/product/app/Phonesky" ] && [ ! -e "$O/product/priv-app/Phonesky" ] && ok "no duplicate Phonesky (single Play Store: Tubesky)" || bad "duplicate Phonesky present!"
+for gf in product/priv-app/Tubesky/Tubesky.apk           product/priv-app/PrebuiltGmsCorePano/PrebuiltGmsCorePano.apk           product/priv-app/SetupWraithPrebuilt/SetupWraithPrebuilt.apk           product/priv-app/AtvRemoteService/AtvRemoteService.apk           product/priv-app/AndroidMediaShell/AndroidMediaShell.apk           system_ext/priv-app/GoogleServicesFramework/GoogleServicesFramework.apk           product/overlay/ATVOverlay.apk           product/etc/permissions/privapp-permissions-google-product.xml           product/etc/permissions/privapp-permissions-atv-product.xml           system_ext/etc/permissions/privapp-permissions-google-system_ext.xml           product/etc/default-permissions/default-atv-permissions.xml           product/etc/sysconfig/google.xml           product/etc/sysconfig/google_atv.xml           product/etc/init/gapps.rc; do
+  [ -f "$O/$gf" ] && ok "Stage 4 GApps: $gf" || bad "Stage 4 GApps missing: $gf"
 done
 echo "== verified boot / encryption"
 for fs in $O/vendor/etc/fstab.amlogic /tmp/a17_rd/first_stage_ramdisk/fstab.amlogic; do

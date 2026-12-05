@@ -34,12 +34,14 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:screenOrientation="landscape">
+            <!-- Keep CATEGORY_HOME priority 999 so Jio BLE remote pairing runs first on boot,
+                 but DO NOT declare CATEGORY_SETUP_WIZARD: PackageManagerService requires
+                 matches.size() == 1 for CATEGORY_SETUP_WIZARD to assign mSetupWizardPackage
+                 and grant signature|setup permissions (e.g. NETWORK_SETUP_WIZARD) to SetupWraith. -->
             <intent-filter android:priority="999">
                 <action android:name="android.intent.action.MAIN" />
-                <action android:name="android.intent.action.DEVICE_INITIALIZATION_WIZARD" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.SETUP_WIZARD" />
             </intent-filter>
         </activity>
 

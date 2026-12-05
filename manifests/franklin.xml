@@ -25,4 +25,6 @@
   <!-- power-libperfmgr (real powerhint.json Power HAL for g12-common) -->
   <project path="hardware/google/pixel"              name="LineageOS/android_hardware_google_pixel"              remote="github" revision="lineage-24.0" clone-depth="1" />
   <project path="hardware/lineage/interfaces"        name="LineageOS/android_hardware_lineage_interfaces"        remote="github" revision="lineage-24.0" clone-depth="1" />
+  <!-- MindTheGapps Android TV (Android 17 cinnamonbun, GMS_VARIANT=minimal: zero Google Launcher/Ads) -->
+  <project path="vendor/gapps_tv"                    name="MindTheGapps/vendor_gapps_tv"                         remote="github" revision="cinnamonbun"  clone-depth="1" />
 </manifest>

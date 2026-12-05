@@ -1,5 +1,6 @@
 package com.jio.franklin.setup;
 
+import android.Manifest;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
@@ -7,6 +8,7 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,6 +31,11 @@ import java.util.List;
 public class RemotePairingActivity extends Activity implements BleRemotePairManager.Listener {
     private static final String TAG = "FranklinRemoteUI";
     private static final long AUTO_FINISH_DELAY_MS = 1800L;
+    private static final int REQ_BT_PERMS = 101;
+    private static final String[] BT_PERMISSIONS = {
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT
+    };
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private BleRemotePairManager mPairManager;
@@ -94,7 +101,30 @@ public class RemotePairingActivity extends Activity implements BleRemotePairMana
         setupPulseAnimations();
 
         mPairManager = new BleRemotePairManager(this, this, isFirstBootSetup());
-        mPairManager.start();
+        startPairManagerWithPerms();
+    }
+
+    private void startPairManagerWithPerms() {
+        boolean needGrant = false;
+        for (String perm : BT_PERMISSIONS) {
+            if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+                needGrant = true;
+                break;
+            }
+        }
+        if (needGrant) {
+            requestPermissions(BT_PERMISSIONS, REQ_BT_PERMS);
+        } else if (mPairManager != null) {
+            mPairManager.start();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_BT_PERMS && !mFinished && mPairManager != null) {
+            mPairManager.start();
+        }
     }
 
     @Override
@@ -232,13 +262,33 @@ public class RemotePairingActivity extends Activity implements BleRemotePairMana
         finish();
     }
 
+    private boolean hasNextSetupWizard() {
+        Intent sw = new Intent(Intent.ACTION_MAIN);
+        sw.addCategory(Intent.CATEGORY_SETUP_WIZARD);
+        List<ResolveInfo> list = getPackageManager().queryIntentActivities(sw, 0);
+        if (list == null) {
+            return false;
+        }
+        for (ResolveInfo ri : list) {
+            if (ri.activityInfo != null && !getPackageName().equals(ri.activityInfo.packageName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void markSetupCompleteAndDisableWizard() {
-        try {
-            Settings.Global.putInt(getContentResolver(), Settings.Global.DEVICE_PROVISIONED, 1);
-            Settings.Secure.putInt(getContentResolver(), Settings.Secure.USER_SETUP_COMPLETE, 1);
-            Settings.Secure.putInt(getContentResolver(), "tv_user_setup_complete", 1);
-        } catch (Throwable t) {
-            Log.e(TAG, "Failed writing setup completion settings", t);
+        boolean handoffToNextWizard = hasNextSetupWizard();
+        if (!handoffToNextWizard) {
+            try {
+                Settings.Global.putInt(getContentResolver(), Settings.Global.DEVICE_PROVISIONED, 1);
+                Settings.Secure.putInt(getContentResolver(), Settings.Secure.USER_SETUP_COMPLETE, 1);
+                Settings.Secure.putInt(getContentResolver(), "tv_user_setup_complete", 1);
+            } catch (Throwable t) {
+                Log.e(TAG, "Failed writing setup completion settings", t);
+            }
+        } else {
+            Log.i(TAG, "Handing off first-boot setup to next SetupWizard");
         }
 
         try {
@@ -251,13 +301,13 @@ public class RemotePairingActivity extends Activity implements BleRemotePairMana
             Log.e(TAG, "Failed disabling SetupActivity", t);
         }
 
-        Intent home = new Intent(Intent.ACTION_MAIN);
-        home.addCategory(Intent.CATEGORY_HOME);
-        home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent next = new Intent(Intent.ACTION_MAIN);
+        next.addCategory(handoffToNextWizard ? Intent.CATEGORY_SETUP_WIZARD : Intent.CATEGORY_HOME);
+        next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         try {
-            startActivity(home);
+            startActivity(next);
         } catch (Throwable t) {
-            Log.w(TAG, "Could not launch HOME explicitly", t);
+            Log.w(TAG, "Could not launch next activity explicitly", t);
         }
     }
 
