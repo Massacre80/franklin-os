@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Remote Setup</string>
+    <string name="eyebrow_step">INITIAL SETUP</string>
+    <string name="title_pair_remote">Pair Your Remote</string>
+    <string name="subtitle_pair_remote">Hold your Bluetooth remote near the box. You can also skip this step and use IR, HDMI-CEC, or a USB mouse/keyboard.</string>
+    <string name="subtitle_connected">Your Bluetooth remote is paired and ready to use.</string>
+    <string name="default_remote_name">Bluetooth Remote</string>
+
+    <string name="status_enabling_bt">Turning on Bluetooth…</string>
+    <string name="status_scanning">Scanning for Bluetooth remotes…</string>
+    <string name="status_found">Found %1$s</string>
+    <string name="status_pairing">Pairing with %1$s…</string>
+    <string name="status_connecting">Connecting %1$s…</string>
+    <string name="status_connected">Connected to %1$s</string>
+    <string name="status_error_generic">Could not pair remote. Try scanning again.</string>
+
+    <string name="card_new_title">New or Unpaired Remote</string>
+    <string name="card_new_body">Insert batteries, then hold any button (or Back + Home for 3 seconds) to start pairing.</string>
+
+    <string name="card_reset_title">Previously Paired Jio Remote</string>
+    <string name="card_reset_body">Press and hold 7 + 9 together for 5 seconds to reset the remote, then press any button.</string>
+
+    <string name="nearby_remotes_header">Detected Nearby Remotes (select to pair)</string>
+
+    <string name="action_scan_again">Scan Again</string>
+    <string name="action_continue">Continue</string>
+    <string name="action_skip">Skip for now</string>
+    <string name="action_close">Close</string>
+</resources>

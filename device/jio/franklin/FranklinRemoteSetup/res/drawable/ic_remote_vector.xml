@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Crisp vector TV remote silhouette highlighting Back + Home and 7 + 9 pairing combos -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="280dp"
+    android:viewportWidth="180"
+    android:viewportHeight="280">
+
+    <!-- Subtle Bluetooth signal arcs above remote -->
+    <path
+        android:pathData="M72,22 A24,24 0 0,1 108,22"
+        android:strokeWidth="2.5"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M62,13 A38,38 0 0,1 118,13"
+        android:strokeWidth="2"
+        android:strokeColor="#6638BDF8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Remote body -->
+    <path
+        android:pathData="M64,34 L116,34 Q130,34 130,48 L130,248 Q130,264 114,264 L66,264 Q50,264 50,248 L50,48 Q50,34 64,34 Z"
+        android:fillColor="#162033"
+        android:strokeWidth="2.5"
+        android:strokeColor="#334155" />
+
+    <!-- Power & Mute top row -->
+    <path
+        android:pathData="M68,48 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0"
+        android:fillColor="#EF4444" />
+    <path
+        android:pathData="M112,48 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0"
+        android:fillColor="#334155" />
+
+    <!-- D-Pad ring + OK center -->
+    <path
+        android:pathData="M90,94 m-25,0 a25,25 0 1,0 50,0 a25,25 0 1,0 -50,0"
+        android:fillColor="#1E293B"
+        android:strokeWidth="1.5"
+        android:strokeColor="#475569" />
+    <path
+        android:pathData="M90,94 m-10,0 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0"
+        android:fillColor="#334155" />
+
+    <!-- Highlighted Back & Home buttons (cyan accent) -->
+    <path
+        android:pathData="M72,136 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0"
+        android:fillColor="#38BDF8" />
+    <path
+        android:pathData="M108,136 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0"
+        android:fillColor="#38BDF8" />
+
+    <!-- Volume / Channel rockers -->
+    <path
+        android:pathData="M64,154 L76,154 Q79,154 79,157 L79,183 Q79,186 76,186 L64,186 Q61,186 61,183 L61,157 Q61,154 64,154 Z"
+        android:fillColor="#273449" />
+    <path
+        android:pathData="M104,154 L116,154 Q119,154 119,157 L119,183 Q119,186 116,186 L104,186 Q101,186 101,183 L101,157 Q101,154 104,154 Z"
+        android:fillColor="#273449" />
+    <!-- Mic center button -->
+    <path
+        android:pathData="M90,170 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0"
+        android:fillColor="#6366F1" />
+
+    <!-- Numeric pad (rows 1-2-3, 4-5-6, 7-8-9 with 7 & 9 highlighted for Jio reset) -->
+    <path android:pathData="M67,202 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" android:fillColor="#334155" />
+    <path android:pathData="M90,202 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" android:fillColor="#334155" />
+    <path android:pathData="M113,202 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" android:fillColor="#334155" />
+
+    <path android:pathData="M67,220 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" android:fillColor="#334155" />
+    <path android:pathData="M90,220 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" android:fillColor="#334155" />
+    <path android:pathData="M113,220 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" android:fillColor="#334155" />
+
+    <!-- Keys 7 & 9 highlighted in indigo/cyan -->
+    <path android:pathData="M67,238 m-5.5,0 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0" android:fillColor="#38BDF8" />
+    <path android:pathData="M90,238 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" android:fillColor="#334155" />
+    <path android:pathData="M113,238 m-5.5,0 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0" android:fillColor="#38BDF8" />
+</vector>

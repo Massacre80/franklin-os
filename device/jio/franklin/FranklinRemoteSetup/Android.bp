@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+// Jio JHSD200 (franklin) — Clean AOSP 17 First-Boot Bluetooth Remote Pairing UI
+
+android_app {
+    name: "FranklinRemoteSetup",
+    srcs: ["src/**/*.java"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    privileged: true,
+    system_ext_specific: true,
+    certificate: "platform",
+    optimize: {
+        enabled: false,
+    },
+    required: [
+        "privapp-permissions-franklin-setup.xml",
+        "default-permissions-franklin-setup.xml",
+    ],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-franklin-setup.xml",
+    src: "privapp-permissions-franklin-setup.xml",
+    sub_dir: "permissions",
+    system_ext_specific: true,
+}
+
+prebuilt_etc {
+    name: "default-permissions-franklin-setup.xml",
+    src: "default-permissions-franklin-setup.xml",
+    sub_dir: "default-permissions",
+    system_ext_specific: true,
+}
