@@ -97,12 +97,15 @@ PRODUCT_COPY_FILES += \
 
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.config.media_vol_steps=100 \
-    ro.config.media_vol_default=80
+    ro.config.media_vol_default=80 \
+    ro.surface_flinger.supports_background_blur=0 \
+    dalvik.vm.usap_pool_enabled=true
 
-## Stage 5: Jetpack Compose for TV M3E System UI Suite
-## (Remote Pairing & Setup Wizard, TV Settings + BT Pairing, TV Keyboard IME, Voice Overlay)
+## Stage 5: Jetpack Compose for TV M3E System UI Suite & Embedded Franklin Launcher
+## (Remote Pairing & Setup Wizard, TV Settings + Quick Settings, TV Keyboard IME, Voice Overlay, Franklin Launcher)
 PRODUCT_PACKAGES += \
     FranklinRemoteSetup \
     FranklinTvSettings \
     FranklinKeyboard \
-    FranklinVoiceOverlay
+    FranklinVoiceOverlay \
+    FranklinNuvioLauncher

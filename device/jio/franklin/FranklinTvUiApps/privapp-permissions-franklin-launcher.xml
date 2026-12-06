@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <privapp-permissions package="com.franklin.tv">
+        <permission name="com.android.providers.tv.permission.ACCESS_ALL_EPG_DATA" />
+        <permission name="com.android.providers.tv.permission.READ_EPG_DATA" />
+        <permission name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
+    </privapp-permissions>
+</permissions>

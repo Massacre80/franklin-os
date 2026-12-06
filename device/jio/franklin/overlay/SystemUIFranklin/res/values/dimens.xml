@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Thick pill-fill track matching Franklin Settings & Quick Settings Volume slider -->
+    <dimen name="volume_dialog_slider_width_legacy">14dp</dimen>
+    <dimen name="volume_dialog_track_width">14dp</dimen>
+    <dimen name="tv_volume_seek_bar_thumb_diameter">0dp</dimen>
+</resources>

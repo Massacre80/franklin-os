@@ -38,6 +38,32 @@ android_app_import {
     },
 }
 
+android_app_import {
+    name: "FranklinNuvioLauncher",
+    apk: "FranklinNuvioLauncher.apk",
+    overrides: [
+        "TvSampleLeanbackLauncher",
+        "Launcher3",
+        "Launcher3QuickStep",
+    ],
+    certificate: "platform",
+    privileged: true,
+    product_specific: true,
+    dex_preopt: {
+        enabled: false,
+    },
+    required: [
+        "privapp-permissions-franklin-launcher.xml",
+    ],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-franklin-launcher.xml",
+    src: "privapp-permissions-franklin-launcher.xml",
+    sub_dir: "permissions",
+    product_specific: true,
+}
+
 prebuilt_etc {
     name: "privapp-permissions-franklin-settings.xml",
     src: "privapp-permissions-franklin-settings.xml",
