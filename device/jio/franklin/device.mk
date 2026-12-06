@@ -57,10 +57,11 @@ PRODUCT_PACKAGES += \
 ## Common G12 platform
 $(call inherit-product, device/amlogic/g12-common/g12.mk)
 
-## Status LED input feedback (led_feedback/) and framework resource overlay (overlay/)
+## Status LED input feedback (led_feedback/) and framework/SystemUI resource overlays (overlay/)
 PRODUCT_PACKAGES += \
     franklin_led_feedback \
-    FrameworksResOverlayFranklin
+    FrameworksResOverlayFranklin \
+    SystemUIOverlayFranklin
 
 ## Debug only: ALSA mixer inspection on userdebug
 PRODUCT_PACKAGES_DEBUG += \
@@ -98,6 +99,10 @@ PRODUCT_SYSTEM_PROPERTIES += \
     ro.config.media_vol_steps=100 \
     ro.config.media_vol_default=80
 
-## Stage 3: First-boot BLE remote pairing app (zero-blur Material TV UI)
+## Stage 5: Jetpack Compose for TV M3E System UI Suite
+## (Remote Pairing & Setup Wizard, TV Settings + BT Pairing, TV Keyboard IME, Voice Overlay)
 PRODUCT_PACKAGES += \
-    FranklinRemoteSetup
+    FranklinRemoteSetup \
+    FranklinTvSettings \
+    FranklinKeyboard \
+    FranklinVoiceOverlay

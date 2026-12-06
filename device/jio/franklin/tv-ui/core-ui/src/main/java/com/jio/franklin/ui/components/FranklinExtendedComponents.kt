@@ -1,0 +1,341 @@
+package com.jio.franklin.ui.components
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import com.jio.franklin.ui.theme.FranklinShapes
+import com.jio.franklin.ui.theme.FranklinTheme
+
+enum class FranklinTone { Neutral, Info, Success, Warning, Error }
+
+/**
+ * M3E Tonal Card matching Paper `01 · TV Design System`.
+ */
+@Composable
+fun FranklinCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = FranklinTheme.colors
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier,
+            shape = ClickableSurfaceDefaults.shape(FranklinShapes.Card),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = colors.surfaceContainerLow,
+                contentColor = colors.onSurface,
+                focusedContainerColor = colors.surfaceContainerHigh,
+                focusedContentColor = colors.onSurface,
+            ),
+            border = ClickableSurfaceDefaults.border(
+                border = Border(BorderStroke(1.dp, colors.outline)),
+                focusedBorder = Border(BorderStroke(2.dp, colors.primary)),
+            ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = content,
+            )
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .clip(FranklinShapes.Card)
+                .background(colors.surfaceContainerLow)
+                .border(1.dp, colors.outline, FranklinShapes.Card)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content,
+        )
+    }
+}
+
+/**
+ * M3E Selectable Filter / Suggestion Chip.
+ */
+@Composable
+fun FranklinChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+) {
+    val colors = FranklinTheme.colors
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(34.dp),
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) colors.surfaceContainerHigh else colors.surfaceContainerLow,
+            contentColor = if (selected) colors.onSurface else colors.onSurfaceVariant,
+            focusedContainerColor = colors.primary,
+            focusedContentColor = colors.onPrimary,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, if (selected) colors.outlineStrong else colors.outline)),
+            focusedBorder = Border.None,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = FranklinTheme.typography.body,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * M3E D-pad Controllable Slider (Volume / Brightness / Screen Scale).
+ * Left/Right D-pad adjusts value when focused.
+ */
+@Composable
+fun FranklinSlider(
+    label: String,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueLabel: String = "${(value * 100).toInt()}%",
+    step: Float = 0.05f,
+) {
+    val colors = FranklinTheme.colors
+    val clamped = value.coerceIn(0f, 1f)
+    Surface(
+        onClick = {},
+        modifier = modifier
+            .fillMaxWidth()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown) {
+                    when (ev.key) {
+                        Key.DirectionLeft -> {
+                            onValueChange((clamped - step).coerceIn(0f, 1f))
+                            true
+                        }
+                        Key.DirectionRight -> {
+                            onValueChange((clamped + step).coerceIn(0f, 1f))
+                            true
+                        }
+                        else -> false
+                    }
+                } else false
+            },
+        shape = ClickableSurfaceDefaults.shape(FranklinShapes.Card),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = colors.surfaceContainerLow,
+            contentColor = colors.onSurface,
+            focusedContainerColor = colors.surfaceContainerHigh,
+            focusedContentColor = colors.onSurface,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, colors.outline)),
+            focusedBorder = Border(BorderStroke(2.dp, colors.primary)),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, style = FranklinTheme.typography.rowTitle)
+                Text(valueLabel, style = FranklinTheme.typography.monoValue, color = colors.onSurfaceVariant)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceContainerHighest),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(clamped.coerceAtLeast(0.02f))
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(colors.primary),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * M3E Linear Progress Indicator (determinate or indeterminate pulse).
+ */
+@Composable
+fun FranklinProgressBar(
+    progress: Float? = null,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FranklinTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(CircleShape)
+            .background(colors.surfaceContainerHigh),
+    ) {
+        if (progress != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress.coerceIn(0.02f, 1f))
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(colors.primary),
+            )
+        } else {
+            val infinite = rememberInfiniteTransition(label = "progress")
+            val frac by infinite.animateFloat(
+                initialValue = 0.15f,
+                targetValue = 0.85f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1100, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "progressFrac",
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(frac)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(colors.secondary),
+            )
+        }
+    }
+}
+
+/**
+ * M3E Floating Toast Pill & Semantic Alert Banner.
+ */
+@Composable
+fun FranklinToast(
+    message: String,
+    tone: FranklinTone = FranklinTone.Neutral,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FranklinTheme.colors
+    val (bg, fg) = when (tone) {
+        FranklinTone.Neutral -> colors.surfaceContainer to colors.onSurface
+        FranklinTone.Info -> colors.infoSurface to colors.info
+        FranklinTone.Success -> colors.successSurface to colors.success
+        FranklinTone.Warning -> colors.warningSurface to colors.warning
+        FranklinTone.Error -> colors.errorSurface to colors.error
+    }
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, colors.outlineStrong, CircleShape)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (icon != null) {
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = fg)
+        }
+        Text(text = message, style = FranklinTheme.typography.body, color = fg)
+    }
+}
+
+@Composable
+fun FranklinAlertBanner(
+    title: String,
+    body: String,
+    tone: FranklinTone = FranklinTone.Info,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FranklinTheme.colors
+    val (bg, accent) = when (tone) {
+        FranklinTone.Neutral -> colors.surfaceContainerLow to colors.onSurface
+        FranklinTone.Info -> colors.infoSurface to colors.info
+        FranklinTone.Success -> colors.successSurface to colors.success
+        FranklinTone.Warning -> colors.warningSurface to colors.warning
+        FranklinTone.Error -> colors.errorSurface to colors.error
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(32.dp)
+                .clip(CircleShape)
+                .background(accent),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = FranklinTheme.typography.rowTitleFocused, color = colors.onSurface)
+            Text(body, style = FranklinTheme.typography.body, color = colors.onSurfaceVariant)
+        }
+    }
+}

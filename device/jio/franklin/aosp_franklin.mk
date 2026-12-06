@@ -14,9 +14,8 @@ GMS_VARIANT := minimal
 PRODUCT_GMS_CLIENTID_BASE := android-google
 $(call inherit-product, vendor/gapps_tv/arm/arm-vendor.mk)
 
-# TV keyboard + clean AOSP TV home launcher (no ad-bloated Google TV Launcher)
+# Clean AOSP TV home launcher (FranklinKeyboard replaces legacy LeanbackIME)
 PRODUCT_PACKAGES += \
-    LeanbackIME \
     TvSampleLeanbackLauncher
 
 $(call inherit-product, device/jio/franklin/device.mk)

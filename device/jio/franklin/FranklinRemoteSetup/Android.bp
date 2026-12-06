@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// Jio JHSD200 (franklin) — Clean AOSP 17 First-Boot Bluetooth Remote Pairing UI
+// Jio JHSD200 (franklin) — Jetpack Compose for TV M3E Setup Wizard & Remote Pairing
+// Overrides SetupWraithPrebuilt while preserving 100% of MindTheGapps GMS.
 
-android_app {
+android_app_import {
     name: "FranklinRemoteSetup",
-    srcs: ["src/**/*.java"],
-    resource_dirs: ["res"],
-    manifest: "AndroidManifest.xml",
-    platform_apis: true,
+    apk: "FranklinRemoteSetup.apk",
+    overrides: ["SetupWraithPrebuilt"],
+    certificate: "platform",
     privileged: true,
     system_ext_specific: true,
-    certificate: "platform",
-    optimize: {
+    dex_preopt: {
         enabled: false,
     },
     required: [

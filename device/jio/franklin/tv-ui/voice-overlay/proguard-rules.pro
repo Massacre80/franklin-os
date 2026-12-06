@@ -1,0 +1,1 @@
+-keep class com.jio.franklin.voice.VoiceOverlayActivity { *; }

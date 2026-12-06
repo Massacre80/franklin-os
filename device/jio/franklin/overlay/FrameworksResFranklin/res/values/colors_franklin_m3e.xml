@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material 3 Expressive Monochrome Graphite system palette overlay for Jio JHSD200 (AOSP 17 TV) -->
+<resources>
+    <!-- Core M3 neutral & accent ramps -->
+    <color name="system_neutral1_1000">#FF121316</color>
+    <color name="system_neutral1_900">#FF191A1E</color>
+    <color name="system_neutral1_800">#FF202127</color>
+    <color name="system_neutral1_700">#FF272930</color>
+    <color name="system_neutral1_600">#FF31343D</color>
+    <color name="system_neutral1_500">#FF3B3F4A</color>
+    <color name="system_neutral1_100">#FFF5F6FA</color>
+    <color name="system_neutral1_50">#FFF5F6FA</color>
+    <color name="system_neutral2_700">#FF2D2F38</color>
+    <color name="system_neutral2_600">#FF454854</color>
+    <color name="system_neutral2_500">#FF656875</color>
+    <color name="system_neutral2_400">#FF9A9DA8</color>
+    <color name="system_accent1_100">#FFF5F6FA</color>
+    <color name="system_accent1_200">#FFD8E6FF</color>
+    <color name="system_accent1_300">#FF8BB4FF</color>
+    <color name="system_accent2_200">#FF31343D</color>
+
+    <!-- DeviceDefault dark surfaces (dropdowns, popups, checkboxes, radio buttons, AlertDialogs) -->
+    <color name="primary_device_default_dark">#FF191A1E</color>
+    <color name="primary_dark_device_default_dark">#FF121316</color>
+    <color name="accent_device_default_dark">#FFF5F6FA</color>
+    <color name="background_device_default_dark">#FF191A1E</color>
+    <color name="background_floating_device_default_dark">#FF272930</color>
+    <color name="error_color_device_default_dark">#FFF87171</color>
+</resources>

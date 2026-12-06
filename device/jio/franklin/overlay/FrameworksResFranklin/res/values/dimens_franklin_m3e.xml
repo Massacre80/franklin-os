@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material 3 Expressive system-wide corner radii overlay for Jio JHSD200 (AOSP 17 TV) -->
+<resources>
+    <dimen name="config_dialogCornerRadius">26dp</dimen>
+    <dimen name="config_buttonCornerRadius">22dp</dimen>
+    <dimen name="config_progressBarCornerRadius">999dp</dimen>
+    <dimen name="config_bottomDialogCornerRadius">26dp</dimen>
+</resources>

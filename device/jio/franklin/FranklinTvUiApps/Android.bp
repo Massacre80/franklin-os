@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+// Jio JHSD200 (franklin) — Jetpack Compose for TV M3E System UI Suite
+// (Settings + Bluetooth Pairing, TV Keyboard IME, Gemini Voice Overlay)
+
+android_app_import {
+    name: "FranklinTvSettings",
+    apk: "FranklinTvSettings.apk",
+    overrides: ["TvSettings"],
+    certificate: "platform",
+    privileged: true,
+    system_ext_specific: true,
+    dex_preopt: {
+        enabled: false,
+    },
+    required: [
+        "privapp-permissions-franklin-settings.xml",
+        "default-permissions-franklin-settings.xml",
+    ],
+}
+
+android_app_import {
+    name: "FranklinKeyboard",
+    apk: "FranklinKeyboard.apk",
+    certificate: "platform",
+    system_ext_specific: true,
+    dex_preopt: {
+        enabled: false,
+    },
+}
+
+android_app_import {
+    name: "FranklinVoiceOverlay",
+    apk: "FranklinVoiceOverlay.apk",
+    certificate: "platform",
+    system_ext_specific: true,
+    dex_preopt: {
+        enabled: false,
+    },
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-franklin-settings.xml",
+    src: "privapp-permissions-franklin-settings.xml",
+    sub_dir: "permissions",
+    system_ext_specific: true,
+}
+
+prebuilt_etc {
+    name: "default-permissions-franklin-settings.xml",
+    src: "default-permissions-franklin-settings.xml",
+    sub_dir: "default-permissions",
+    system_ext_specific: true,
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome Graphite SystemUI overlay (Power menu / Global actions) -->
+<resources>
+    <color name="global_actions_grid_background">#FF202127</color>
+    <color name="global_actions_separated_background">#FF272930</color>
+    <color name="global_actions_lite_button_background_focused">#FFF5F6FA</color>
+</resources>

@@ -14,3 +14,9 @@
 *.zip
 __pycache__/
 *.pyc
+
+# Gradle / Compose TV local build artifacts (only prebuilt release APKs in FranklinRemoteSetup/ & FranklinTvUiApps/ are tracked)
+device/jio/franklin/tv-ui/.gradle/
+device/jio/franklin/tv-ui/build/
+device/jio/franklin/tv-ui/*/build/
+device/jio/franklin/tv-ui/local.properties
