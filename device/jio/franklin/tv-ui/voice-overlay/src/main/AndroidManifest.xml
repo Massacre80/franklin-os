@@ -7,6 +7,9 @@
 
     <application
         android:allowBackup="false"
+        android:banner="@mipmap/ic_launcher_voice"
+        android:icon="@mipmap/ic_launcher_voice"
+        android:roundIcon="@mipmap/ic_launcher_voice"
         android:label="Franklin Voice"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar.TranslucentDecor">

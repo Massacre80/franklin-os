@@ -19,11 +19,18 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.MODIFY_USER_PREFERRED_DISPLAY_MODE" />
+    <uses-permission android:name="android.permission.MANAGE_ETHERNET_NETWORKS" />
+    <uses-permission android:name="android.permission.MANAGE_USB" />
+    <uses-permission android:name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
     <uses-permission android:name="android.permission.REBOOT" />
 
     <application
         android:allowBackup="false"
+        android:banner="@mipmap/ic_launcher_settings"
+        android:icon="@mipmap/ic_launcher_settings"
         android:label="Settings"
+        android:roundIcon="@mipmap/ic_launcher_settings"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -33,7 +40,8 @@
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
             android:launchMode="singleTop"
-            android:screenOrientation="landscape">
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -45,6 +53,10 @@
                 <action android:name="android.settings.BLUETOOTH_SETTINGS" />
                 <action android:name="android.settings.DISPLAY_SETTINGS" />
                 <action android:name="android.settings.APPLICATION_SETTINGS" />
+                <action android:name="android.settings.PRIVACY_SETTINGS" />
+                <action android:name="android.settings.SECURITY_SETTINGS" />
+                <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
+                <action android:name="android.settings.SYNC_SETTINGS" />
                 <action android:name="android.settings.DEVICE_INFO_SETTINGS" />
                 <action android:name="com.jio.franklin.action.SETTINGS" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -56,11 +68,18 @@
             android:name=".QuickSettingsActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
+            android:label="Quick Settings"
             android:launchMode="singleTop"
             android:screenOrientation="landscape"
             android:theme="@android:style/Theme.Material.NoActionBar.TranslucentDecor">
             <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="com.jio.franklin.action.QUICK_SETTINGS" />
+                <action android:name="com.android.tv.action.OPEN_QUICK_SETTINGS" />
+                <action android:name="android.settings.QUICK_SETTINGS" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

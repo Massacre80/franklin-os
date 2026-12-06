@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 17 Expressive TV Remote -->
+    <path android:pathData="M54,26c8.84,0 16,7.16 16,16v24c0,8.84 -7.16,16 -16,16s-16,-7.16 -16,-16V42c0,-8.84 7.16,-16 16,-16z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="38"
+                android:startY="26"
+                android:endX="70"
+                android:endY="82"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF00ACC1" />
+                <item android:offset="1.0" android:color="#FF00796B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#B2EBF2D9" android:pathData="M54,36a9,9 0 1,0 0,18a9,9 0 1,0 0,-18z" />
+    <path android:fillColor="#FF004D40" android:pathData="M54,41a4,4 0 1,0 0,8a4,4 0 1,0 0,-8z" />
+    <path android:fillColor="#FFE0F7FA" android:pathData="M48,62a3,3 0 1,0 0,6a3,3 0 1,0 0,-6zM60,62a3,3 0 1,0 0,6a3,3 0 1,0 0,-6z" />
+</vector>

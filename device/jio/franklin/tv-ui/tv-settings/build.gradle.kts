@@ -11,8 +11,8 @@ android {
         applicationId = "com.jio.franklin.settings"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0-m3e"
+        versionCode = 7
+        versionName = "1.6-m3e"
     }
 
     compileOptions {

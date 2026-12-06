@@ -1,41 +1,122 @@
 package com.jio.franklin.settings
 
+import android.accounts.Account
+import android.accounts.AccountManager
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.admin.DevicePolicyManager
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbManager
+import android.location.LocationManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
+import android.os.SystemClock
+import android.os.storage.StorageManager
 import android.provider.Settings
 import android.system.Os
 import android.view.Display
+import android.view.InputDevice
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.InputMethodManager
+import java.io.File
 import java.net.Inet4Address
+import java.security.MessageDigest
 import java.util.Locale
+
+data class ConnectedWifiInfo(
+    val ssid: String,
+    val networkId: Int,
+    val band: String,
+    val frequencyMhz: Int,
+    val linkSpeedMbps: Int,
+    val rssi: Int,
+    val signalLabel: String,
+    val security: String,
+    val ipAddress: String,
+    val gateway: String,
+    val dnsServers: String,
+    val macAddress: String,
+)
 
 data class WifiScanItem(
     val ssid: String,
     val band: String,
     val rssi: Int,
+    val signalLabel: String,
     val secured: Boolean,
+    val securityLabel: String,
+    val isSaved: Boolean = false,
+    val savedNetworkId: Int = -1,
+    val isConnected: Boolean = false,
+)
+
+data class SavedWifiItem(
+    val ssid: String,
+    val networkId: Int,
+    val isConnected: Boolean,
+)
+
+data class EthernetSnapshot(
+    val present: Boolean = false,
+    val linkUp: Boolean = false,
+    val enabled: Boolean = true,
+    val speedMbps: Int = 0,
+    val macAddress: String = "—",
+    val ipAddress: String = "—",
+    val gateway: String = "—",
+    val dnsServers: String = "—",
 )
 
 data class NetworkSnapshot(
     val wifiEnabled: Boolean = true,
+    val hasInternet: Boolean = false,
     val transportLabel: String = "Disconnected",
     val ipAddress: String = "—",
+    val gateway: String = "—",
     val dnsServers: String = "—",
     val interfaceName: String = "—",
+    val connectedWifi: ConnectedWifiInfo? = null,
+    val savedNetworks: List<SavedWifiItem> = emptyList(),
     val networks: List<WifiScanItem> = emptyList(),
+    val ethernet: EthernetSnapshot = EthernetSnapshot(),
+)
+
+data class UsbDeviceItem(
+    val deviceName: String,
+    val label: String,
+    val vidPid: String,
+    val classLabel: String,
+)
+
+data class ExternalStorageItem(
+    val id: String,
+    val label: String,
+    val state: String,
+    val isMounted: Boolean,
+)
+
+data class UsbSnapshot(
+    val devices: List<UsbDeviceItem> = emptyList(),
+    val externalVolumes: List<ExternalStorageItem> = emptyList(),
+    val massStorageEnabled: Boolean = true,
+    val wirelessAdbEnabled: Boolean = false,
+    val usbConfig: String = "adb",
 )
 
 data class InstalledAppItem(
@@ -65,6 +146,10 @@ data class DisplaySnapshot(
     val currentModeLabel: String = "—",
     val supportedModes: List<DisplayModeOption> = emptyList(),
     val hdrSupported: String = "SDR",
+    val hdrConversionMode: Int = 2, // 1=Passthrough, 2=System, 3=Force SDR
+    val matchFrameRateMode: Int = 1, // 0=Never, 1=Seamless, 2=Always
+    val surroundMode: Int = 0, // 0=Auto, 1=Never (PCM), 2=Always (Passthrough)
+    val audioOutputs: List<String> = emptyList(),
     val cecEnabled: Boolean = false,
     val systemSoundsEnabled: Boolean = false,
     val mediaVolumePercent: Int = 80,
@@ -85,13 +170,81 @@ data class SystemPrefsSnapshot(
     val installedImes: List<ImeOption> = emptyList(),
 )
 
+data class DeveloperOptionsSnapshot(
+    val enabled: Boolean = false,
+    val adbEnabled: Boolean = false,
+    val wirelessAdbEnabled: Boolean = false,
+    val stayAwake: Boolean = false,
+    val verifyAppsOverUsb: Boolean = true,
+    val wifiVerboseLogging: Boolean = false,
+    val showTaps: Boolean = false,
+    val pointerLocation: Boolean = false,
+    val forceRtl: Boolean = false,
+    val windowAnimScale: Float = 1.0f,
+    val transitionAnimScale: Float = 1.0f,
+    val animatorDurationScale: Float = 1.0f,
+)
+
+data class AccountItem(
+    val name: String,
+    val type: String,
+    val typeLabel: String,
+)
+
+data class UnknownSourceAppItem(
+    val packageName: String,
+    val label: String,
+    val uid: Int,
+    val allowed: Boolean,
+)
+
+data class SpecialAccessAppItem(
+    val packageName: String,
+    val label: String,
+    val uid: Int,
+    val allowed: Boolean,
+)
+
+data class PrivacySecuritySnapshot(
+    val locationEnabled: Boolean = false,
+    val usageDiagnosticsEnabled: Boolean = false,
+    val playProtectVerifyEnabled: Boolean = true,
+    val pinEnabled: Boolean = false,
+    val activeDeviceAdminsCount: Int = 0,
+    val unknownSourceApps: List<UnknownSourceAppItem> = emptyList(),
+    val overlayApps: List<SpecialAccessAppItem> = emptyList(),
+    val writeSettingsApps: List<SpecialAccessAppItem> = emptyList(),
+    val usageStatsApps: List<SpecialAccessAppItem> = emptyList(),
+)
+
+data class AccessibilityServiceItem(
+    val id: String,
+    val label: String,
+    val enabled: Boolean,
+)
+
+data class AccessibilitySnapshot(
+    val captionsEnabled: Boolean = false,
+    val fontScale: Float = 1.0f,
+    val boldTextEnabled: Boolean = false,
+    val highContrastText: Boolean = false,
+    val audioDescriptionEnabled: Boolean = false,
+    val services: List<AccessibilityServiceItem> = emptyList(),
+)
+
 data class DeviceAboutSnapshot(
+    val deviceName: String = Build.MODEL,
     val model: String = Build.MODEL,
     val device: String = Build.DEVICE,
     val androidVersion: String = Build.VERSION.RELEASE,
+    val sdkInt: Int = Build.VERSION.SDK_INT,
     val buildDisplay: String = Build.DISPLAY,
     val kernelVersion: String = runCatching { Os.uname().release }.getOrDefault("—"),
     val securityPatch: String = Build.VERSION.SECURITY_PATCH,
+    val serialNumber: String = "—",
+    val wifiMac: String = "—",
+    val ethMac: String = "—",
+    val uptimeLabel: String = "—",
     val adbEnabled: Boolean = false,
 )
 
@@ -119,33 +272,327 @@ object SystemTelemetry {
             ?.firstOrNull { it is Inet4Address }
             ?.hostAddress
             ?: "—"
+        val gateway = links?.routes
+            ?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
+            ?.gateway?.hostAddress
+            ?: "—"
         val dns = links?.dnsServers?.take(2)?.mapNotNull { it.hostAddress }?.joinToString(", ").orEmpty().ifBlank { "—" }
         val iface = links?.interfaceName ?: "—"
 
+        // Read saved Wi-Fi configurations via privileged WifiManager API (fallback to configuredNetworks)
+        val savedMap = mutableMapOf<String, Int>()
+        runCatching {
+            val rawConfigs = runCatching {
+                @Suppress("UNCHECKED_CAST")
+                WifiManager::class.java.getMethod("getPrivilegedConfiguredNetworks").invoke(wm) as? List<*>
+            }.getOrNull() ?: runCatching {
+                @Suppress("DEPRECATION")
+                wm?.configuredNetworks
+            }.getOrNull()
+
+            rawConfigs.orEmpty().forEach { cfg ->
+                if (cfg != null) {
+                    val ssid = runCatching { cfg.javaClass.getField("SSID").get(cfg) as? String }.getOrNull()
+                        ?.trim('"').orEmpty()
+                    val netId = runCatching { cfg.javaClass.getField("networkId").getInt(cfg) }.getOrDefault(-1)
+                    if (ssid.isNotBlank() && netId >= 0) {
+                        savedMap[ssid] = netId
+                    }
+                }
+            }
+        }
+
+        // Read currently connected Wi-Fi info: prefer WifiManager.connectionInfo first because
+        // ConnectivityManager.getNetworkCapabilities(active).transportInfo redacts SSID on Android 12+
+        val wmInfo = runCatching { @Suppress("DEPRECATION") wm?.connectionInfo }.getOrNull()
+        val capInfo = runCatching { caps?.transportInfo as? android.net.wifi.WifiInfo }.getOrNull()
+        val wmSsid = wmInfo?.ssid?.trim('"').orEmpty()
+        val capSsid = capInfo?.ssid?.trim('"').orEmpty()
+        val wifiInfo = when {
+            wmSsid.isNotBlank() && !wmSsid.equals("<unknown ssid>", ignoreCase = true) -> wmInfo
+            capSsid.isNotBlank() && !capSsid.equals("<unknown ssid>", ignoreCase = true) -> capInfo
+            else -> wmInfo ?: capInfo
+        }
+
+        val scanRaw = runCatching { wm?.scanResults.orEmpty() }.getOrDefault(emptyList())
+        val rawSsidCandidate = wifiInfo?.ssid?.trim('"').orEmpty()
+            .takeIf { it.isNotBlank() && !it.equals("<unknown ssid>", ignoreCase = true) }
+            ?: wifiInfo?.bssid?.let { bssid ->
+                scanRaw.firstOrNull { it.BSSID.equals(bssid, ignoreCase = true) }?.wifiSsid?.toString()?.trim('"')
+            }.orEmpty()
+
+        val transportIsWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val isWifiConnected = transportIsWifi ||
+            (rawSsidCandidate.isNotBlank() && (wifiInfo?.networkId ?: -1) >= 0)
+        val rawConnectedSsid = rawSsidCandidate.ifBlank {
+            if (transportIsWifi) "Connected Wi-Fi" else ""
+        }
+        val connectedSecurity = if (isWifiConnected) {
+            val capsStr = scanRaw.firstOrNull { it.wifiSsid?.toString()?.trim('"') == rawConnectedSsid }?.capabilities.orEmpty()
+            securityLabelFor(capsStr)
+        } else "—"
+
+        val wifiMac = runCatching {
+            File("/sys/class/net/wlan0/address").readText().trim().uppercase(Locale.US)
+        }.getOrDefault("—")
+
+        val connectedWifi = if (isWifiConnected && wifiInfo != null) {
+            val freq = wifiInfo.frequency
+            val band = when {
+                freq >= 5925 -> "6 GHz"
+                freq >= 5000 -> "5 GHz"
+                freq > 0 -> "2.4 GHz"
+                else -> "Wi-Fi"
+            }
+            ConnectedWifiInfo(
+                ssid = rawConnectedSsid,
+                networkId = wifiInfo.networkId.takeIf { it >= 0 } ?: savedMap[rawConnectedSsid] ?: -1,
+                band = band,
+                frequencyMhz = freq,
+                linkSpeedMbps = wifiInfo.linkSpeed.coerceAtLeast(0),
+                rssi = wifiInfo.rssi,
+                signalLabel = signalLabelFor(wifiInfo.rssi),
+                security = connectedSecurity,
+                ipAddress = ip,
+                gateway = gateway,
+                dnsServers = dns,
+                macAddress = wifiMac,
+            )
+        } else null
+
+        // Club 2.4 GHz & 5 GHz APs sharing the same SSID into a single deduplicated row
         val scanned = runCatching {
-            wm?.scanResults.orEmpty()
+            scanRaw
                 .mapNotNull { sr ->
                     val ssid = sr.wifiSsid?.toString()?.trim('"').orEmpty()
-                    if (ssid.isBlank()) null
-                    else WifiScanItem(
+                    if (ssid.isBlank()) null else ssid to sr
+                }
+                .groupBy({ it.first }, { it.second })
+                .map { (ssid, aps) ->
+                    val has6 = aps.any { it.frequency >= 5925 }
+                    val has5 = aps.any { it.frequency in 5000..5924 }
+                    val has24 = aps.any { it.frequency in 2400..2500 }
+                    val bandLabel = buildList {
+                        if (has24) add("2.4")
+                        if (has5) add("5")
+                        if (has6) add("6")
+                    }.joinToString(" / ").let { if (it.isBlank()) "Wi-Fi" else "$it GHz" }
+
+                    val best = aps.maxBy { it.level }
+                    val secLabel = securityLabelFor(best.capabilities)
+                    val savedId = savedMap[ssid] ?: -1
+                    WifiScanItem(
                         ssid = ssid,
-                        band = if (sr.frequency >= 5000) "5 GHz" else "2.4 GHz",
-                        rssi = sr.level,
-                        secured = sr.capabilities.contains("WPA") || sr.capabilities.contains("WEP"),
+                        band = bandLabel,
+                        rssi = best.level,
+                        signalLabel = signalLabelFor(best.level),
+                        secured = secLabel != "Open",
+                        securityLabel = secLabel,
+                        isSaved = savedId >= 0,
+                        savedNetworkId = savedId,
+                        isConnected = connectedWifi?.ssid == ssid,
                     )
                 }
-                .distinctBy { it.ssid }
-                .sortedByDescending { it.rssi }
+                .sortedWith(
+                    compareByDescending<WifiScanItem> { it.isConnected }
+                        .thenByDescending { it.isSaved }
+                        .thenByDescending { it.rssi }
+                )
         }.getOrDefault(emptyList())
+
+        val savedList = savedMap.entries
+            .map { (ssid, id) -> SavedWifiItem(ssid, id, connectedWifi?.ssid == ssid) }
+            .sortedWith(compareByDescending<SavedWifiItem> { it.isConnected }.thenBy { it.ssid.lowercase(Locale.US) })
+
+        val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true ||
+            (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true && ip != "—")
 
         return NetworkSnapshot(
             wifiEnabled = runCatching { wm?.isWifiEnabled == true }.getOrDefault(false),
+            hasInternet = hasInternet,
             transportLabel = transport,
             ipAddress = ip,
+            gateway = gateway,
             dnsServers = dns,
             interfaceName = iface,
+            connectedWifi = connectedWifi,
+            savedNetworks = savedList,
             networks = scanned,
+            ethernet = readEthernet(cm),
         )
+    }
+
+    private fun signalLabelFor(rssi: Int): String = when {
+        rssi >= -55 -> "Excellent"
+        rssi >= -67 -> "Good"
+        rssi >= -78 -> "Fair"
+        else -> "Weak"
+    }
+
+    private fun securityLabelFor(capabilities: String): String = when {
+        capabilities.contains("SAE") && capabilities.contains("PSK") -> "WPA2/WPA3"
+        capabilities.contains("SAE") -> "WPA3"
+        capabilities.contains("WPA") -> "WPA2"
+        capabilities.contains("WEP") -> "WEP"
+        else -> "Open"
+    }
+
+    private fun readEthernet(cm: ConnectivityManager?): EthernetSnapshot {
+        val ethDir = File("/sys/class/net/eth0")
+        val present = ethDir.exists()
+        val carrier = runCatching { File(ethDir, "carrier").readText().trim() == "1" }.getOrDefault(false)
+        val operstate = runCatching { File(ethDir, "operstate").readText().trim() }.getOrDefault("down")
+        val speed = runCatching { File(ethDir, "speed").readText().trim().toInt() }.getOrDefault(0).coerceAtLeast(0)
+        val mac = runCatching { File(ethDir, "address").readText().trim().uppercase(Locale.US) }.getOrDefault("—")
+
+        var ethIp = "—"
+        var ethGw = "—"
+        var ethDns = "—"
+        var ethConnected = false
+
+        runCatching {
+            cm?.allNetworks.orEmpty().forEach { net ->
+                val caps = cm?.getNetworkCapabilities(net)
+                if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true) {
+                    ethConnected = true
+                    val lp = cm.getLinkProperties(net)
+                    ethIp = lp?.linkAddresses?.map { it.address }?.firstOrNull { it is Inet4Address }?.hostAddress ?: "—"
+                    ethGw = lp?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress ?: "—"
+                    ethDns = lp?.dnsServers?.take(2)?.mapNotNull { it.hostAddress }?.joinToString(", ").orEmpty().ifBlank { "—" }
+                }
+            }
+        }
+
+        return EthernetSnapshot(
+            present = present,
+            linkUp = carrier || operstate.equals("up", ignoreCase = true) || ethConnected,
+            enabled = true,
+            speedMbps = speed,
+            macAddress = mac,
+            ipAddress = ethIp,
+            gateway = ethGw,
+            dnsServers = ethDns,
+        )
+    }
+
+    fun setEthernetEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            val em = context.getSystemService("ethernet") ?: return
+            em.javaClass.getMethod("setEthernetEnabled", Boolean::class.javaPrimitiveType).invoke(em, enabled)
+        }
+    }
+
+    fun readUsb(context: Context): UsbSnapshot {
+        val usbMgr = context.getSystemService(UsbManager::class.java)
+        val devicesByKey = linkedMapOf<String, UsbDeviceItem>()
+
+        // 1. Direct USB host devices (storage, hubs, DACs, cameras, raw USB)
+        runCatching {
+            usbMgr?.deviceList?.values.orEmpty().forEach { dev ->
+                val cls = when (if (dev.interfaceCount > 0) dev.getInterface(0).interfaceClass else dev.deviceClass) {
+                    UsbConstants.USB_CLASS_MASS_STORAGE -> "Mass Storage"
+                    UsbConstants.USB_CLASS_HID -> "USB HID"
+                    UsbConstants.USB_CLASS_AUDIO -> "USB Audio"
+                    UsbConstants.USB_CLASS_VIDEO -> "USB Camera"
+                    UsbConstants.USB_CLASS_HUB -> "USB Hub"
+                    UsbConstants.USB_CLASS_WIRELESS_CONTROLLER -> "Wireless Adapter"
+                    else -> "USB Peripheral"
+                }
+                val title = dev.productName?.takeIf { it.isNotBlank() }
+                    ?: dev.manufacturerName?.takeIf { it.isNotBlank() }
+                    ?: "USB Device ${dev.deviceId}"
+                val vidPid = String.format(Locale.US, "%04X:%04X", dev.vendorId, dev.productId)
+                devicesByKey["$vidPid:$title"] = UsbDeviceItem(dev.deviceName, title, vidPid, cls)
+            }
+        }
+
+        // 2. External HID / Input peripherals (USB mice, keyboards, gamepads, BLE remotes)
+        runCatching {
+            InputDevice.getDeviceIds().forEach { id ->
+                val dev = InputDevice.getDevice(id) ?: return@forEach
+                if (!dev.isExternal || dev.isVirtual) return@forEach
+                val name = dev.name?.trim().orEmpty()
+                if (name.isBlank()) return@forEach
+                val src = dev.sources
+                val cls = when {
+                    name.contains("remote", ignoreCase = true) -> "BLE / TV Remote"
+                    name.contains("mouse", ignoreCase = true) ||
+                        ((src and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE &&
+                            (src and InputDevice.SOURCE_KEYBOARD) != InputDevice.SOURCE_KEYBOARD) -> "Mouse / Pointer"
+                    (src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                        (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK -> "Gamepad / Controller"
+                    (src and InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD -> "Keyboard / Remote"
+                    else -> "External Input"
+                }
+                val vidPid = if (dev.vendorId != 0 || dev.productId != 0) {
+                    String.format(Locale.US, "%04X:%04X", dev.vendorId, dev.productId)
+                } else {
+                    "INPUT #$id"
+                }
+                val key = "$vidPid:$name"
+                if (!devicesByKey.containsKey(key)) {
+                    devicesByKey[key] = UsbDeviceItem("input:$id", name, vidPid, cls)
+                }
+            }
+        }
+
+        val devices = devicesByKey.values.toList()
+
+        val sm = context.getSystemService(StorageManager::class.java)
+        val extVols = runCatching {
+            sm?.storageVolumes.orEmpty()
+                .filter { !it.isPrimary }
+                .map { vol ->
+                    val volId = runCatching {
+                        vol.javaClass.getMethod("getId").invoke(vol) as? String
+                    }.getOrNull() ?: vol.uuid ?: vol.getDescription(context)
+                    ExternalStorageItem(
+                        id = volId,
+                        label = vol.getDescription(context),
+                        state = vol.state,
+                        isMounted = vol.state == Environment.MEDIA_MOUNTED,
+                    )
+                }
+        }.getOrDefault(emptyList())
+
+        val massStorage = runCatching {
+            Settings.Global.getInt(context.contentResolver, "usb_mass_storage_enabled", 1) == 1
+        }.getOrDefault(true)
+        val wifiAdb = runCatching {
+            Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", 0) == 1
+        }.getOrDefault(false)
+        val usbCfg = runCatching {
+            val sp = Class.forName("android.os.SystemProperties")
+            (sp.getMethod("get", String::class.java, String::class.java).invoke(null, "sys.usb.config", "adb") as? String)
+                ?.ifBlank { "none" } ?: "none"
+        }.getOrDefault("adb")
+
+        return UsbSnapshot(
+            devices = devices,
+            externalVolumes = extVols,
+            massStorageEnabled = massStorage,
+            wirelessAdbEnabled = wifiAdb,
+            usbConfig = usbCfg,
+        )
+    }
+
+    fun setUsbMassStorageEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, "usb_mass_storage_enabled", if (enabled) 1 else 0)
+        }
+    }
+
+    fun setWirelessAdbEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", if (enabled) 1 else 0)
+        }
+    }
+
+    fun ejectExternalVolume(context: Context, volumeId: String) {
+        val sm = context.getSystemService(StorageManager::class.java) ?: return
+        runCatching {
+            StorageManager::class.java.getMethod("unmount", String::class.java).invoke(sm, volumeId)
+        }
     }
 
     fun setWifiEnabled(context: Context, enabled: Boolean) {
@@ -165,32 +612,140 @@ object SystemTelemetry {
     }
 
     @SuppressLint("MissingPermission")
-    fun connectWifi(context: Context, ssid: String, passphrase: String?, secured: Boolean): Boolean {
+    fun connectWifi(
+        context: Context,
+        ssid: String,
+        passphrase: String?,
+        secured: Boolean,
+        onActionSuccess: () -> Unit = {},
+        onActionFailure: (String) -> Unit = {},
+    ): Boolean {
         val wm = context.applicationContext.getSystemService(WifiManager::class.java) ?: return false
-        val suggestionBuilder = WifiNetworkSuggestion.Builder().setSsid(ssid)
-        if (secured && !passphrase.isNullOrEmpty()) {
-            suggestionBuilder.setWpa2Passphrase(passphrase)
-        }
-        val status = runCatching { wm.addNetworkSuggestions(listOf(suggestionBuilder.build())) }.getOrDefault(-1)
 
-        // Also attempt privileged WifiManager.connect(WifiConfiguration, ActionListener) when platform-signed
-        runCatching {
+        // Official AOSP WifiManager.connect(WifiConfiguration, ActionListener) with setSecurityParams()
+        val invoked = runCatching {
             val cfgClass = Class.forName("android.net.wifi.WifiConfiguration")
             val cfg = cfgClass.getDeclaredConstructor().newInstance()
             cfgClass.getField("SSID").set(cfg, "\"$ssid\"")
+            val setSecParams = cfgClass.getMethod("setSecurityParams", Int::class.javaPrimitiveType)
             if (secured && !passphrase.isNullOrEmpty()) {
+                val srCaps = runCatching {
+                    wm.scanResults.firstOrNull { it.wifiSsid?.toString()?.trim('"') == ssid }?.capabilities.orEmpty()
+                }.getOrDefault("")
+                val saeOnly = srCaps.contains("SAE") && !srCaps.contains("PSK")
+                val secType = if (saeOnly) {
+                    cfgClass.getField("SECURITY_TYPE_SAE").getInt(null)
+                } else {
+                    cfgClass.getField("SECURITY_TYPE_PSK").getInt(null)
+                }
+                setSecParams.invoke(cfg, secType)
                 cfgClass.getField("preSharedKey").set(cfg, "\"$passphrase\"")
             } else {
-                val kmClass = Class.forName("android.net.wifi.WifiConfiguration\$KeyMgmt")
-                val noneVal = kmClass.getField("NONE").getInt(null)
-                val allowedKm = cfgClass.getField("allowedKeyManagement").get(cfg) as java.util.BitSet
-                allowedKm.set(noneVal)
+                val secOpen = cfgClass.getField("SECURITY_TYPE_OPEN").getInt(null)
+                setSecParams.invoke(cfg, secOpen)
             }
+
             val listenerClass = Class.forName("android.net.wifi.WifiManager\$ActionListener")
-            val connectMethod = WifiManager::class.java.getMethod("connect", cfgClass, listenerClass)
-            connectMethod.invoke(wm, cfg, null)
+            val listenerProxy = java.lang.reflect.Proxy.newProxyInstance(
+                listenerClass.classLoader,
+                arrayOf(listenerClass),
+            ) { _, method, args ->
+                when (method.name) {
+                    "onSuccess" -> onActionSuccess()
+                    "onFailure" -> onActionFailure(args?.firstOrNull()?.toString() ?: "error")
+                }
+                null
+            }
+            WifiManager::class.java.getMethod("connect", cfgClass, listenerClass).invoke(wm, cfg, listenerProxy)
+            true
+        }.getOrDefault(false)
+
+        if (!invoked) {
+            val suggestionBuilder = WifiNetworkSuggestion.Builder().setSsid(ssid)
+            if (secured && !passphrase.isNullOrEmpty()) {
+                suggestionBuilder.setWpa2Passphrase(passphrase)
+            }
+            val status = runCatching { wm.addNetworkSuggestions(listOf(suggestionBuilder.build())) }.getOrDefault(-1)
+            return status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS
         }
-        return status == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    fun connectSavedWifi(
+        context: Context,
+        networkId: Int,
+        onActionSuccess: () -> Unit = {},
+        onActionFailure: (String) -> Unit = {},
+    ): Boolean {
+        if (networkId < 0) return false
+        val wm = context.applicationContext.getSystemService(WifiManager::class.java) ?: return false
+        val invoked = runCatching {
+            val listenerClass = Class.forName("android.net.wifi.WifiManager\$ActionListener")
+            val listenerProxy = java.lang.reflect.Proxy.newProxyInstance(
+                listenerClass.classLoader,
+                arrayOf(listenerClass),
+            ) { _, method, args ->
+                when (method.name) {
+                    "onSuccess" -> onActionSuccess()
+                    "onFailure" -> onActionFailure(args?.firstOrNull()?.toString() ?: "error")
+                }
+                null
+            }
+            WifiManager::class.java.getMethod("connect", Int::class.javaPrimitiveType, listenerClass)
+                .invoke(wm, networkId, listenerProxy)
+            true
+        }.getOrDefault(false)
+        if (!invoked) {
+            @Suppress("DEPRECATION")
+            return runCatching { wm.enableNetwork(networkId, true) && wm.reconnect() }.getOrDefault(false)
+        }
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    fun disconnectWifi(context: Context) {
+        val wm = context.applicationContext.getSystemService(WifiManager::class.java) ?: return
+        @Suppress("DEPRECATION")
+        runCatching { wm.disconnect() }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun forgetWifi(context: Context, ssid: String, networkId: Int) {
+        val wm = context.applicationContext.getSystemService(WifiManager::class.java) ?: return
+        var targetId = networkId
+        if (targetId < 0) {
+            runCatching {
+                @Suppress("UNCHECKED_CAST")
+                val configs = runCatching {
+                    WifiManager::class.java.getMethod("getPrivilegedConfiguredNetworks").invoke(wm) as? List<*>
+                }.getOrNull() ?: @Suppress("DEPRECATION") wm.configuredNetworks
+                configs.orEmpty().forEach { cfg ->
+                    if (cfg != null) {
+                        val s = runCatching { cfg.javaClass.getField("SSID").get(cfg) as? String }.getOrNull()?.trim('"')
+                        if (s == ssid) {
+                            targetId = runCatching { cfg.javaClass.getField("networkId").getInt(cfg) }.getOrDefault(-1)
+                        }
+                    }
+                }
+            }
+        }
+        if (targetId >= 0) {
+            val forgot = runCatching {
+                val listenerClass = Class.forName("android.net.wifi.WifiManager\$ActionListener")
+                WifiManager::class.java.getMethod("forget", Int::class.javaPrimitiveType, listenerClass)
+                    .invoke(wm, targetId, null)
+                true
+            }.getOrDefault(false)
+            if (!forgot) {
+                @Suppress("DEPRECATION")
+                runCatching { wm.removeNetwork(targetId) }
+            }
+        }
+        runCatching {
+            val suggestions = wm.networkSuggestions.filter { it.ssid == ssid }
+            if (suggestions.isNotEmpty()) wm.removeNetworkSuggestions(suggestions)
+        }
     }
 
     fun readDisplay(context: Context, display: Display?): DisplaySnapshot {
@@ -232,16 +787,92 @@ object SystemTelemetry {
         val sounds = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, 0) == 1
         }.getOrDefault(false)
+        val hdrConv = runCatching {
+            Settings.Global.getInt(context.contentResolver, "hdr_conversion_mode", 2)
+        }.getOrDefault(2)
+        val matchFps = runCatching {
+            Settings.Secure.getInt(context.contentResolver, "match_content_frame_rate", 1)
+        }.getOrDefault(1)
+        val surround = runCatching {
+            Settings.Global.getInt(context.contentResolver, "encoded_surround_output", 0)
+        }.getOrDefault(0)
+        val outputs = runCatching {
+            audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+                .mapNotNull { dev ->
+                    when (dev.type) {
+                        AudioDeviceInfo.TYPE_HDMI -> "HDMI Audio"
+                        AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI ARC"
+                        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI eARC"
+                        AudioDeviceInfo.TYPE_LINE_DIGITAL -> "Optical / SPDIF"
+                        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth (${dev.productName})"
+                        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> "LE Audio (${dev.productName})"
+                        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Audio (${dev.productName})"
+                        else -> null
+                    }
+                }
+                .distinct()
+        }.getOrDefault(emptyList())
 
         return DisplaySnapshot(
             currentModeId = activeMode?.modeId ?: 0,
             currentModeLabel = activeLabel,
             supportedModes = supported,
             hdrSupported = hdrLabel,
+            hdrConversionMode = hdrConv,
+            matchFrameRateMode = matchFps,
+            surroundMode = surround,
+            audioOutputs = outputs,
             cecEnabled = cec,
             systemSoundsEnabled = sounds,
             mediaVolumePercent = volPercent,
         )
+    }
+
+    fun setGlobalDisplayMode(context: Context, display: Display?, modeId: Int): Boolean {
+        val dm = context.getSystemService(DisplayManager::class.java) ?: return false
+        val targetMode = display?.supportedModes?.firstOrNull { it.modeId == modeId } ?: return false
+        return runCatching {
+            DisplayManager::class.java
+                .getMethod("setGlobalUserPreferredDisplayMode", Display.Mode::class.java)
+                .invoke(dm, targetMode)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun setHdrConversionMode(context: Context, mode: Int) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, "hdr_conversion_mode", mode)
+        }
+    }
+
+    fun setMatchFrameRateMode(context: Context, mode: Int) {
+        runCatching {
+            Settings.Secure.putInt(context.contentResolver, "match_content_frame_rate", mode)
+        }
+    }
+
+    fun setSurroundSoundMode(context: Context, mode: Int) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, "encoded_surround_output", mode)
+        }
+    }
+
+    fun hdrModeLabel(mode: Int): String = when (mode) {
+        1 -> "Passthrough"
+        3 -> "Force SDR"
+        else -> "System (Auto)"
+    }
+
+    fun frameRateLabel(mode: Int): String = when (mode) {
+        0 -> "Never"
+        2 -> "Always"
+        else -> "Seamless"
+    }
+
+    fun surroundLabel(mode: Int): String = when (mode) {
+        1 -> "Never (PCM Stereo)"
+        2 -> "Always (Passthrough)"
+        else -> "Auto"
     }
 
     fun setMediaVolumePercent(context: Context, percent: Int): Int {
@@ -363,11 +994,339 @@ object SystemTelemetry {
         }
     }
 
+    fun readDeveloperOptions(context: Context): DeveloperOptionsSnapshot {
+        val cr = context.contentResolver
+        return DeveloperOptionsSnapshot(
+            enabled = runCatching { Settings.Global.getInt(cr, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1 }.getOrDefault(false),
+            adbEnabled = runCatching { Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, 0) == 1 }.getOrDefault(false),
+            wirelessAdbEnabled = runCatching { Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1 }.getOrDefault(false),
+            stayAwake = runCatching { Settings.Global.getInt(cr, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0) != 0 }.getOrDefault(false),
+            verifyAppsOverUsb = runCatching { Settings.Global.getInt(cr, "verifier_verify_adb_installs", 1) == 1 }.getOrDefault(true),
+            wifiVerboseLogging = runCatching { Settings.Global.getInt(cr, "wifi_verbose_logging_enabled", 0) == 1 }.getOrDefault(false),
+            showTaps = runCatching { Settings.System.getInt(cr, "show_touches", 0) == 1 }.getOrDefault(false),
+            pointerLocation = runCatching { Settings.System.getInt(cr, "pointer_location", 0) == 1 }.getOrDefault(false),
+            forceRtl = runCatching { Settings.Global.getInt(cr, "debug.force_rtl", 0) == 1 }.getOrDefault(false),
+            windowAnimScale = runCatching { Settings.Global.getFloat(cr, Settings.Global.WINDOW_ANIMATION_SCALE, 1f) }.getOrDefault(1f),
+            transitionAnimScale = runCatching { Settings.Global.getFloat(cr, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) }.getOrDefault(1f),
+            animatorDurationScale = runCatching { Settings.Global.getFloat(cr, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }.getOrDefault(1f),
+        )
+    }
+
+    fun setDeveloperOptionsEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, if (enabled) 1 else 0)
+        }
+    }
+
+    fun setStayAwake(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, if (enabled) 7 else 0)
+        }
+    }
+
+    fun setVerifyAppsOverUsb(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, "verifier_verify_adb_installs", if (enabled) 1 else 0)
+        }
+    }
+
+    fun setWifiVerboseLogging(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, "wifi_verbose_logging_enabled", if (enabled) 1 else 0)
+            val wm = context.applicationContext.getSystemService(WifiManager::class.java)
+            WifiManager::class.java.getMethod("setVerboseLoggingEnabled", Boolean::class.javaPrimitiveType).invoke(wm, enabled)
+        }
+    }
+
+    fun setShowTaps(context: Context, enabled: Boolean) {
+        runCatching { Settings.System.putInt(context.contentResolver, "show_touches", if (enabled) 1 else 0) }
+    }
+
+    fun setPointerLocation(context: Context, enabled: Boolean) {
+        runCatching { Settings.System.putInt(context.contentResolver, "pointer_location", if (enabled) 1 else 0) }
+    }
+
+    fun setForceRtl(context: Context, enabled: Boolean) {
+        runCatching { Settings.Global.putInt(context.contentResolver, "debug.force_rtl", if (enabled) 1 else 0) }
+    }
+
+    fun cycleAnimationScale(context: Context, key: String, current: Float) {
+        val steps = listOf(0f, 0.5f, 1.0f, 1.5f, 2.0f)
+        val idx = steps.indexOfFirst { kotlin.math.abs(it - current) < 0.05f }.takeIf { it >= 0 } ?: 2
+        val next = steps[(idx + 1) % steps.size]
+        runCatching { Settings.Global.putFloat(context.contentResolver, key, next) }
+    }
+
+    fun formatScale(scale: Float): String = if (scale <= 0.01f) "Off" else String.format(Locale.US, "%.1fx", scale)
+
     fun readAbout(context: Context): DeviceAboutSnapshot {
+        val cr = context.contentResolver
         val adb = runCatching {
-            Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+            Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, 0) == 1
         }.getOrDefault(false)
-        return DeviceAboutSnapshot(adbEnabled = adb)
+        val devName = runCatching {
+            Settings.Global.getString(cr, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: Build.MODEL
+        val serial = runCatching {
+            val sp = Class.forName("android.os.SystemProperties")
+            (sp.getMethod("get", String::class.java, String::class.java).invoke(null, "ro.serialno", "") as? String)
+                ?.ifBlank { Build.UNKNOWN } ?: Build.UNKNOWN
+        }.getOrDefault(Build.UNKNOWN)
+        val wlanMac = runCatching { File("/sys/class/net/wlan0/address").readText().trim().uppercase(Locale.US) }.getOrDefault("—")
+        val ethMac = runCatching { File("/sys/class/net/eth0/address").readText().trim().uppercase(Locale.US) }.getOrDefault("—")
+        val upSec = SystemClock.elapsedRealtime() / 1000L
+        val h = upSec / 3600L
+        val m = (upSec % 3600L) / 60L
+        val s = upSec % 60L
+        val uptime = String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+        return DeviceAboutSnapshot(
+            deviceName = devName,
+            serialNumber = serial,
+            wifiMac = wlanMac,
+            ethMac = ethMac,
+            uptimeLabel = uptime,
+            adbEnabled = adb,
+        )
+    }
+
+    fun readAccounts(context: Context): List<AccountItem> = runCatching {
+        val am = AccountManager.get(context)
+        val authMap = am.authenticatorTypes.associateBy { it.type }
+        val pm = context.packageManager
+        am.accounts.map { acc ->
+            val label = authMap[acc.type]?.let { auth ->
+                runCatching { pm.getResourcesForApplication(auth.packageName).getString(auth.labelId) }.getOrNull()
+            } ?: when (acc.type) {
+                "com.google" -> "Google"
+                else -> acc.type.substringAfterLast('.').replaceFirstChar { it.uppercase(Locale.US) }
+            }
+            AccountItem(name = acc.name, type = acc.type, typeLabel = label)
+        }
+    }.getOrDefault(emptyList())
+
+    fun syncAccount(name: String, type: String) {
+        runCatching {
+            val acc = Account(name, type)
+            val extras = Bundle().apply {
+                putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+            }
+            ContentResolver.requestSync(acc, null, extras)
+        }
+    }
+
+    fun removeAccount(context: Context, name: String, type: String): Boolean = runCatching {
+        val am = AccountManager.get(context)
+        am.removeAccountExplicitly(Account(name, type))
+    }.getOrDefault(false)
+
+    private const val PREF_PIN_HASH_KEY = "franklin_tv_security_pin_hash"
+
+    private fun hashPin(pin: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest("franklin:$pin".toByteArray())
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun readPrivacySecurity(context: Context): PrivacySecuritySnapshot {
+        val cr = context.contentResolver
+        val lm = context.getSystemService(LocationManager::class.java)
+        val locationOn = runCatching { lm?.isLocationEnabled == true }.getOrDefault(false)
+        val diagnosticsOn = runCatching { Settings.Global.getInt(cr, "multi_cb", 0) == 1 }.getOrDefault(false)
+        val playProtectOn = runCatching { Settings.Global.getInt(cr, "package_verifier_user_consent", 1) >= 1 }.getOrDefault(true)
+        val pinHash = runCatching { Settings.Secure.getString(cr, PREF_PIN_HASH_KEY).orEmpty() }.getOrDefault("")
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        val adminsCount = runCatching { dpm?.activeAdmins?.size ?: 0 }.getOrDefault(0)
+
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+        val pm = context.packageManager
+        val installedPkgs = runCatching { pm.getInstalledPackages(PackageManager.GET_PERMISSIONS) }.getOrDefault(emptyList())
+
+        fun collectOpApps(permission: String, opStr: String): List<SpecialAccessAppItem> = installedPkgs.mapNotNull { pkg ->
+            val req = pkg.requestedPermissions ?: return@mapNotNull null
+            if (!req.contains(permission)) return@mapNotNull null
+            val ai = pkg.applicationInfo ?: return@mapNotNull null
+            val mode = runCatching {
+                @Suppress("DEPRECATION")
+                appOps?.unsafeCheckOpNoThrow(opStr, ai.uid, pkg.packageName)
+            }.getOrDefault(AppOpsManager.MODE_DEFAULT)
+            SpecialAccessAppItem(
+                packageName = pkg.packageName,
+                label = pm.getApplicationLabel(ai).toString(),
+                uid = ai.uid,
+                allowed = mode == AppOpsManager.MODE_ALLOWED,
+            )
+        }.sortedBy { it.label.lowercase(Locale.US) }
+
+        val unknownApps = collectOpApps(android.Manifest.permission.REQUEST_INSTALL_PACKAGES, "android:request_install_packages")
+            .map { UnknownSourceAppItem(it.packageName, it.label, it.uid, it.allowed) }
+        val overlayApps = collectOpApps(android.Manifest.permission.SYSTEM_ALERT_WINDOW, "android:system_alert_window")
+        val writeSettingsApps = collectOpApps(android.Manifest.permission.WRITE_SETTINGS, "android:write_settings")
+        val usageStatsApps = collectOpApps(android.Manifest.permission.PACKAGE_USAGE_STATS, "android:get_usage_stats")
+
+        return PrivacySecuritySnapshot(
+            locationEnabled = locationOn,
+            usageDiagnosticsEnabled = diagnosticsOn,
+            playProtectVerifyEnabled = playProtectOn,
+            pinEnabled = pinHash.isNotBlank(),
+            activeDeviceAdminsCount = adminsCount,
+            unknownSourceApps = unknownApps,
+            overlayApps = overlayApps,
+            writeSettingsApps = writeSettingsApps,
+            usageStatsApps = usageStatsApps,
+        )
+    }
+
+    fun setAppOpAllowed(context: Context, opStr: String, packageName: String, uid: Int, allowed: Boolean) {
+        runCatching {
+            val appOps = context.getSystemService(AppOpsManager::class.java) ?: return
+            val mode = if (allowed) AppOpsManager.MODE_ALLOWED else AppOpsManager.MODE_ERRORED
+            AppOpsManager::class.java.getMethod(
+                "setMode",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+            ).invoke(appOps, opStr, uid, packageName, mode)
+        }
+    }
+
+    fun setSystemLocale(locale: Locale): Boolean = runCatching {
+        val amClass = Class.forName("android.app.ActivityManager")
+        val service = amClass.getMethod("getService").invoke(null) ?: return false
+        val config = service.javaClass.getMethod("getConfiguration").invoke(service) as android.content.res.Configuration
+        config.setLocales(android.os.LocaleList(locale))
+        config.javaClass.getField("userSetLocale").setBoolean(config, true)
+        service.javaClass.getMethod("updatePersistentConfiguration", android.content.res.Configuration::class.java)
+            .invoke(service, config)
+        true
+    }.getOrDefault(false)
+
+    fun setLocationEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            val mode = if (enabled) Settings.Secure.LOCATION_MODE_HIGH_ACCURACY else Settings.Secure.LOCATION_MODE_OFF
+            @Suppress("DEPRECATION")
+            Settings.Secure.putInt(context.contentResolver, Settings.Secure.LOCATION_MODE, mode)
+        }
+    }
+
+    fun setUsageDiagnosticsEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, "multi_cb", if (enabled) 1 else 0)
+        }
+    }
+
+    fun setPlayProtectEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, "package_verifier_user_consent", if (enabled) 1 else -1)
+        }
+    }
+
+    fun setUnknownSourcesAllowed(context: Context, packageName: String, uid: Int, allowed: Boolean) {
+        runCatching {
+            val appOps = context.getSystemService(AppOpsManager::class.java) ?: return
+            val mode = if (allowed) AppOpsManager.MODE_ALLOWED else AppOpsManager.MODE_ERRORED
+            AppOpsManager::class.java.getMethod(
+                "setMode",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+            ).invoke(appOps, "android:request_install_packages", uid, packageName, mode)
+        }
+    }
+
+    fun setSecurityPin(context: Context, pin: String) {
+        runCatching {
+            Settings.Secure.putString(context.contentResolver, PREF_PIN_HASH_KEY, hashPin(pin))
+        }
+    }
+
+    fun verifySecurityPin(context: Context, pin: String): Boolean = runCatching {
+        val saved = Settings.Secure.getString(context.contentResolver, PREF_PIN_HASH_KEY).orEmpty()
+        saved.isNotBlank() && saved == hashPin(pin)
+    }.getOrDefault(false)
+
+    fun clearSecurityPin(context: Context) {
+        runCatching {
+            Settings.Secure.putString(context.contentResolver, PREF_PIN_HASH_KEY, "")
+        }
+    }
+
+    fun readAccessibility(context: Context): AccessibilitySnapshot {
+        val cr = context.contentResolver
+        val captions = runCatching { Settings.Secure.getInt(cr, "accessibility_captioning_enabled", 0) == 1 }.getOrDefault(false)
+        val scale = runCatching { Settings.System.getFloat(cr, Settings.System.FONT_SCALE, 1.0f) }.getOrDefault(1.0f)
+        val bold = runCatching { Settings.Secure.getInt(cr, "font_weight_adjustment", 0) > 0 }.getOrDefault(false)
+        val highContrast = runCatching { Settings.Secure.getInt(cr, "high_text_contrast_enabled", 0) == 1 }.getOrDefault(false)
+        val audioDesc = runCatching { Settings.Secure.getInt(cr, "enabled_accessibility_audio_description_by_default", 0) == 1 }.getOrDefault(false)
+
+        val am = context.getSystemService(AccessibilityManager::class.java)
+        val pm = context.packageManager
+        val enabledIds = runCatching {
+            Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+                .split(':')
+                .filter { it.isNotBlank() }
+                .toSet()
+        }.getOrDefault(emptySet())
+
+        val services = runCatching {
+            am?.installedAccessibilityServiceList.orEmpty().map { svc ->
+                val label = svc.resolveInfo?.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: svc.id
+                AccessibilityServiceItem(
+                    id = svc.id,
+                    label = label,
+                    enabled = enabledIds.contains(svc.id),
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        return AccessibilitySnapshot(
+            captionsEnabled = captions,
+            fontScale = scale,
+            boldTextEnabled = bold,
+            highContrastText = highContrast,
+            audioDescriptionEnabled = audioDesc,
+            services = services,
+        )
+    }
+
+    fun setCaptionsEnabled(context: Context, enabled: Boolean) {
+        runCatching { Settings.Secure.putInt(context.contentResolver, "accessibility_captioning_enabled", if (enabled) 1 else 0) }
+    }
+
+    fun setFontScale(context: Context, scale: Float) {
+        runCatching { Settings.System.putFloat(context.contentResolver, Settings.System.FONT_SCALE, scale) }
+    }
+
+    fun setBoldTextEnabled(context: Context, enabled: Boolean) {
+        runCatching { Settings.Secure.putInt(context.contentResolver, "font_weight_adjustment", if (enabled) 300 else 0) }
+    }
+
+    fun setHighContrastText(context: Context, enabled: Boolean) {
+        runCatching { Settings.Secure.putInt(context.contentResolver, "high_text_contrast_enabled", if (enabled) 1 else 0) }
+    }
+
+    fun setAudioDescriptionEnabled(context: Context, enabled: Boolean) {
+        runCatching { Settings.Secure.putInt(context.contentResolver, "enabled_accessibility_audio_description_by_default", if (enabled) 1 else 0) }
+    }
+
+    fun formatFontScale(scale: Float): String = when {
+        scale <= 0.90f -> "Small (0.85x)"
+        scale <= 1.05f -> "Default (1.0x)"
+        scale <= 1.20f -> "Large (1.15x)"
+        else -> "Largest (1.30x)"
+    }
+
+    fun requestFactoryReset(context: Context) {
+        runCatching {
+            val intent = Intent("android.intent.action.FACTORY_RESET").apply {
+                setPackage("android")
+                addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                putExtra("android.intent.extra.REASON", "FranklinTvSettings")
+                putExtra("android.intent.extra.WIPE_EXTERNAL_STORAGE", false)
+            }
+            context.sendBroadcast(intent)
+        }
     }
 
     fun requestReboot(context: Context, reason: String?) {

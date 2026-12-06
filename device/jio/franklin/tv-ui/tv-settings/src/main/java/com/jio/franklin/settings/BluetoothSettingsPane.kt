@@ -1,6 +1,8 @@
 package com.jio.franklin.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,14 +59,23 @@ fun RemotesAndBluetoothPane(
     onForgetDevice: (BluetoothAccessory) -> Unit,
     onConfirmPairing: (Boolean) -> Unit,
     onLaunchDedicatedRemotePair: () -> Unit,
+    onSubpageActiveChange: (Boolean) -> Unit = {},
 ) {
     var pairingMode by remember { mutableStateOf(false) }
     var selectedPaired by remember { mutableStateOf<BluetoothAccessory?>(null) }
     var confirmForget by remember { mutableStateOf<BluetoothAccessory?>(null) }
 
+    androidx.compose.runtime.LaunchedEffect(pairingMode, selectedPaired) {
+        onSubpageActiveChange(pairingMode || selectedPaired != null)
+    }
+
     val colors = FranklinTheme.colors
 
     if (pairingMode) {
+        BackHandler {
+            onStopPairingScan()
+            pairingMode = false
+        }
         // Dedicated Bluetooth Pairing Screen inside Settings
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -222,6 +233,7 @@ fun RemotesAndBluetoothPane(
                         checked = btState.isBluetoothEnabled,
                         position = FranklinShapes.GroupPosition.First,
                         onToggle = onToggleBluetooth,
+                        modifier = Modifier.paneFirstFocusTarget(),
                     )
                     FranklinSettingRow(
                         title = "Pair Bluetooth accessory",

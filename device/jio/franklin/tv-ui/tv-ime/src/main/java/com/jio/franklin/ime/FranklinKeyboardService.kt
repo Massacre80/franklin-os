@@ -4,17 +4,20 @@ import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,13 +25,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -43,26 +50,38 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.jio.franklin.ui.icons.FranklinIcons
+import com.jio.franklin.ui.motion.FranklinMotion
 import com.jio.franklin.ui.theme.FranklinTheme
 import com.jio.franklin.ui.theme.FranklinTvTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private enum class ShiftMode { Off, Once, CapsLock }
+private enum class KeyboardPage { Letters, Symbols1, Symbols2 }
 
 private data class KeyboardState(
     val row: Int = 0,
-    val col: Int = 1, // Start on 'q'
-    val uppercase: Boolean = false,
-    val symbols: Boolean = false,
-)
+    val col: Int = 1, // Start on 'q' / '1'
+    val shiftMode: ShiftMode = ShiftMode.Off,
+    val page: KeyboardPage = KeyboardPage.Letters,
+    val imeAction: Int = EditorInfo.IME_ACTION_DONE,
+    val quickKey: String = ".com",
+    val sessionId: Int = 0,
+) {
+    val isUppercase: Boolean get() = page == KeyboardPage.Letters && shiftMode != ShiftMode.Off
+}
 
 /**
- * Jetpack Compose for TV Monochrome Graphite Keyboard IME (`System · 04 TV Keyboard`).
+ * Full-featured Jetpack Compose for TV Monochrome Graphite Keyboard IME (`FranklinKeyboard`).
  *
- * Follows Android TV InputMethodService architecture:
- * - onEvaluateFullscreenMode() = false (no ugly white ExtractEditText box on TV)
- * - Transparent floating window over the real app UI
- * - Handles D-pad & OK keys in onKeyDown() directly (since IME windows are FLAG_NOT_FOCUSABLE
- *   so the underlying EditText retains input focus and cursor).
+ * Follows official Android TV InputMethodService architecture:
+ * - onEvaluateFullscreenMode() = false (no fullscreen ExtractEditText box on TV)
+ * - Transparent floating window over the active app UI
+ * - Handles D-pad, OK/Enter, Backspace, and key-repeat directly in onKeyDown()/onKeyUp()
+ * - 3 pages covering 100% of printable ASCII + common symbols:
+ *   Letters (3-state Shift: Off -> Once -> CapsLock), Symbols1 (123), Symbols2 (#+=)
+ * - Cursor Left/Right navigation, Hide Keyboard, Clear, Voice trigger, and dynamic IME Action icon.
  */
 class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
 
@@ -84,7 +103,44 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(editorInfo, restarting)
-        kbState.update { it.copy(row = 0, col = 1) }
+        val inputType = editorInfo?.inputType ?: InputType.TYPE_CLASS_TEXT
+        val inputClass = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+
+        val isPassword = inputClass == InputType.TYPE_CLASS_TEXT && (
+            variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            )
+        val isEmailOrUri = inputClass == InputType.TYPE_CLASS_TEXT && (
+            variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+                variation == InputType.TYPE_TEXT_VARIATION_URI
+            )
+        val isNumeric = inputClass == InputType.TYPE_CLASS_NUMBER || inputClass == InputType.TYPE_CLASS_PHONE
+
+        val wantsAutoCap = !isPassword && !isEmailOrUri && !isNumeric &&
+            ((inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0 ||
+                (inputType and InputType.TYPE_TEXT_FLAG_CAP_WORDS) != 0) &&
+            currentInputConnection?.getTextBeforeCursor(1, 0).isNullOrEmpty()
+
+        val action = (editorInfo?.imeOptions ?: EditorInfo.IME_ACTION_DONE) and EditorInfo.IME_MASK_ACTION
+        val quick = when {
+            isPassword -> "@"
+            else -> ".com"
+        }
+
+        kbState.update { prev ->
+            KeyboardState(
+                row = 0,
+                col = 1,
+                shiftMode = if (wantsAutoCap) ShiftMode.Once else ShiftMode.Off,
+                page = if (isNumeric) KeyboardPage.Symbols1 else KeyboardPage.Letters,
+                imeAction = action,
+                quickKey = quick,
+                sessionId = prev.sessionId + 1,
+            )
+        }
     }
 
     override fun onCreateInputView(): View {
@@ -107,7 +163,13 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
             setContent {
                 FranklinTvTheme {
                     val state by kbState.collectAsStateWithLifecycle()
-                    FranklinKeyboardUi(state = state)
+                    FranklinKeyboardUi(
+                        state = state,
+                        onKeyClick = { r, c ->
+                            kbState.update { it.copy(row = r, col = c) }
+                            activateKey(r, c)
+                        },
+                    )
                 }
             }
         }
@@ -118,6 +180,8 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
             return super.onKeyDown(keyCode, event)
         }
         val cur = kbState.value
+        val isRepeat = (event?.repeatCount ?: 0) > 0
+
         return when (keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 val maxCol = maxColForRow(cur.row)
@@ -146,43 +210,82 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                activateKey(cur.row, cur.col)
+                if (!isRepeat || isRepeatableKey(cur.row, cur.col)) {
+                    activateKey(cur.row, cur.col)
+                }
                 true
             }
             KeyEvent.KEYCODE_DEL -> {
                 currentInputConnection?.deleteSurroundingText(1, 0)
                 true
             }
+            KeyEvent.KEYCODE_FORWARD_DEL -> {
+                currentInputConnection?.deleteSurroundingText(0, 1)
+                true
+            }
+            KeyEvent.KEYCODE_SPACE -> {
+                currentInputConnection?.commitText(" ", 1)
+                true
+            }
             KeyEvent.KEYCODE_BACK -> {
-                requestHideSelf(0)
+                if (!isRepeat) requestHideSelf(0)
                 true
             }
             else -> super.onKeyDown(keyCode, event)
         }
     }
 
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (!isInputViewShown) {
+            return super.onKeyUp(keyCode, event)
+        }
+        return when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_DEL,
+            KeyEvent.KEYCODE_FORWARD_DEL,
+            KeyEvent.KEYCODE_BACK -> true
+            else -> super.onKeyUp(keyCode, event)
+        }
+    }
+
+    private fun isRepeatableKey(row: Int, col: Int): Boolean =
+        (row == 0 && col == 11) || // Backspace
+            (row == 3 && col == 1) || // Cursor Left
+            (row == 3 && col == 2) || // Space
+            (row == 3 && col == 3) // Cursor Right
+
     private fun maxColForRow(row: Int): Int = when (row) {
         0 -> 11 // Mic(0), 10 keys(1..10), Backspace(11)
-        1 -> 11 // ABC(0), 10 keys(1..10), Clear(11)
-        2 -> 11 // 123(0), 10 keys(1..10), Action(11)
-        else -> 3 // Globe(0), Space(1), .com(2), Action(3)
+        1 -> 11 // Shift/#+=(0), 10 keys(1..10), Clear(11)
+        2 -> 11 // 123/ABC(0), 10 keys(1..10), Action(11)
+        else -> 5 // Hide(0), CursorLeft(1), Space(2), CursorRight(3), QuickKey(4), Action(5)
     }
 
     private fun mapColBetweenRows(fromRow: Int, fromCol: Int, toRow: Int): Int {
         if (fromRow == toRow) return fromCol
         if (toRow == 3) {
             return when {
-                fromCol == 0 -> 0
-                fromCol in 1..8 -> 1 // Space
-                fromCol in 9..10 -> 2 // .com
-                else -> 3 // Action
+                fromCol == 0 -> 0 // Hide
+                fromCol in 1..2 -> 1 // Cursor Left
+                fromCol in 3..7 -> 2 // Space
+                fromCol == 8 -> 3 // Cursor Right
+                fromCol in 9..10 -> 4 // QuickKey (.com / @)
+                else -> 5 // Action
             }
         }
         if (fromRow == 3) {
             return when (fromCol) {
                 0 -> 0
-                1 -> 5 // middle of row 2
-                2 -> 9
+                1 -> 1
+                2 -> 5 // center of row 2
+                3 -> 8
+                4 -> 9
                 else -> 11 // Action
             }
         }
@@ -191,9 +294,9 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
 
     private fun activateKey(row: Int, col: Int) {
         val state = kbState.value
-        val r1 = keysRow1(state.symbols)
-        val r2 = keysRow2(state.symbols)
-        val r3 = keysRow3(state.symbols)
+        val r1 = keysRow1(state.page)
+        val r2 = keysRow2(state.page)
+        val r3 = keysRow3(state.page)
 
         when (row) {
             0 -> when (col) {
@@ -207,37 +310,66 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
                 else -> commitChar(r1[col - 1], state)
             }
             1 -> when (col) {
-                0 -> kbState.update { it.copy(symbols = false, uppercase = !it.uppercase) }
-                11 -> currentInputConnection?.deleteSurroundingText(100, 100)
+                0 -> when (state.page) {
+                    KeyboardPage.Letters -> kbState.update {
+                        val nextShift = when (it.shiftMode) {
+                            ShiftMode.Off -> ShiftMode.Once
+                            ShiftMode.Once -> ShiftMode.CapsLock
+                            ShiftMode.CapsLock -> ShiftMode.Off
+                        }
+                        it.copy(shiftMode = nextShift)
+                    }
+                    KeyboardPage.Symbols1 -> kbState.update { it.copy(page = KeyboardPage.Symbols2) }
+                    KeyboardPage.Symbols2 -> kbState.update { it.copy(page = KeyboardPage.Symbols1) }
+                }
+                11 -> currentInputConnection?.deleteSurroundingText(1000, 1000)
                 else -> commitChar(r2[col - 1], state)
             }
             2 -> when (col) {
-                0 -> kbState.update { it.copy(symbols = !it.symbols) }
+                0 -> kbState.update {
+                    val nextPage = if (it.page == KeyboardPage.Letters) KeyboardPage.Symbols1 else KeyboardPage.Letters
+                    it.copy(page = nextPage)
+                }
                 11 -> performDoneAction()
                 else -> commitChar(r3[col - 1], state)
             }
             3 -> when (col) {
-                0 -> kbState.update { it.copy(symbols = !it.symbols) }
-                1 -> currentInputConnection?.commitText(" ", 1)
-                2 -> currentInputConnection?.commitText(".com", 1)
-                3 -> performDoneAction()
+                0 -> requestHideSelf(0)
+                1 -> moveCursor(KeyEvent.KEYCODE_DPAD_LEFT)
+                2 -> currentInputConnection?.commitText(" ", 1)
+                3 -> moveCursor(KeyEvent.KEYCODE_DPAD_RIGHT)
+                4 -> currentInputConnection?.commitText(state.quickKey, 1)
+                5 -> performDoneAction()
             }
         }
     }
 
+    private fun moveCursor(dpadKeyCode: Int) {
+        val ic = currentInputConnection ?: return
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, dpadKeyCode))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, dpadKeyCode))
+    }
+
     private fun commitChar(ch: String, state: KeyboardState) {
-        val text = if (!state.symbols && state.uppercase) ch.uppercase() else ch
+        val text = if (state.isUppercase) ch.uppercase() else ch
         currentInputConnection?.commitText(text, 1)
+        if (state.page == KeyboardPage.Letters && state.shiftMode == ShiftMode.Once) {
+            kbState.update { it.copy(shiftMode = ShiftMode.Off) }
+        }
     }
 
     private fun performDoneAction() {
-        val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-            ?: EditorInfo.IME_ACTION_DONE
-        val performed = currentInputConnection?.performEditorAction(
-            if (action != EditorInfo.IME_ACTION_NONE) action else EditorInfo.IME_ACTION_DONE
-        ) ?: false
+        val action = kbState.value.imeAction
+        val performed = if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+            currentInputConnection?.performEditorAction(action) ?: false
+        } else {
+            false
+        }
         if (!performed) {
-            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            val fallback = currentInputConnection?.performEditorAction(EditorInfo.IME_ACTION_DONE) ?: false
+            if (!fallback) {
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            }
         }
         requestHideSelf(0)
     }
@@ -248,47 +380,73 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
     }
 }
 
-private fun keysRow1(symbols: Boolean) = if (symbols) {
-    listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-} else {
-    listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
+private fun keysRow1(page: KeyboardPage) = when (page) {
+    KeyboardPage.Letters -> listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
+    KeyboardPage.Symbols1 -> listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+    KeyboardPage.Symbols2 -> listOf("`", "|", "\\", "^", "%", "=", "{", "}", "[", "]")
 }
 
-private fun keysRow2(symbols: Boolean) = if (symbols) {
-    listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/")
-} else {
-    listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "'")
+private fun keysRow2(page: KeyboardPage) = when (page) {
+    KeyboardPage.Letters -> listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "'")
+    KeyboardPage.Symbols1 -> listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/")
+    KeyboardPage.Symbols2 -> listOf("<", ">", "!", "?", "@", "#", "$", "_", "&", "~")
 }
 
-private fun keysRow3(symbols: Boolean) = if (symbols) {
-    listOf("*", "\"", ":", ";", "!", "?", "~", ",", ".", "-")
-} else {
-    listOf("z", "x", "c", "v", "b", "n", "m", ",", ".", "-")
+private fun keysRow3(page: KeyboardPage) = when (page) {
+    KeyboardPage.Letters -> listOf("z", "x", "c", "v", "b", "n", "m", ",", ".", "-")
+    KeyboardPage.Symbols1 -> listOf("*", "\"", ":", ";", "!", "?", "~", ",", ".", "=")
+    KeyboardPage.Symbols2 -> listOf("€", "£", "¥", "₹", "°", "©", "®", "™", "/", ":")
+}
+
+private fun actionIconFor(imeAction: Int): ImageVector = when (imeAction) {
+    EditorInfo.IME_ACTION_SEARCH -> FranklinIcons.Search
+    EditorInfo.IME_ACTION_NEXT,
+    EditorInfo.IME_ACTION_GO,
+    EditorInfo.IME_ACTION_SEND -> FranklinIcons.ArrowRight
+    EditorInfo.IME_ACTION_DONE -> FranklinIcons.Check
+    else -> FranklinIcons.Return
 }
 
 @Composable
-private fun FranklinKeyboardUi(state: KeyboardState) {
+private fun FranklinKeyboardUi(
+    state: KeyboardState,
+    onKeyClick: (row: Int, col: Int) -> Unit,
+) {
     val colors = FranklinTheme.colors
-    val row1 = keysRow1(state.symbols)
-    val row2 = keysRow2(state.symbols)
-    val row3 = keysRow3(state.symbols)
+    val row1 = keysRow1(state.page)
+    val row2 = keysRow2(state.page)
+    val row3 = keysRow3(state.page)
+
+    val density = LocalDensity.current
+    val slideStartPx = with(density) { 28.dp.toPx() }
+    val enterAlpha = remember(state.sessionId) { Animatable(0f) }
+    val enterOffsetY = remember(state.sessionId) { Animatable(slideStartPx) }
+
+    LaunchedEffect(state.sessionId) {
+        launch { enterAlpha.animateTo(1f, FranklinMotion.defaultEffects()) }
+        launch { enterOffsetY.animateTo(0f, FranklinMotion.defaultSpatial()) }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 24.dp),
+            .padding(bottom = 22.dp)
+            .graphicsLayer {
+                alpha = enterAlpha.value
+                translationY = enterOffsetY.value
+            },
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
             modifier = Modifier
-                .width(680.dp)
+                .width(700.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(colors.surfaceContainerLow)
                 .border(1.dp, colors.outline, RoundedCornerShape(24.dp))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Row 0: Mic(0) | q..p(1..10) | Backspace(11)
+            // Row 0: Mic(0) | 10 chars(1..10) | Backspace(11)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -297,54 +455,81 @@ private fun FranklinKeyboardUi(state: KeyboardState) {
                 ImeKeyCell(
                     icon = FranklinIcons.Mic,
                     focused = state.row == 0 && state.col == 0,
-                    width = 52.dp,
+                    onClick = { onKeyClick(0, 0) },
+                    width = 54.dp,
                     container = colors.surfaceContainerHigh,
                 )
                 row1.forEachIndexed { idx, ch ->
-                    val label = if (!state.symbols && state.uppercase) ch.uppercase() else ch
+                    val label = if (state.isUppercase) ch.uppercase() else ch
                     ImeKeyCell(
                         label = label,
                         focused = state.row == 0 && state.col == idx + 1,
+                        onClick = { onKeyClick(0, idx + 1) },
                         modifier = Modifier.weight(1f),
                     )
                 }
                 ImeKeyCell(
                     icon = FranklinIcons.Backspace,
                     focused = state.row == 0 && state.col == 11,
+                    onClick = { onKeyClick(0, 11) },
                     width = 64.dp,
                     container = colors.surfaceContainerHigh,
                 )
             }
 
-            // Row 1: ABC(0) | a..'(1..10) | Clear(11)
+            // Row 1: Shift / #+= / 123 (0) | 10 chars(1..10) | Clear(11)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ImeKeyCell(
-                    label = if (state.uppercase) "abc" else "ABC",
-                    focused = state.row == 1 && state.col == 0,
-                    width = 52.dp,
-                    container = if (state.uppercase) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
-                )
+                when (state.page) {
+                    KeyboardPage.Letters -> ImeKeyCell(
+                        icon = if (state.shiftMode == ShiftMode.CapsLock) FranklinIcons.ShiftLock else FranklinIcons.Shift,
+                        focused = state.row == 1 && state.col == 0,
+                        onClick = { onKeyClick(1, 0) },
+                        width = 54.dp,
+                        container = when (state.shiftMode) {
+                            ShiftMode.CapsLock -> colors.secondaryContainer
+                            ShiftMode.Once -> colors.surfaceContainerHighest
+                            ShiftMode.Off -> colors.surfaceContainerHigh
+                        },
+                        contentColor = if (state.shiftMode == ShiftMode.CapsLock) colors.secondary else colors.onSurface,
+                    )
+                    KeyboardPage.Symbols1 -> ImeKeyCell(
+                        label = "#+=",
+                        focused = state.row == 1 && state.col == 0,
+                        onClick = { onKeyClick(1, 0) },
+                        width = 54.dp,
+                        container = colors.surfaceContainerHigh,
+                    )
+                    KeyboardPage.Symbols2 -> ImeKeyCell(
+                        label = "123",
+                        focused = state.row == 1 && state.col == 0,
+                        onClick = { onKeyClick(1, 0) },
+                        width = 54.dp,
+                        container = colors.surfaceContainerHighest,
+                    )
+                }
                 row2.forEachIndexed { idx, ch ->
-                    val label = if (!state.symbols && state.uppercase) ch.uppercase() else ch
+                    val label = if (state.isUppercase) ch.uppercase() else ch
                     ImeKeyCell(
                         label = label,
                         focused = state.row == 1 && state.col == idx + 1,
+                        onClick = { onKeyClick(1, idx + 1) },
                         modifier = Modifier.weight(1f),
                     )
                 }
                 ImeKeyCell(
                     label = "Clear",
                     focused = state.row == 1 && state.col == 11,
+                    onClick = { onKeyClick(1, 11) },
                     width = 64.dp,
                     container = colors.surfaceContainerHigh,
                 )
             }
 
-            // Rows 2 & 3 + tall Action/Check key on right
+            // Rows 2 & 3 + tall Dynamic IME Action key on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -354,58 +539,78 @@ private fun FranklinKeyboardUi(state: KeyboardState) {
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // Row 2: 123(0) | z..-(1..10)
+                    // Row 2: 123/ABC(0) | 10 chars(1..10)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         ImeKeyCell(
-                            label = if (state.symbols) "ABC" else "123",
+                            label = if (state.page == KeyboardPage.Letters) "123" else "ABC",
                             focused = state.row == 2 && state.col == 0,
-                            width = 52.dp,
-                            container = if (state.symbols) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
+                            onClick = { onKeyClick(2, 0) },
+                            width = 54.dp,
+                            container = if (state.page != KeyboardPage.Letters) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
                         )
                         row3.forEachIndexed { idx, ch ->
-                            val label = if (!state.symbols && state.uppercase) ch.uppercase() else ch
+                            val label = if (state.isUppercase) ch.uppercase() else ch
                             ImeKeyCell(
                                 label = label,
                                 focused = state.row == 2 && state.col == idx + 1,
+                                onClick = { onKeyClick(2, idx + 1) },
                                 modifier = Modifier.weight(1f),
                             )
                         }
                     }
 
-                    // Row 3: Globe(0) | Space(1) | .com(2)
+                    // Row 3: Hide(0) | CursorLeft(1) | Space(2) | CursorRight(3) | QuickKey(4)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         ImeKeyCell(
-                            icon = FranklinIcons.Globe,
+                            icon = FranklinIcons.KeyboardHide,
                             focused = state.row == 3 && state.col == 0,
-                            width = 52.dp,
+                            onClick = { onKeyClick(3, 0) },
+                            width = 54.dp,
+                            container = colors.surfaceContainerHigh,
+                        )
+                        ImeKeyCell(
+                            icon = FranklinIcons.ArrowLeft,
+                            focused = state.row == 3 && state.col == 1,
+                            onClick = { onKeyClick(3, 1) },
+                            width = 48.dp,
                             container = colors.surfaceContainerHigh,
                         )
                         ImeKeyCell(
                             label = "Space",
-                            focused = state.row == 3 && state.col == 1,
+                            focused = state.row == 3 && state.col == 2,
+                            onClick = { onKeyClick(3, 2) },
                             modifier = Modifier.weight(1f),
                             container = colors.surfaceContainer,
                         )
                         ImeKeyCell(
-                            label = ".com",
-                            focused = state.row == 3 && state.col == 2,
-                            width = 76.dp,
+                            icon = FranklinIcons.ArrowRight,
+                            focused = state.row == 3 && state.col == 3,
+                            onClick = { onKeyClick(3, 3) },
+                            width = 48.dp,
+                            container = colors.surfaceContainerHigh,
+                        )
+                        ImeKeyCell(
+                            label = state.quickKey,
+                            focused = state.row == 3 && state.col == 4,
+                            onClick = { onKeyClick(3, 4) },
+                            width = 68.dp,
                             container = colors.surfaceContainer,
                         )
                     }
                 }
 
-                // Tall Submit / Check key (focused from row 2 col 11 OR row 3 col 3)
-                val actionFocused = (state.row == 2 && state.col == 11) || (state.row == 3 && state.col == 3)
+                // Tall Dynamic Action key (focused from row 2 col 11 OR row 3 col 5)
+                val actionFocused = (state.row == 2 && state.col == 11) || (state.row == 3 && state.col == 5)
                 ImeKeyCell(
-                    icon = FranklinIcons.Check,
+                    icon = actionIconFor(state.imeAction),
                     focused = actionFocused,
+                    onClick = { onKeyClick(2, 11) },
                     width = 64.dp,
                     height = 92.dp,
                     container = colors.secondaryContainer,
@@ -421,6 +626,7 @@ private fun ImeKeyCell(
     label: String? = null,
     icon: ImageVector? = null,
     focused: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
     width: Dp? = null,
     height: Dp = 42.dp,
@@ -435,7 +641,12 @@ private fun ImeKeyCell(
     Box(
         modifier = sizedModifier
             .clip(RoundedCornerShape(11.dp))
-            .background(bg),
+            .background(bg)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (icon != null) {

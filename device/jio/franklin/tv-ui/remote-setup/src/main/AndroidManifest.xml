@@ -23,6 +23,9 @@
 
     <application
         android:allowBackup="false"
+        android:banner="@mipmap/ic_launcher_remote"
+        android:icon="@mipmap/ic_launcher_remote"
+        android:roundIcon="@mipmap/ic_launcher_remote"
         android:directBootAware="true"
         android:label="Franklin TV Setup"
         android:supportsRtl="true"
@@ -37,7 +40,8 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTop"
-            android:screenOrientation="landscape">
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter android:priority="999">
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
@@ -52,7 +56,8 @@
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
             android:launchMode="singleTop"
-            android:screenOrientation="landscape">
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="com.jio.franklin.action.PAIR_REMOTE" />
                 <category android:name="android.intent.category.DEFAULT" />

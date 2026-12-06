@@ -1,11 +1,13 @@
 package com.jio.franklin.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,12 +19,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,10 +37,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -44,8 +56,22 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.jio.franklin.ui.icons.FranklinIcons
+import com.jio.franklin.ui.motion.FranklinMotion
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
+import kotlinx.coroutines.launch
+
+/**
+ * Enables USB mouse, air-mouse, and touch clicks on androidx.tv.material3.Surface
+ * (whose internal tvClickable only responds to D-pad / Enter key events).
+ * Never fires on D-pad Enter, so zero double-firing.
+ */
+fun Modifier.tvPointerClick(
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+): Modifier = if (!enabled) this else this.pointerInput(enabled, onClick) {
+    detectTapGestures(onTap = { onClick() })
+}
 
 /**
  * M3E Pill Action Button (standalone CTA / Skip / Continue).
@@ -62,28 +88,18 @@ fun FranklinPillButton(
     enabled: Boolean = true,
 ) {
     val colors = FranklinTheme.colors
-    var focused by remember { mutableStateOf(false) }
-
-    val containerColor = when {
-        focused -> colors.primary
-        emphasized -> colors.surfaceContainerHighest
-        else -> colors.surfaceContainerHigh
-    }
-    val contentColor = when {
-        focused -> colors.onPrimary
-        else -> colors.onSurface
-    }
+    val pillShape = remember(height) { RoundedCornerShape(height / 2f) }
 
     Surface(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
             .height(height)
-            .onFocusChanged { focused = it.isFocused },
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(height / 2f)),
+            .tvPointerClick(enabled = enabled, onClick = onClick),
+        shape = ClickableSurfaceDefaults.shape(shape = pillShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = containerColor,
-            contentColor = contentColor,
+            containerColor = if (emphasized) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
+            contentColor = colors.onSurface,
             focusedContainerColor = colors.primary,
             focusedContentColor = colors.onPrimary,
             pressedContainerColor = colors.primary,
@@ -93,11 +109,7 @@ fun FranklinPillButton(
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
         border = ClickableSurfaceDefaults.border(
-            border = if (!emphasized && !focused) {
-                Border(BorderStroke(1.dp, colors.outline))
-            } else {
-                Border.None
-            },
+            border = if (!emphasized) Border(BorderStroke(1.dp, colors.outline)) else Border.None,
             focusedBorder = Border.None,
         ),
     ) {
@@ -163,7 +175,7 @@ fun FranklinConnectedButton(
     enabled: Boolean = true,
 ) {
     val colors = FranklinTheme.colors
-    var focused by remember { mutableStateOf(false) }
+    val buttonShape = remember(position, height) { FranklinShapes.connectedButton(position, height) }
 
     val baseContainer = when {
         destructive -> colors.errorSurface
@@ -183,10 +195,8 @@ fun FranklinConnectedButton(
         enabled = enabled,
         modifier = modifier
             .height(height)
-            .onFocusChanged { focused = it.isFocused },
-        shape = ClickableSurfaceDefaults.shape(
-            shape = FranklinShapes.connectedButton(position, height),
-        ),
+            .tvPointerClick(enabled = enabled, onClick = onClick),
+        shape = ClickableSurfaceDefaults.shape(shape = buttonShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = baseContainer,
             contentColor = baseContent,
@@ -198,7 +208,7 @@ fun FranklinConnectedButton(
             disabledContentColor = colors.onSurfaceMuted,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = if (selected && !focused && !destructive) {
+            border = if (selected && !destructive) {
                 Border(BorderStroke(1.dp, colors.outlineStrong))
             } else {
                 Border.None
@@ -246,24 +256,26 @@ fun FranklinSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                style = FranklinTheme.typography.sectionTitle,
-                color = colors.focusSurface,
-            )
-            if (trailing != null) {
+        if (title.isNotEmpty() || !trailing.isNullOrEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = trailing,
-                    style = FranklinTheme.typography.monoTag,
-                    color = colors.onSurfaceMuted,
+                    text = title,
+                    style = FranklinTheme.typography.sectionTitle,
+                    color = colors.focusSurface,
                 )
+                if (trailing != null) {
+                    Text(
+                        text = trailing,
+                        style = FranklinTheme.typography.monoTag,
+                        color = colors.onSurfaceMuted,
+                    )
+                }
             }
         }
         Column(
@@ -300,8 +312,9 @@ fun FranklinSettingRow(
         enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
-            .height(rowHeight)
-            .onFocusChanged { focused = it.isFocused },
+            .heightIn(min = rowHeight)
+            .onFocusChanged { focused = it.isFocused }
+            .tvPointerClick(enabled = enabled, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(
             shape = FranklinShapes.groupedRow(position, focused = false),
             focusedShape = FranklinShapes.groupedRow(position, focused = true),
@@ -320,10 +333,11 @@ fun FranklinSettingRow(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp),
+                .fillMaxWidth()
+                .heightIn(min = rowHeight)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Row(
                 modifier = Modifier.weight(1f),
@@ -374,7 +388,10 @@ fun FranklinSettingRow(
                             FranklinTheme.typography.body
                         },
                         color = if (focused) colors.onPrimary else colors.onSurfaceVariant,
-                        maxLines = 1,
+                        textAlign = TextAlign.End,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 260.dp),
                     )
                 }
                 if (trailingContent != null) {
@@ -483,6 +500,8 @@ fun FranklinStatusPill(
     text: String,
     modifier: Modifier = Modifier,
     dotColor: Color? = null,
+    leadingIcon: ImageVector? = null,
+    iconTint: Color? = null,
     containerColor: Color = FranklinTheme.colors.surfaceContainerLow,
     contentColor: Color = FranklinTheme.colors.onSurfaceVariant,
     monospace: Boolean = true,
@@ -497,7 +516,14 @@ fun FranklinStatusPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        if (dotColor != null) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = iconTint ?: contentColor,
+            )
+        } else if (dotColor != null) {
             Box(
                 modifier = Modifier
                     .size(6.dp)
@@ -573,15 +599,44 @@ fun FranklinDialogOverlay(
     extraContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = FranklinTheme.colors
+    val density = LocalDensity.current
+    val startOffsetPx = with(density) { 18.dp.toPx() }
+    val scrimAlpha = remember { Animatable(0f) }
+    val cardAlpha = remember { Animatable(0f) }
+    val cardScale = remember { Animatable(0.94f) }
+    val cardOffsetY = remember { Animatable(startOffsetPx) }
+    val cancelFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        launch { scrimAlpha.animateTo(1f, FranklinMotion.defaultEffects()) }
+        launch { cardAlpha.animateTo(1f, FranklinMotion.defaultEffects()) }
+        launch { cardScale.animateTo(1f, FranklinMotion.defaultSpatial()) }
+        launch { cardOffsetY.animateTo(0f, FranklinMotion.defaultSpatial()) }
+        if (extraContent == null) {
+            runCatching { cancelFocus.requestFocus() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.scrim),
+            .graphicsLayer { alpha = scrimAlpha.value }
+            .background(colors.scrim)
+            .imePadding()
+            .padding(vertical = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
                 .width(440.dp)
+                .focusGroup()
+                .focusRestorer()
+                .graphicsLayer {
+                    alpha = cardAlpha.value
+                    scaleX = cardScale.value
+                    scaleY = cardScale.value
+                    translationY = cardOffsetY.value
+                }
                 .clip(FranklinShapes.Dialog)
                 .background(colors.surfaceContainer)
                 .border(1.dp, colors.outlineStrong, FranklinShapes.Dialog)
@@ -608,7 +663,9 @@ fun FranklinDialogOverlay(
                     text = secondaryLabel,
                     position = FranklinShapes.GroupPosition.First,
                     onClick = onSecondary,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(cancelFocus),
                 )
                 FranklinConnectedButton(
                     text = primaryLabel,

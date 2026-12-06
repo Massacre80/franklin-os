@@ -11,9 +11,11 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.wifi.SupplicantState
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
+import java.lang.reflect.Proxy
 import android.os.Bundle
 import android.os.LocaleList
 import android.provider.Settings
@@ -22,6 +24,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jio.franklin.ui.bluetooth.FranklinBluetoothController
 import com.jio.franklin.ui.theme.FranklinTvTheme
@@ -43,6 +46,31 @@ class SetupActivity : ComponentActivity() {
 
     private val wifiReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
+            when (intent?.action) {
+                WifiManager.SUPPLICANT_STATE_CHANGED_ACTION -> {
+                    val err = intent.getIntExtra(WifiManager.EXTRA_SUPPLICANT_ERROR, -1)
+                    if (err == WifiManager.ERROR_AUTHENTICATING) {
+                        wizardState.update {
+                            it.copy(
+                                isWifiConnecting = false,
+                                wifiError = "Wrong Wi-Fi password — please try again",
+                                wifiStatusNote = null,
+                            )
+                        }
+                        return
+                    }
+                    val supState = intent.getParcelableExtra(WifiManager.EXTRA_NEW_STATE, SupplicantState::class.java)
+                    val stepText = when (supState) {
+                        SupplicantState.ASSOCIATING, SupplicantState.ASSOCIATED -> "Associating with Wi-Fi..."
+                        SupplicantState.AUTHENTICATING, SupplicantState.FOUR_WAY_HANDSHAKE, SupplicantState.GROUP_HANDSHAKE -> "Authenticating..."
+                        SupplicantState.COMPLETED -> "Obtaining IP address..."
+                        else -> null
+                    }
+                    if (stepText != null && wizardState.value.isWifiConnecting) {
+                        wizardState.update { it.copy(wifiStatusNote = stepText, wifiError = null) }
+                    }
+                }
+            }
             refreshNetworkState()
         }
     }
@@ -57,6 +85,7 @@ class SetupActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         if (isAlreadyProvisioned()) {
             disableSelfAndExit()
@@ -75,6 +104,7 @@ class SetupActivity : ComponentActivity() {
                 addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
                 addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
                 addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+                addAction(WifiManager.SUPPLICANT_STATE_CHANGED_ACTION)
             },
             Context.RECEIVER_EXPORTED,
         )
@@ -227,11 +257,14 @@ class SetupActivity : ComponentActivity() {
         }.getOrDefault(emptyList())
 
         wizardState.update {
+            val connectedNow = connectedSsid != null || hasEthernet
             it.copy(
                 isOnline = hasInternet || hasEthernet || hasWifi,
+                isWifiConnecting = if (connectedNow) false else it.isWifiConnecting,
                 ethernetConnected = hasEthernet,
                 connectedSsid = connectedSsid,
                 wifiNetworks = scanned,
+                wifiError = if (connectedNow) null else it.wifiError,
                 wifiStatusNote = if (connectedSsid != null) "Connected to $connectedSsid" else it.wifiStatusNote,
             )
         }
@@ -240,27 +273,71 @@ class SetupActivity : ComponentActivity() {
     @SuppressLint("MissingPermission")
     private fun connectToWifi(ssid: String, passphrase: String?, secured: Boolean) {
         val wm = applicationContext.getSystemService(WifiManager::class.java) ?: return
-        wizardState.update { it.copy(wifiStatusNote = "Connecting to $ssid...") }
+        wizardState.update {
+            it.copy(
+                isWifiConnecting = true,
+                wifiError = null,
+                wifiStatusNote = "Connecting to $ssid...",
+            )
+        }
 
-        val suggestion = WifiNetworkSuggestion.Builder().setSsid(ssid).apply {
-            if (secured && !passphrase.isNullOrEmpty()) setWpa2Passphrase(passphrase)
-        }.build()
-        runCatching { wm.addNetworkSuggestions(listOf(suggestion)) }
-
-        runCatching {
+        // Official AOSP WifiManager.connect(WifiConfiguration, ActionListener) with setSecurityParams()
+        val invoked = runCatching {
             val cfgClass = Class.forName("android.net.wifi.WifiConfiguration")
             val cfg = cfgClass.getDeclaredConstructor().newInstance()
             cfgClass.getField("SSID").set(cfg, "\"$ssid\"")
+            val setSecParams = cfgClass.getMethod("setSecurityParams", Int::class.javaPrimitiveType)
             if (secured && !passphrase.isNullOrEmpty()) {
+                val srCaps = runCatching {
+                    wm.scanResults.firstOrNull { it.wifiSsid?.toString()?.trim('"') == ssid }?.capabilities.orEmpty()
+                }.getOrDefault("")
+                val saeOnly = srCaps.contains("SAE") && !srCaps.contains("PSK")
+                val secType = if (saeOnly) {
+                    cfgClass.getField("SECURITY_TYPE_SAE").getInt(null)
+                } else {
+                    cfgClass.getField("SECURITY_TYPE_PSK").getInt(null)
+                }
+                setSecParams.invoke(cfg, secType)
                 cfgClass.getField("preSharedKey").set(cfg, "\"$passphrase\"")
             } else {
-                val kmClass = Class.forName("android.net.wifi.WifiConfiguration\$KeyMgmt")
-                val noneVal = kmClass.getField("NONE").getInt(null)
-                val allowedKm = cfgClass.getField("allowedKeyManagement").get(cfg) as java.util.BitSet
-                allowedKm.set(noneVal)
+                val secOpen = cfgClass.getField("SECURITY_TYPE_OPEN").getInt(null)
+                setSecParams.invoke(cfg, secOpen)
             }
+
             val listenerClass = Class.forName("android.net.wifi.WifiManager\$ActionListener")
-            WifiManager::class.java.getMethod("connect", cfgClass, listenerClass).invoke(wm, cfg, null)
+            val listenerProxy = Proxy.newProxyInstance(
+                listenerClass.classLoader,
+                arrayOf(listenerClass),
+            ) { _, method, args ->
+                when (method.name) {
+                    "onSuccess" -> runOnUiThread {
+                        wizardState.update { it.copy(wifiStatusNote = "Authenticating with $ssid...") }
+                    }
+                    "onFailure" -> {
+                        val reason = args?.firstOrNull()?.toString() ?: "error"
+                        runOnUiThread {
+                            wizardState.update {
+                                it.copy(
+                                    isWifiConnecting = false,
+                                    wifiError = "Connection failed ($reason) — try again",
+                                )
+                            }
+                        }
+                    }
+                }
+                null
+            }
+            WifiManager::class.java.getMethod("connect", cfgClass, listenerClass).invoke(wm, cfg, listenerProxy)
+            true
+        }.onFailure { err ->
+            Log.e(TAG, "Privileged WifiManager.connect failed", err)
+        }.getOrDefault(false)
+
+        if (!invoked) {
+            val suggestion = WifiNetworkSuggestion.Builder().setSsid(ssid).apply {
+                if (secured && !passphrase.isNullOrEmpty()) setWpa2Passphrase(passphrase)
+            }.build()
+            runCatching { wm.addNetworkSuggestions(listOf(suggestion)) }
         }
     }
 

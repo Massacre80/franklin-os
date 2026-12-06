@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 17 Expressive TV Keyboard -->
+    <path android:pathData="M34,36h40c5.52,0 10,4.48 10,10v16c0,5.52 -4.48,10 -10,10H34c-5.52,0 -10,-4.48 -10,-10V46c0,-5.52 4.48,-10 10,-10z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="24"
+                android:startY="36"
+                android:endX="84"
+                android:endY="72"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF34A853" />
+                <item android:offset="1.0" android:color="#FF188038" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFE6F4EA" android:pathData="M33,45h7v6h-7zM44,45h7v6h-7zM57,45h7v6h-7zM68,45h7v6h-7z" />
+    <path android:fillColor="#FFB7E1CD" android:pathData="M39,58h30c1.66,0 3,1.34 3,3v1c0,1.66 -1.34,3 -3,3H39c-1.66,0 -3,-1.34 -3,-3v-1c0,-1.66 1.34,-3 3,-3z" />
+</vector>

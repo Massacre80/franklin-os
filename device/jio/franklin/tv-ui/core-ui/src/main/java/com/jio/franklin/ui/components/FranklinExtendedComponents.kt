@@ -1,5 +1,10 @@
 package com.jio.franklin.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +30,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -34,16 +44,80 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 
 enum class FranklinTone { Neutral, Info, Success, Warning, Error }
+
+/**
+ * Exact Paper `System · 03 Dialogs & Popups` top-center floating Monochrome Graphite Toast Pill.
+ * Retains last text during exit animation so the pill never collapses/jumps while fading out.
+ */
+@Composable
+fun FranklinToastPill(
+    message: String?,
+    tone: FranklinTone = FranklinTone.Neutral,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FranklinTheme.colors
+    var cachedMessage by remember { mutableStateOf("") }
+    var cachedTone by remember { mutableStateOf(tone) }
+    if (!message.isNullOrBlank()) {
+        cachedMessage = message
+        cachedTone = tone
+    }
+
+    val icon = when (cachedTone) {
+        FranklinTone.Success -> FranklinIcons.CheckCircle
+        FranklinTone.Error -> FranklinIcons.Close
+        else -> FranklinIcons.Info
+    }
+    val iconTint = when (cachedTone) {
+        FranklinTone.Success -> colors.success
+        FranklinTone.Warning -> colors.warning
+        FranklinTone.Error -> colors.error
+        FranklinTone.Info -> colors.info
+        FranklinTone.Neutral -> colors.onSurfaceVariant
+    }
+
+    AnimatedVisibility(
+        visible = !message.isNullOrBlank(),
+        enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it },
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it },
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(colors.surfaceContainer)
+                .border(1.dp, colors.outlineStrong, CircleShape)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = iconTint,
+            )
+            Text(
+                text = cachedMessage,
+                style = FranklinTheme.typography.body,
+                color = colors.onSurface,
+                maxLines = 2,
+            )
+        }
+    }
+}
 
 /**
  * M3E Tonal Card matching Paper `01 · TV Design System`.
@@ -58,7 +132,7 @@ fun FranklinCard(
     if (onClick != null) {
         Surface(
             onClick = onClick,
-            modifier = modifier,
+            modifier = modifier.tvPointerClick(onClick = onClick),
             shape = ClickableSurfaceDefaults.shape(FranklinShapes.Card),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = colors.surfaceContainerLow,
@@ -70,7 +144,7 @@ fun FranklinCard(
                 border = Border(BorderStroke(1.dp, colors.outline)),
                 focusedBorder = Border(BorderStroke(2.dp, colors.primary)),
             ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
@@ -105,7 +179,9 @@ fun FranklinChip(
     val colors = FranklinTheme.colors
     Surface(
         onClick = onClick,
-        modifier = modifier.height(34.dp),
+        modifier = modifier
+            .height(34.dp)
+            .tvPointerClick(onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(CircleShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) colors.surfaceContainerHigh else colors.surfaceContainerLow,
@@ -117,7 +193,7 @@ fun FranklinChip(
             border = Border(BorderStroke(1.dp, if (selected) colors.outlineStrong else colors.outline)),
             focusedBorder = Border.None,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
     ) {
         Row(
             modifier = Modifier
@@ -143,8 +219,9 @@ fun FranklinChip(
 }
 
 /**
- * M3E D-pad Controllable Slider (Volume / Brightness / Screen Scale).
- * Left/Right D-pad adjusts value when focused.
+ * M3E D-pad Controllable Pill-Fill Slider matching Paper `System · 01` & `04 · TV Settings`.
+ * Seamlessly integrates into grouped `FranklinSection` stacks (no mismatched outer border).
+ * Left/Right D-pad or pointer tap adjusts value cleanly.
  */
 @Composable
 fun FranklinSlider(
@@ -153,14 +230,23 @@ fun FranklinSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     valueLabel: String = "${(value * 100).toInt()}%",
+    leadingIcon: ImageVector? = null,
+    position: FranklinShapes.GroupPosition = FranklinShapes.GroupPosition.Single,
+    pillStyle: Boolean = false,
     step: Float = 0.05f,
 ) {
     val colors = FranklinTheme.colors
     val clamped = value.coerceIn(0f, 1f)
+    val rowShape = if (pillStyle) CircleShape else FranklinShapes.groupedRow(position)
+    val fillShape = if (pillStyle) CircleShape else RoundedCornerShape(12.dp)
+    var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
     Surface(
         onClick = {},
         modifier = modifier
             .fillMaxWidth()
+            .height(if (pillStyle) 48.dp else 56.dp)
+            .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown) {
                     when (ev.key) {
@@ -176,7 +262,7 @@ fun FranklinSlider(
                     }
                 } else false
             },
-        shape = ClickableSurfaceDefaults.shape(FranklinShapes.Card),
+        shape = ClickableSurfaceDefaults.shape(rowShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = colors.surfaceContainerLow,
             contentColor = colors.onSurface,
@@ -184,37 +270,63 @@ fun FranklinSlider(
             focusedContentColor = colors.onSurface,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, colors.outline)),
-            focusedBorder = Border(BorderStroke(2.dp, colors.primary)),
+            border = Border.None,
+            focusedBorder = Border.None,
         ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .fillMaxHeight()
+                .pointerInput(onValueChange) {
+                    detectTapGestures { offset ->
+                        if (size.width > 0) {
+                            onValueChange((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
+                        }
+                    }
+                },
         ) {
+            // Pill-fill active progress bar (Paper 27E-0 exact aesthetic)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(clamped.coerceAtLeast(0.06f))
+                    .fillMaxHeight()
+                    .padding(if (pillStyle) 4.dp else 6.dp)
+                    .clip(fillShape)
+                    .background(if (focused) colors.primary else colors.surfaceContainerHighest),
+            )
+            // Foreground label + icon + Mono percentage (contrast-aware against fill width)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .padding(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(label, style = FranklinTheme.typography.rowTitle)
-                Text(valueLabel, style = FranklinTheme.typography.monoValue, color = colors.onSurfaceVariant)
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(CircleShape)
-                    .background(colors.surfaceContainerHighest),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(clamped.coerceAtLeast(0.02f))
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(colors.primary),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (leadingIcon != null) {
+                        Icon(
+                            imageVector = leadingIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (focused && clamped >= 0.10f) colors.onPrimary else colors.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = label,
+                        style = FranklinTheme.typography.rowTitle,
+                        color = if (focused && clamped >= 0.22f) colors.onPrimary else colors.onSurface,
+                    )
+                }
+                Text(
+                    text = valueLabel,
+                    style = FranklinTheme.typography.monoValue,
+                    color = if (focused && clamped >= 0.95f) colors.onPrimary else colors.onSurface,
                 )
             }
         }

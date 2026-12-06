@@ -1,5 +1,6 @@
 package com.jio.franklin.setup
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -20,9 +21,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,9 +34,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
@@ -42,11 +51,14 @@ import com.jio.franklin.ui.components.FranklinButtonGroup
 import com.jio.franklin.ui.components.FranklinConnectedButton
 import com.jio.franklin.ui.components.FranklinDialogOverlay
 import com.jio.franklin.ui.components.FranklinPillButton
+import com.jio.franklin.ui.components.FranklinProgressBar
 import com.jio.franklin.ui.components.FranklinSection
 import com.jio.franklin.ui.components.FranklinSettingRow
 import com.jio.franklin.ui.components.FranklinStatusPill
 import com.jio.franklin.ui.components.FranklinToggleRow
 import com.jio.franklin.ui.icons.FranklinIcons
+import com.jio.franklin.ui.motion.FranklinMotion
+import com.jio.franklin.ui.motion.franklinStaggerEntrance
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 
@@ -77,9 +89,11 @@ data class SetupWizardUiState(
     val selectedLanguageTag: String = "en-IN",
     val selectedLanguageLabel: String = "English (India)",
     val isOnline: Boolean = false,
+    val isWifiConnecting: Boolean = false,
     val ethernetConnected: Boolean = false,
     val connectedSsid: String? = null,
     val wifiStatusNote: String? = null,
+    val wifiError: String? = null,
     val wifiNetworks: List<WifiOption> = emptyList(),
     val locationEnabled: Boolean = true,
     val diagnosticsEnabled: Boolean = false,
@@ -111,24 +125,29 @@ fun SetupWizardScreen(
     onToggleAutoTime: (Boolean) -> Unit,
     onFinishSetup: () -> Unit,
 ) {
-    if (wizardState.step == SetupStep.RemotePairing) {
-        RemotePairingScreen(
-            state = btState,
-            isFirstBoot = true,
-            onPairDevice = onPairRemote,
-            onCancelPairing = onCancelRemotePair,
-            onRescan = onRescanRemote,
-            onConfirmPairing = onConfirmRemotePair,
-            onContinueOrSkip = { onAdvanceStep(SetupStep.Language) },
-        )
-        return
-    }
-
     val remoteName = btState.activeDeviceName
         ?: btState.pairedDevices.firstOrNull()?.name
         ?: "IR / HDMI-CEC"
 
-    when (wizardState.step) {
+    AnimatedContent(
+        targetState = wizardState.step,
+        transitionSpec = {
+            FranklinMotion.stepTransition(forward = targetState.stepNumber >= initialState.stepNumber)
+        },
+        label = "setupWizardStep",
+    ) { step ->
+    when (step) {
+        SetupStep.RemotePairing -> {
+            RemotePairingScreen(
+                state = btState,
+                isFirstBoot = true,
+                onPairDevice = onPairRemote,
+                onCancelPairing = onCancelRemotePair,
+                onRescan = onRescanRemote,
+                onConfirmPairing = onConfirmRemotePair,
+                onContinueOrSkip = { onAdvanceStep(SetupStep.Language) },
+            )
+        }
         SetupStep.Language -> {
             val languages = listOf(
                 LanguageChoice("en-IN", "English (India)", "Recommended"),
@@ -186,8 +205,22 @@ fun SetupWizardScreen(
                     description = wizardState.wifiStatusNote
                         ?: "Connect to the internet to sign in with Google, install TV apps from Play Store, and stream in 4K HDR.",
                     footer = {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (wizardState.isOnline) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (wizardState.isWifiConnecting) {
+                                FranklinStatusPill(
+                                    text = wizardState.wifiStatusNote ?: "CONNECTING...",
+                                    dotColor = colors.secondary,
+                                    monospace = false,
+                                )
+                                FranklinProgressBar(progress = null, modifier = Modifier.width(240.dp))
+                            } else if (wizardState.wifiError != null) {
+                                FranklinStatusPill(
+                                    text = wizardState.wifiError,
+                                    dotColor = colors.error,
+                                    contentColor = colors.error,
+                                    monospace = false,
+                                )
+                            } else if (wizardState.isOnline) {
                                 FranklinStatusPill(
                                     text = wizardState.connectedSsid?.let { "CONNECTED · $it" } ?: "ETHERNET CONNECTED",
                                     dotColor = colors.success,
@@ -275,33 +308,82 @@ fun SetupWizardScreen(
                 }
 
                 promptNet?.let { net ->
+                    val passwordFocus = remember { FocusRequester() }
+                    val keyboardController = LocalSoftwareKeyboardController.current
+                    var inputFocused by remember { mutableStateOf(false) }
+                    var showPassword by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(net.ssid) {
+                        runCatching { passwordFocus.requestFocus() }
+                        keyboardController?.show()
+                    }
+
                     FranklinDialogOverlay(
                         title = "Connect to ${net.ssid}",
                         body = "Enter the WPA2/WPA3 passphrase for ${net.ssid} (${net.band}).",
                         primaryLabel = "Connect",
                         onPrimary = {
                             val pwd = passwordState.text.toString()
+                            keyboardController?.hide()
                             promptNet = null
                             onConnectWifi(net.ssid, pwd, true)
                         },
                         secondaryLabel = "Cancel",
-                        onSecondary = { promptNet = null },
+                        onSecondary = {
+                            keyboardController?.hide()
+                            promptNet = null
+                        },
                         extraContent = {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.surfaceContainerLow)
-                                    .border(1.dp, colors.outlineStrong, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 14.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                BasicSecureTextField(
-                                    state = passwordState,
-                                    textStyle = FranklinTheme.typography.rowTitle.copy(color = colors.onSurface),
-                                    cursorBrush = SolidColor(colors.primary),
-                                    modifier = Modifier.fillMaxWidth(),
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.surfaceContainerLow)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (inputFocused) colors.primary else colors.outlineStrong,
+                                            shape = RoundedCornerShape(12.dp),
+                                        )
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (passwordState.text.isEmpty()) {
+                                        Text(
+                                            text = "Enter Wi-Fi password",
+                                            style = FranklinTheme.typography.body,
+                                            color = colors.onSurfaceMuted,
+                                        )
+                                    }
+                                    BasicSecureTextField(
+                                        state = passwordState,
+                                        textObfuscationMode = if (showPassword) {
+                                            TextObfuscationMode.Visible
+                                        } else {
+                                            TextObfuscationMode.RevealLastTyped
+                                        },
+                                        textStyle = FranklinTheme.typography.rowTitle.copy(color = colors.onSurface),
+                                        cursorBrush = SolidColor(colors.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        onKeyboardAction = {
+                                            val pwd = passwordState.text.toString()
+                                            keyboardController?.hide()
+                                            promptNet = null
+                                            onConnectWifi(net.ssid, pwd, true)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(passwordFocus)
+                                            .onFocusChanged { inputFocused = it.isFocused },
+                                    )
+                                }
+                                FranklinToggleRow(
+                                    title = "Show password",
+                                    leadingIcon = if (showPassword) FranklinIcons.Eye else FranklinIcons.EyeOff,
+                                    checked = showPassword,
+                                    position = FranklinShapes.GroupPosition.Single,
+                                    onToggle = { showPassword = it },
                                 )
                             }
                         },
@@ -492,8 +574,7 @@ fun SetupWizardScreen(
                 )
             }
         }
-
-        SetupStep.RemotePairing -> Unit
+    }
     }
 }
 
@@ -522,7 +603,9 @@ private fun SetupTwoPaneShell(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
                 Column(
-                    modifier = Modifier.width(156.dp),
+                    modifier = Modifier
+                        .width(156.dp)
+                        .franklinStaggerEntrance(index = 0, key = step),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
@@ -550,6 +633,7 @@ private fun SetupTwoPaneShell(
                     Box(
                         modifier = Modifier
                             .size(48.dp)
+                            .franklinStaggerEntrance(index = 1, key = step)
                             .clip(RoundedCornerShape(16.dp))
                             .background(colors.surfaceContainer),
                         contentAlignment = Alignment.Center,
@@ -561,7 +645,10 @@ private fun SetupTwoPaneShell(
                             tint = colors.onSurface,
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier.franklinStaggerEntrance(index = 2, key = step),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Text(
                             text = title,
                             style = FranklinTheme.typography.displayTitle,
@@ -576,13 +663,16 @@ private fun SetupTwoPaneShell(
                 }
             }
 
-            footer()
+            Box(modifier = Modifier.franklinStaggerEntrance(index = 3, key = step)) {
+                footer()
+            }
         }
 
         Column(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .franklinStaggerEntrance(index = 2, key = step),
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
             content = rightContent,
         )
