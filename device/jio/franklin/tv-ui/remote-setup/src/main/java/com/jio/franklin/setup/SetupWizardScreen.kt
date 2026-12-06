@@ -68,7 +68,8 @@ enum class SetupStep(val stepNumber: Int) {
     Wifi(2),
     GoogleSignIn(3),
     Privacy(4),
-    Ready(5),
+    HomeLayout(5),
+    Ready(6),
 }
 
 data class LanguageChoice(
@@ -101,6 +102,8 @@ data class SetupWizardUiState(
     val gappsAvailable: Boolean = true,
     val signedInAccount: String? = null,
     val googleSignInBusy: Boolean = false,
+    val selectedHomeLayoutKey: String = "MODERN",
+    val selectedHomeLayoutLabel: String = "Franklin Modern",
 )
 
 /**
@@ -123,6 +126,7 @@ fun SetupWizardScreen(
     onToggleLocation: (Boolean) -> Unit,
     onToggleDiagnostics: (Boolean) -> Unit,
     onToggleAutoTime: (Boolean) -> Unit,
+    onSelectHomeLayout: (key: String, label: String) -> Unit,
     onFinishSetup: () -> Unit,
 ) {
     val remoteName = btState.activeDeviceName
@@ -524,6 +528,67 @@ fun SetupWizardScreen(
                     FranklinConnectedButton(
                         text = "Accept & Continue",
                         position = FranklinShapes.GroupPosition.Last,
+                        onClick = { onAdvanceStep(SetupStep.HomeLayout) },
+                        modifier = Modifier.weight(1.3f),
+                    )
+                }
+            }
+        }
+
+        SetupStep.HomeLayout -> {
+            val layouts = listOf(
+                Triple("MODERN", "Franklin Modern", "Cinematic Hero, Pinned Apps, Live TV & Continue Watching (Recommended)"),
+                Triple("CLASSIC", "Classic Rows", "Traditional horizontal poster rows with quick category browsing"),
+                Triple("GRID", "Poster Grid", "Dense full-screen wall of movies, shows, and channels"),
+            )
+            SetupTwoPaneShell(
+                step = 5,
+                icon = FranklinIcons.Tv,
+                title = "Home Layout",
+                description = "Choose how your Franklin TV Home screen is organized. You can switch anytime in Launcher Settings.",
+                footer = {
+                    Text(
+                        text = "Franklin TV OS · Monochrome Graphite M3E",
+                        style = FranklinTheme.typography.caption,
+                        color = FranklinTheme.colors.onSurfaceMuted,
+                    )
+                },
+            ) {
+                FranklinSection(title = "Home Style") {
+                    layouts.forEachIndexed { idx, (key, label, subtitle) ->
+                        val active = wizardState.selectedHomeLayoutKey == key
+                        FranklinSettingRow(
+                            title = label,
+                            subtitle = subtitle,
+                            position = rowPosition(idx, layouts.size),
+                            onClick = { onSelectHomeLayout(key, label) },
+                            showChevron = false,
+                            trailingContent = if (active) {
+                                { focused ->
+                                    Icon(
+                                        imageVector = FranklinIcons.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (focused) FranklinTheme.colors.onPrimary else FranklinTheme.colors.primary,
+                                    )
+                                }
+                            } else null,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
+                    FranklinConnectedButton(
+                        text = "Back",
+                        position = FranklinShapes.GroupPosition.First,
+                        onClick = { onAdvanceStep(SetupStep.Privacy) },
+                        modifier = Modifier.weight(0.7f),
+                    )
+                    FranklinConnectedButton(
+                        text = "Continue",
+                        position = FranklinShapes.GroupPosition.Last,
                         onClick = { onAdvanceStep(SetupStep.Ready) },
                         modifier = Modifier.weight(1.3f),
                     )
@@ -533,7 +598,7 @@ fun SetupWizardScreen(
 
         SetupStep.Ready -> {
             SetupTwoPaneShell(
-                step = 5,
+                step = 6,
                 icon = FranklinIcons.CheckCircle,
                 title = "You're all set",
                 description = "Your Jio JHSD200 running AOSP 17 TV with GMS is configured and ready for 4K HDR streaming.",
@@ -557,9 +622,16 @@ fun SetupWizardScreen(
                     )
                     FranklinSettingRow(
                         title = "Google Account",
-                        position = FranklinShapes.GroupPosition.Last,
+                        position = FranklinShapes.GroupPosition.Middle,
                         onClick = {},
                         value = wizardState.signedInAccount ?: "Not signed in",
+                        showChevron = false,
+                    )
+                    FranklinSettingRow(
+                        title = "Home Layout",
+                        position = FranklinShapes.GroupPosition.Last,
+                        onClick = {},
+                        value = wizardState.selectedHomeLayoutLabel,
                         showChevron = false,
                     )
                 }
@@ -609,7 +681,7 @@ private fun SetupTwoPaneShell(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "STEP $step OF 5",
+                        text = "STEP $step OF 6",
                         style = FranklinTheme.typography.monoTag,
                         color = colors.onSurfaceMuted,
                     )
@@ -617,7 +689,7 @@ private fun SetupTwoPaneShell(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        for (i in 1..5) {
+                        for (i in 1..6) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f)

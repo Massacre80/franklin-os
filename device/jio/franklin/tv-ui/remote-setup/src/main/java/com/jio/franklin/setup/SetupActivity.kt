@@ -182,6 +182,17 @@ class SetupActivity : ComponentActivity() {
                         }
                         wizardState.update { it.copy(autoTimeEnabled = enabled) }
                     },
+                    onSelectHomeLayout = { key, label ->
+                        runCatching {
+                            Settings.Global.putString(contentResolver, "franklin_home_layout", key)
+                        }
+                        wizardState.update {
+                            it.copy(
+                                selectedHomeLayoutKey = key,
+                                selectedHomeLayoutLabel = label,
+                            )
+                        }
+                    },
                     onFinishSetup = { completeSetupAndExit() },
                 )
             }
