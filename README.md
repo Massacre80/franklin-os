@@ -10,7 +10,15 @@ Private development repository tracking our clean AOSP 17 TV (`CP4A.261205.010`)
 | `vendor/jio/franklin/` | Device vendor blobs (Mali-G31 `r47p0`, `libchrome_a16` for `c2.amlogic`) |
 | `kernel/vendor/jio/franklin-build/` | Kleaf `BUILD.bazel`, `build.config.franklin`, `franklin.fragment`, `modules.bzl` |
 | `kernel/dts/` | `g12a_s905x2_u212_franklin.dts` and verbatim stock `partition_mbox_franklin.dtsi` |
-| `patches/` | Exact `git diff` patches against `device/amlogic/common`, `device/amlogic/g12-common`, `frameworks/base`, and `kernel-5.15/vendor/amlogic/common_drivers` |
+| `patches/` | Exact `git diff` patches against `device/amlogic/common`, `device/amlogic/g12-common`, `frameworks/base`, `frameworks/native`, `frameworks/opt/net/wifi`, `external/wpa_supplicant_8`, `vendor/amlogic/g12-common` (binary, `git apply`), `kernel-5.15/vendor/amlogic/common_drivers` and `kernel-5.15/vendor/amlogic/media-modules` (G12A encoder firmware fix) |
+
+## Branches
+| Branch | HOME launcher | GApps |
+|---|---|---|
+| `gapps` | Google `TVLauncher` + `TVRecommendations` | MindTheGapps ATV full |
+| `nuvio` | `FranklinNuvioLauncher` | MindTheGapps ATV minimal |
+
+Both share the same device tree, kernel, Franklin TV Settings / Quick Settings / Setup Wizard / Keyboard / Voice Overlay and RROs; they differ only in the launcher block of `aosp_franklin.mk`.
 | `scripts/` | Build, kernel import, DTS generation, and ELF/init audit scripts |
 | `docs/` | Verified hardware reference (`HARDWARE.md` v3), lean roadmap (`PLAN_LEAN.md`), A17 patch notes (`PATCHES_A17.md`), jank fix report (`JANK_FIX_20261204.md`) |
 

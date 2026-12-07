@@ -1,0 +1,24 @@
+diff --git a/board_config_wpa_supplicant.mk b/board_config_wpa_supplicant.mk
+index c03f94a..5a86e0f 100644
+--- a/board_config_wpa_supplicant.mk
++++ b/board_config_wpa_supplicant.mk
+@@ -60,7 +60,8 @@ $(call soong_config_set,wpa_supplicant_8,platform_version,$(PLATFORM_VERSION))
+ ifeq ($(BOARD_HOSTAPD_PRIVATE_LIB),)
+ $(call soong_config_set_bool,wpa_supplicant_8,hostapd_use_stub_lib,true)
+ else
+-$(call soong_config_set,wpa_supplicant_8,board_hostapd_private_lib,$(BOARD_HOSTAPD_PRIVATE_LIB))
++# franklin: optional Soong-only (namespace-qualified) module reference
++$(call soong_config_set,wpa_supplicant_8,board_hostapd_private_lib,$(or $(BOARD_HOSTAPD_PRIVATE_LIB_SOONG),$(BOARD_HOSTAPD_PRIVATE_LIB)))
+ endif
+ 
+ ifeq ($(BOARD_HOSTAPD_CONFIG_80211W_MFP_OPTIONAL),true)
+@@ -75,7 +76,8 @@ endif
+ ifeq ($(BOARD_WPA_SUPPLICANT_PRIVATE_LIB),)
+ $(call soong_config_set_bool,wpa_supplicant_8,wpa_supplicant_use_stub_lib,true)
+ else
+-$(call soong_config_set,wpa_supplicant_8,board_wpa_supplicant_private_lib,$(BOARD_WPA_SUPPLICANT_PRIVATE_LIB))
++# franklin: optional Soong-only (namespace-qualified) module reference
++$(call soong_config_set,wpa_supplicant_8,board_wpa_supplicant_private_lib,$(or $(BOARD_WPA_SUPPLICANT_PRIVATE_LIB_SOONG),$(BOARD_WPA_SUPPLICANT_PRIVATE_LIB)))
+ endif
+ 
+ ifneq ($(BOARD_WPA_SUPPLICANT_PRIVATE_LIB_EVENT),)

@@ -210,7 +210,6 @@ private fun QuickSettingsSideSheet(
     var visible by remember { mutableStateOf(false) }
     var showRestartConfirm by remember { mutableStateOf(false) }
     var clockText by remember { mutableStateOf(formatTime()) }
-    var dateText by remember { mutableStateOf(formatDate()) }
 
     fun dismissSmoothly() {
         if (!visible) return
@@ -225,7 +224,6 @@ private fun QuickSettingsSideSheet(
         visible = true
         while (true) {
             clockText = formatTime()
-            dateText = formatDate()
             delay(15_000L)
         }
     }
@@ -239,7 +237,7 @@ private fun QuickSettingsSideSheet(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Dimmed backdrop + ambient clock & date
+        // Clean dimmed backdrop (zero distracting left-side text over running apps/video)
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(tween(180)),
@@ -249,30 +247,12 @@ private fun QuickSettingsSideSheet(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xB80E0F12))
+                    .background(Color(0x9908090C))
                     .pointerInput(Unit) { detectTapGestures(onTap = { dismissSmoothly() }) },
-            ) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 52.dp, top = 44.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = clockText,
-                        style = FranklinTheme.typography.monoMetric.copy(fontSize = 44.sp),
-                        color = colors.onSurface.copy(alpha = 0.22f),
-                    )
-                    Text(
-                        text = dateText,
-                        style = FranklinTheme.typography.body,
-                        color = colors.onSurface.copy(alpha = 0.18f),
-                    )
-                }
-            }
+            )
         }
 
-        // Right-docked floating M3E Graphite Side Sheet
+        // Right-docked floating M3E Graphite Side Sheet (deep #0E0F12 surface so all M3E containers & sliders pop cleanly)
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(tween(160)) + slideInHorizontally(tween(220)) { it / 3 },
@@ -285,18 +265,18 @@ private fun QuickSettingsSideSheet(
             Column(
                 modifier = Modifier
                     .padding(18.dp)
-                    .width(366.dp)
+                    .width(376.dp)
                     .fillMaxHeight()
                     .clip(SheetShape)
-                    .background(colors.surfaceContainerLow)
-                    .border(1.dp, colors.outline, SheetShape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.outlineStrong, SheetShape)
                     .pointerInput(Unit) { detectTapGestures { /* consume clicks inside sheet */ } }
                     .focusGroup()
                     .focusRestorer()
                     .padding(20.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     // Header: Quick Settings | [1080p 60Hz] [03:58]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -332,17 +312,17 @@ private fun QuickSettingsSideSheet(
                         }
                     }
 
-                    // 2x2 Quick Tile Grid
+                    // 2x2 Quick Tile Grid (tight M3E cluster)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusGroup()
                             .focusRestorer(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             QuickSquareTile(
                                 title = state.wifiSsid,
@@ -363,7 +343,7 @@ private fun QuickSettingsSideSheet(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             QuickTogglePill(
                                 label = "HDMI-CEC",
@@ -557,4 +537,3 @@ private fun QuickTogglePill(
 }
 
 private fun formatTime(): String = SimpleDateFormat("HH:mm", Locale.US).format(Date())
-private fun formatDate(): String = SimpleDateFormat("EEEE, MMM d", Locale.US).format(Date())

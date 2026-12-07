@@ -6,6 +6,11 @@
         <permission name="android.permission.FORCE_STOP_PACKAGES" />
         <permission name="android.permission.WRITE_SETTINGS" />
         <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+        <permission name="android.permission.MANAGE_APP_OPS_MODES" />
+        <permission name="android.permission.GET_APP_OPS_STATS" />
+        <permission name="android.permission.MANAGE_ROLE_HOLDERS" />
+        <permission name="android.permission.OBSERVE_ROLE_HOLDERS" />
+        <permission name="android.permission.SET_PREFERRED_APPLICATIONS" />
         <permission name="android.permission.REBOOT" />
     </privapp-permissions>
 </permissions>

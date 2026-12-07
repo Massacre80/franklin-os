@@ -50,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
@@ -299,6 +301,7 @@ fun FranklinSettingRow(
     value: String? = null,
     valueMonospace: Boolean = false,
     leadingIcon: ImageVector? = null,
+    leadingContent: (@Composable (focused: Boolean) -> Unit)? = null,
     showChevron: Boolean = true,
     enabled: Boolean = true,
     trailingContent: (@Composable (focused: Boolean) -> Unit)? = null,
@@ -344,7 +347,9 @@ fun FranklinSettingRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (leadingIcon != null) {
+                if (leadingContent != null) {
+                    leadingContent(focused)
+                } else if (leadingIcon != null) {
                     Icon(
                         imageVector = leadingIcon,
                         contentDescription = null,
@@ -617,6 +622,15 @@ fun FranklinDialogOverlay(
         }
     }
 
+    Dialog(
+        onDismissRequest = onSecondary,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -677,5 +691,98 @@ fun FranklinDialogOverlay(
                 )
             }
         }
+    }
+    }
+}
+
+/**
+ * M3E Monochrome Graphite Bottom Sheet Overlay for TV pickers (Default Apps, options, etc.).
+ * Uses exact Paper tokens (`#191A1E` surface, `26.dp` dock radius, `outlineStrong` border,
+ * `focusGroup().focusRestorer()`, and smooth vertical slide-in).
+ */
+@Composable
+fun FranklinBottomSheet(
+    title: String,
+    subtitle: String? = null,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = FranklinTheme.colors
+    val density = LocalDensity.current
+    val startOffsetPx = with(density) { 48.dp.toPx() }
+    val scrimAlpha = remember { Animatable(0f) }
+    val sheetAlpha = remember { Animatable(0f) }
+    val sheetOffsetY = remember { Animatable(startOffsetPx) }
+
+    LaunchedEffect(Unit) {
+        launch { scrimAlpha.animateTo(1f, FranklinMotion.defaultEffects()) }
+        launch { sheetAlpha.animateTo(1f, FranklinMotion.defaultEffects()) }
+        launch { sheetOffsetY.animateTo(0f, FranklinMotion.defaultSpatial()) }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = scrimAlpha.value }
+            .background(Color(0xA608090C))
+            .pointerInput(onDismiss) { detectTapGestures(onTap = { onDismiss() }) }
+            .padding(horizontal = 48.dp, vertical = 22.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(560.dp)
+                .focusGroup()
+                .focusRestorer()
+                .graphicsLayer {
+                    alpha = sheetAlpha.value
+                    translationY = sheetOffsetY.value
+                }
+                .clip(RoundedCornerShape(26.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.outlineStrong, RoundedCornerShape(26.dp))
+                .pointerInput(Unit) { detectTapGestures { /* consume clicks inside sheet */ } }
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Subtle M3E drag handle pill
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(colors.outlineStrong),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = title,
+                    style = FranklinTheme.typography.screenTitle.copy(fontSize = 20.sp, lineHeight = 26.sp),
+                    color = colors.onSurface,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = FranklinTheme.typography.body,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                content = content,
+            )
+        }
+    }
     }
 }

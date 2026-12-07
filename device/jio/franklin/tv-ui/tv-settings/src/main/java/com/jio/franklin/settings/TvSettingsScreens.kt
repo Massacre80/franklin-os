@@ -74,6 +74,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.jio.franklin.ui.bluetooth.BluetoothAccessory
 import com.jio.franklin.ui.bluetooth.BluetoothUiState
+import com.jio.franklin.ui.components.FranklinBottomSheet
 import com.jio.franklin.ui.components.FranklinButtonGroup
 import com.jio.franklin.ui.components.FranklinConnectedButton
 import com.jio.franklin.ui.components.FranklinDialogOverlay
@@ -203,6 +204,7 @@ fun TvSettingsRoot(
     onTogglePlayProtect: (Boolean) -> Unit = {},
     onToggleUnknownSource: (String, Int, Boolean) -> Unit = { _, _, _ -> },
     onToggleSpecialAccess: (String, String, Int, Boolean) -> Unit = { _, _, _, _ -> },
+    onSetDefaultAppRole: (String, String) -> Unit = { _, _ -> },
     onOpenSystemAction: (String) -> Unit = {},
     onSetSecurityPin: (String) -> Unit = {},
     onVerifySecurityPin: (String) -> Boolean = { false },
@@ -217,6 +219,7 @@ fun TvSettingsRoot(
     var confirmRebootReason by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var confirmFactoryReset by remember { mutableStateOf(false) }
     var isSubpageActive by remember(uiState.selectedCategory) { mutableStateOf(false) }
+    var activeRoleSheetName by remember(uiState.selectedCategory) { mutableStateOf<String?>(null) }
     val paneFirstFocus = remember(uiState.selectedCategory) { FocusRequester() }
     var enterPaneNonce by remember(uiState.selectedCategory) { mutableIntStateOf(0) }
     var activeToast by remember { mutableStateOf<Pair<String, FranklinTone>?>(null) }
@@ -435,6 +438,8 @@ fun TvSettingsRoot(
                     SettingsCategory.Apps -> AppsPane(
                         apps = uiState.apps,
                         storage = uiState.storage,
+                        defaultRoles = uiState.privacySecurity.defaultAppRoles,
+                        privacy = uiState.privacySecurity,
                         onOpenApp = onOpenApp,
                         onForceStopApp = { pkg ->
                             onForceStopApp(pkg)
@@ -442,6 +447,17 @@ fun TvSettingsRoot(
                         },
                         onUninstallApp = onUninstallApp,
                         onOpenSystemAppDetails = onOpenSystemAppDetails,
+                        onSetDefaultAppRole = { roleName, pkg ->
+                            onSetDefaultAppRole(roleName, pkg)
+                            showToast("Default app updated", FranklinTone.Success)
+                        },
+                        onClearAppDefaults = { label, pkg ->
+                            showToast("Cleared defaults for $label", FranklinTone.Success)
+                        },
+                        onOpenDefaultRoleSheet = { roleName -> activeRoleSheetName = roleName },
+                        onOpenSpecialAccess = {
+                            onSelectCategory(SettingsCategory.PrivacySecurity)
+                        },
                         onSubpageActiveChange = { isSubpageActive = it },
                     )
                     SettingsCategory.PrivacySecurity -> PrivacySecurityPane(
@@ -596,6 +612,79 @@ fun TvSettingsRoot(
                 secondaryLabel = "Cancel",
                 onSecondary = { confirmFactoryReset = false },
             )
+        }
+
+        // Full-screen M3E Bottom Sheet for Default Apps Role Picker (dims entire screen, centered full-screen)
+        val sheetRole = uiState.privacySecurity.defaultAppRoles.firstOrNull { it.roleName == activeRoleSheetName }
+        if (sheetRole != null) {
+            BackHandler { activeRoleSheetName = null }
+            val sheetFirstFocus = remember { FocusRequester() }
+            LaunchedEffect(sheetRole.roleName) { runCatching { sheetFirstFocus.requestFocus() } }
+            FranklinBottomSheet(
+                title = sheetRole.title,
+                subtitle = "Active: ${sheetRole.currentHolderLabel}",
+                onDismiss = { activeRoleSheetName = null },
+            ) {
+                if (sheetRole.candidates.isEmpty()) {
+                    FranklinSettingRow(
+                        title = "No eligible apps installed",
+                        position = FranklinShapes.GroupPosition.Single,
+                        showChevron = false,
+                        onClick = { activeRoleSheetName = null },
+                        modifier = Modifier.focusRequester(sheetFirstFocus),
+                    )
+                } else {
+                    val sheetCtx = LocalContext.current
+                    sheetRole.candidates.forEachIndexed { idx, cand ->
+                        val selected = cand.packageName == sheetRole.currentHolderPackage
+                        val iconBmp by produceState<ImageBitmap?>(
+                            initialValue = appIconCache.get(cand.packageName),
+                            cand.packageName,
+                        ) {
+                            value = withContext(Dispatchers.IO) { loadAppIcon(sheetCtx, cand.packageName) }
+                        }
+                        FranklinSettingRow(
+                            title = cand.label,
+                            subtitle = cand.packageName,
+                            position = groupPosition(idx, sheetRole.candidates.size),
+                            showChevron = false,
+                            leadingContent = {
+                                if (iconBmp != null) {
+                                    Image(
+                                        bitmap = iconBmp!!,
+                                        contentDescription = cand.label,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(8.dp)),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = FranklinIcons.Tv,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            },
+                            onClick = {
+                                onSetDefaultAppRole(sheetRole.roleName, cand.packageName)
+                                showToast("Default ${sheetRole.title.lowercase()} updated", FranklinTone.Success)
+                                activeRoleSheetName = null
+                            },
+                            modifier = if (idx == 0) Modifier.focusRequester(sheetFirstFocus) else Modifier,
+                            trailingContent = if (selected) {
+                                { focused ->
+                                    Icon(
+                                        imageVector = FranklinIcons.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (focused) colors.onPrimary else colors.success,
+                                    )
+                                }
+                            } else null,
+                        )
+                    }
+                }
+            }
         }
 
         // Top-center floating Monochrome Graphite Toast Pill (zero jump on exit)
@@ -1454,7 +1543,7 @@ private fun DisplaySoundPane(
     }
 }
 
-private enum class AppsSubpage { Main, AllApps, AppInfo }
+private enum class AppsSubpage { Main, AllApps, AppInfo, DefaultApps }
 
 private val appIconCache = LruCache<String, ImageBitmap>(128)
 
@@ -1485,10 +1574,16 @@ private fun loadAppIcon(context: Context, packageName: String): ImageBitmap? {
 private fun AppsPane(
     apps: List<InstalledAppItem>,
     storage: StorageSnapshot,
+    defaultRoles: List<DefaultAppRoleInfo>,
+    privacy: PrivacySecuritySnapshot,
     onOpenApp: (InstalledAppItem) -> Unit,
     onForceStopApp: (String) -> Unit,
     onUninstallApp: (String) -> Unit,
     onOpenSystemAppDetails: (String) -> Unit,
+    onSetDefaultAppRole: (String, String) -> Unit,
+    onClearAppDefaults: (label: String, packageName: String) -> Unit,
+    onOpenDefaultRoleSheet: (String) -> Unit,
+    onOpenSpecialAccess: () -> Unit,
     onSubpageActiveChange: (Boolean) -> Unit = {},
 ) {
     val colors = FranklinTheme.colors
@@ -1521,12 +1616,44 @@ private fun AppsPane(
                 inspectedApp = null
                 subpage = infoBackTarget
             }
-            AppsSubpage.AllApps -> subpage = AppsSubpage.Main
+            AppsSubpage.DefaultApps, AppsSubpage.AllApps -> subpage = AppsSubpage.Main
             AppsSubpage.Main -> {}
         }
     }
 
     when (subpage) {
+        AppsSubpage.DefaultApps -> {
+            val firstFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+            LazyColumn(
+                modifier = Modifier.focusRestorer(),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                item {
+                    SettingsSubpageHeader(
+                        title = "Default Apps",
+                        subtitle = "Manage system default roles via Android RoleManager.",
+                        onBack = { subpage = AppsSubpage.Main },
+                    )
+                }
+                item {
+                    FranklinSection(title = "System Default Roles") {
+                        defaultRoles.forEachIndexed { idx, role ->
+                            FranklinSettingRow(
+                                title = role.title,
+                                subtitle = role.subtitle,
+                                value = role.currentHolderLabel,
+                                position = groupPosition(idx, defaultRoles.size),
+                                onClick = { onOpenDefaultRoleSheet(role.roleName) },
+                                modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         AppsSubpage.AppInfo -> {
             val app = inspectedApp ?: run {
                 subpage = AppsSubpage.Main
@@ -1603,6 +1730,20 @@ private fun AppsPane(
                                 else onUninstallApp(app.packageName)
                             },
                             modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                item {
+                    FranklinSection(title = "Defaults & Actions") {
+                        FranklinSettingRow(
+                            title = "Clear defaults",
+                            subtitle = "Reset open-by-default links and home/action preferences",
+                            position = FranklinShapes.GroupPosition.Single,
+                            showChevron = false,
+                            onClick = {
+                                SystemTelemetry.clearAppDefaults(context, app.packageName)
+                                onClearAppDefaults(app.label, app.packageName)
+                            },
                         )
                     }
                 }
@@ -1782,6 +1923,29 @@ private fun AppsPane(
                                 filter = AppFilter.System
                                 subpage = AppsSubpage.AllApps
                             },
+                        )
+                    }
+                }
+                item {
+                    val homeLabel = defaultRoles.firstOrNull { it.roleName == android.app.role.RoleManager.ROLE_HOME }
+                        ?.currentHolderLabel ?: "Franklin TV"
+                    val specialAllowed = privacy.overlayApps.count { it.allowed } +
+                        privacy.writeSettingsApps.count { it.allowed } +
+                        privacy.allFilesApps.count { it.allowed }
+                    FranklinSection(title = "Defaults & Permissions") {
+                        FranklinSettingRow(
+                            title = "Default apps",
+                            subtitle = "Home launcher, digital assistant, and browser",
+                            value = homeLabel,
+                            position = FranklinShapes.GroupPosition.First,
+                            onClick = { subpage = AppsSubpage.DefaultApps },
+                        )
+                        FranklinSettingRow(
+                            title = "Special app access",
+                            subtitle = "Display over apps, modify system settings, all files, alarms",
+                            value = "$specialAllowed active",
+                            position = FranklinShapes.GroupPosition.Last,
+                            onClick = onOpenSpecialAccess,
                         )
                     }
                 }
@@ -2802,7 +2966,7 @@ private fun AccountsPane(
     }
 }
 
-private enum class PrivacySubpage { Main, UnknownSources, SpecialAccess, OverlayApps, WriteSettingsApps, UsageStatsApps }
+private enum class PrivacySubpage { Main, UnknownSources, SpecialAccess, OverlayApps, WriteSettingsApps, UsageStatsApps, AllFilesApps, ExactAlarmApps }
 
 @Composable
 private fun PrivacySecurityPane(
@@ -2913,8 +3077,22 @@ private fun PrivacySecurityPane(
                                 title = "Usage access",
                                 subtitle = "Apps allowed to track app usage statistics",
                                 value = "${privacy.usageStatsApps.count { it.allowed }} allowed",
-                                position = FranklinShapes.GroupPosition.Last,
+                                position = FranklinShapes.GroupPosition.Middle,
                                 onClick = { subpage = PrivacySubpage.UsageStatsApps },
+                            )
+                            FranklinSettingRow(
+                                title = "All files access",
+                                subtitle = "Apps allowed to read & write all shared storage files",
+                                value = "${privacy.allFilesApps.count { it.allowed }} allowed",
+                                position = FranklinShapes.GroupPosition.Middle,
+                                onClick = { subpage = PrivacySubpage.AllFilesApps },
+                            )
+                            FranklinSettingRow(
+                                title = "Alarms & reminders",
+                                subtitle = "Apps allowed to schedule exact DVR & program reminders",
+                                value = "${privacy.exactAlarmApps.count { it.allowed }} allowed",
+                                position = FranklinShapes.GroupPosition.Last,
+                                onClick = { subpage = PrivacySubpage.ExactAlarmApps },
                             )
                         }
                     }
@@ -2923,11 +3101,15 @@ private fun PrivacySecurityPane(
 
             PrivacySubpage.OverlayApps,
             PrivacySubpage.WriteSettingsApps,
-            PrivacySubpage.UsageStatsApps -> {
+            PrivacySubpage.UsageStatsApps,
+            PrivacySubpage.AllFilesApps,
+            PrivacySubpage.ExactAlarmApps -> {
                 val (pageTitle, opStr, items) = when (subpage) {
                     PrivacySubpage.OverlayApps -> Triple("Display Over Other Apps", "android:system_alert_window", privacy.overlayApps)
                     PrivacySubpage.WriteSettingsApps -> Triple("Modify System Settings", "android:write_settings", privacy.writeSettingsApps)
-                    else -> Triple("Usage Access", "android:get_usage_stats", privacy.usageStatsApps)
+                    PrivacySubpage.UsageStatsApps -> Triple("Usage Access", "android:get_usage_stats", privacy.usageStatsApps)
+                    PrivacySubpage.AllFilesApps -> Triple("All Files Access", "android:manage_external_storage", privacy.allFilesApps)
+                    else -> Triple("Alarms & Reminders", "android:schedule_exact_alarm", privacy.exactAlarmApps)
                 }
                 val firstFocus = remember { FocusRequester() }
                 LaunchedEffect(subpage) { runCatching { firstFocus.requestFocus() } }

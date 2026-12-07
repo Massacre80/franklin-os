@@ -1,0 +1,22 @@
+diff --git a/drivers/common/firmware/firmware_drv.c b/drivers/common/firmware/firmware_drv.c
+index eebbfed..437bc3d 100644
+--- a/drivers/common/firmware/firmware_drv.c
++++ b/drivers/common/firmware/firmware_drv.c
+@@ -115,7 +115,16 @@ EXPORT_SYMBOL(fw_tee_enabled);
+ /*for encoder: Some chips do not support tee loading encoder firmware*/
+ bool enc_support_tee_load_fw(void)
+ {
+-	if ((get_cpu_major_id() == AM_MESON_CPU_MAJOR_ID_G12B) ||
++	/*
++	 * G12A has the same HCODEC encoder generation as G12B/SM1: encoder.c
++	 * (TEE load only for >= SC2) and jpegenc.c (TEE load only for SC2/>= T7)
++	 * load gxl_h264_enc / gxl_jpeg_enc locally via get_data_from_name().
++	 * Returning true here makes fw_package_parse() keep only the 512-byte
++	 * header, so the encoders copied adjacent slab memory into HCODEC IMEM:
++	 * AMRISC never ran, no enc-irq, "sps pps timeout" (franklin, S905X2).
++	 */
++	if ((get_cpu_major_id() == AM_MESON_CPU_MAJOR_ID_G12A) ||
++		(get_cpu_major_id() == AM_MESON_CPU_MAJOR_ID_G12B) ||
+ 		(get_cpu_major_id() == AM_MESON_CPU_MAJOR_ID_TL1) ||
+ 		(get_cpu_major_id() == AM_MESON_CPU_MAJOR_ID_SM1)) {
+ 		return false;

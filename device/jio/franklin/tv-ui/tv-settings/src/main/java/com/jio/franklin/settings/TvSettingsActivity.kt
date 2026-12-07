@@ -405,6 +405,11 @@ class TvSettingsActivity : ComponentActivity() {
                         SystemTelemetry.setAppOpAllowed(this, opStr, pkg, uid, allowed)
                         refreshAllTelemetry()
                     },
+                    onSetDefaultAppRole = { roleName, pkg ->
+                        SystemTelemetry.setDefaultAppRole(this, roleName, pkg) {
+                            refreshAllTelemetry()
+                        }
+                    },
                     onOpenSystemAction = { action ->
                         runCatching { startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                     },

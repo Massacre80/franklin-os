@@ -1,0 +1,13 @@
+diff --git a/libwifi_hal/Android.bp b/libwifi_hal/Android.bp
+index a82387a..a4c636a 100644
+--- a/libwifi_hal/Android.bp
++++ b/libwifi_hal/Android.bp
+@@ -178,7 +178,7 @@ wifi_cc_defaults {
+                 whole_static_libs: ["libwifi-hal-nxp"],
+             },
+             realtek: {
+-                whole_static_libs: ["libwifi-hal-rtk"],
++                whole_static_libs: ["//hardware/realtek/wlan:libwifi-hal-rtk"], // franklin: module lives in the hardware/realtek/wlan namespace
+             },
+             emulator: {
+                 whole_static_libs: ["//device/generic/goldfish:libwifi-hal-emu"],

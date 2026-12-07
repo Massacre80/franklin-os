@@ -14,9 +14,10 @@ GMS_VARIANT := minimal
 PRODUCT_GMS_CLIENTID_BASE := android-google
 $(call inherit-product, vendor/gapps_tv/arm/arm-vendor.mk)
 
-# Clean AOSP TV home launcher (FranklinKeyboard replaces legacy LeanbackIME)
+# HOME launcher (branch nuvio): FranklinNuvioLauncher. It overrides TvSampleLeanbackLauncher,
+# so it is the only HOME app. (FranklinKeyboard replaces legacy LeanbackIME.)
 PRODUCT_PACKAGES += \
-    TvSampleLeanbackLauncher
+    FranklinNuvioLauncher
 
 $(call inherit-product, device/jio/franklin/device.mk)
 

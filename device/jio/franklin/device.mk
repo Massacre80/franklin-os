@@ -101,11 +101,12 @@ PRODUCT_SYSTEM_PROPERTIES += \
     ro.surface_flinger.supports_background_blur=0 \
     dalvik.vm.usap_pool_enabled=true
 
-## Stage 5: Jetpack Compose for TV M3E System UI Suite & Embedded Franklin Launcher
-## (Remote Pairing & Setup Wizard, TV Settings + Quick Settings, TV Keyboard IME, Voice Overlay, Franklin Launcher)
+## Stage 5: Jetpack Compose for TV M3E System UI Suite
+## (Remote Pairing & Setup Wizard, TV Settings + Quick Settings, TV Keyboard IME, Voice Overlay).
+## Shared by every branch. The HOME launcher is chosen per branch in aosp_franklin.mk
+## (gapps: Google TVLauncher, nuvio: FranklinNuvioLauncher).
 PRODUCT_PACKAGES += \
     FranklinRemoteSetup \
     FranklinTvSettings \
     FranklinKeyboard \
-    FranklinVoiceOverlay \
-    FranklinNuvioLauncher
+    FranklinVoiceOverlay

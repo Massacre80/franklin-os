@@ -205,6 +205,20 @@ data class SpecialAccessAppItem(
     val allowed: Boolean,
 )
 
+data class DefaultAppCandidate(
+    val packageName: String,
+    val label: String,
+)
+
+data class DefaultAppRoleInfo(
+    val roleName: String,
+    val title: String,
+    val subtitle: String,
+    val currentHolderPackage: String?,
+    val currentHolderLabel: String,
+    val candidates: List<DefaultAppCandidate>,
+)
+
 data class PrivacySecuritySnapshot(
     val locationEnabled: Boolean = false,
     val usageDiagnosticsEnabled: Boolean = false,
@@ -215,6 +229,9 @@ data class PrivacySecuritySnapshot(
     val overlayApps: List<SpecialAccessAppItem> = emptyList(),
     val writeSettingsApps: List<SpecialAccessAppItem> = emptyList(),
     val usageStatsApps: List<SpecialAccessAppItem> = emptyList(),
+    val allFilesApps: List<SpecialAccessAppItem> = emptyList(),
+    val exactAlarmApps: List<SpecialAccessAppItem> = emptyList(),
+    val defaultAppRoles: List<DefaultAppRoleInfo> = emptyList(),
 )
 
 data class AccessibilityServiceItem(
@@ -1162,6 +1179,9 @@ object SystemTelemetry {
         val overlayApps = collectOpApps(android.Manifest.permission.SYSTEM_ALERT_WINDOW, "android:system_alert_window")
         val writeSettingsApps = collectOpApps(android.Manifest.permission.WRITE_SETTINGS, "android:write_settings")
         val usageStatsApps = collectOpApps(android.Manifest.permission.PACKAGE_USAGE_STATS, "android:get_usage_stats")
+        val allFilesApps = collectOpApps(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE, "android:manage_external_storage")
+        val exactAlarmApps = collectOpApps(android.Manifest.permission.SCHEDULE_EXACT_ALARM, "android:schedule_exact_alarm")
+        val defaultRoles = readDefaultAppRoles(context)
 
         return PrivacySecuritySnapshot(
             locationEnabled = locationOn,
@@ -1173,7 +1193,150 @@ object SystemTelemetry {
             overlayApps = overlayApps,
             writeSettingsApps = writeSettingsApps,
             usageStatsApps = usageStatsApps,
+            allFilesApps = allFilesApps,
+            exactAlarmApps = exactAlarmApps,
+            defaultAppRoles = defaultRoles,
         )
+    }
+
+    fun readDefaultAppRoles(context: Context): List<DefaultAppRoleInfo> {
+        val pm = context.packageManager
+        val rm = runCatching { context.getSystemService(android.app.role.RoleManager::class.java) }.getOrNull()
+
+        fun roleHolder(roleName: String): String? = runCatching {
+            if (rm == null) return@runCatching null
+            @Suppress("UNCHECKED_CAST")
+            val holders = android.app.role.RoleManager::class.java
+                .getMethod("getRoleHolders", String::class.java)
+                .invoke(rm, roleName) as? List<String>
+            holders?.firstOrNull()
+        }.getOrNull()
+
+        fun candidatesFor(intent: Intent): List<DefaultAppCandidate> = runCatching {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+                .mapNotNull { ri ->
+                    val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                    if (pkg == "com.jio.franklin.settings" || pkg == "com.android.settings") return@mapNotNull null
+                    val label = runCatching { ri.loadLabel(pm).toString() }.getOrDefault(pkg)
+                    DefaultAppCandidate(pkg, label)
+                }
+                .distinctBy { it.packageName }
+                .sortedBy { it.label.lowercase(Locale.US) }
+        }.getOrDefault(emptyList())
+
+        val homeCandidates = candidatesFor(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        val homeHolder = roleHolder(android.app.role.RoleManager.ROLE_HOME)
+            ?: runCatching {
+                pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
+                    ?.activityInfo?.packageName
+            }.getOrNull()
+
+        val assistCandidates = candidatesFor(Intent(Intent.ACTION_ASSIST))
+        val assistHolder = roleHolder(android.app.role.RoleManager.ROLE_ASSISTANT)
+
+        val browserCandidates = candidatesFor(
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com"))
+                .addCategory(Intent.CATEGORY_BROWSABLE),
+        )
+        val browserHolder = roleHolder(android.app.role.RoleManager.ROLE_BROWSER)
+
+        fun labelFor(pkg: String?, candidates: List<DefaultAppCandidate>): String {
+            if (pkg.isNullOrBlank()) return "None"
+            candidates.firstOrNull { it.packageName == pkg }?.let { return it.label }
+            return runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+        }
+
+        return listOf(
+            Triple(
+                android.app.role.RoleManager.ROLE_HOME,
+                "Home app" to "Default TV launcher opened by the Home button",
+                homeHolder to homeCandidates,
+            ),
+            Triple(
+                android.app.role.RoleManager.ROLE_ASSISTANT,
+                "Digital assistant" to "Voice assistant & remote microphone handler",
+                assistHolder to assistCandidates,
+            ),
+            Triple(
+                android.app.role.RoleManager.ROLE_BROWSER,
+                "Browser app" to "Default web browser for opening links",
+                browserHolder to browserCandidates,
+            ),
+        ).filter { (roleName, _, _) ->
+            rm == null || runCatching { rm.isRoleAvailable(roleName) }.getOrDefault(true)
+        }.map { (roleName, meta, data) ->
+            DefaultAppRoleInfo(
+                roleName = roleName,
+                title = meta.first,
+                subtitle = meta.second,
+                currentHolderPackage = data.first,
+                currentHolderLabel = labelFor(data.first, data.second),
+                candidates = data.second,
+            )
+        }
+    }
+
+    fun clearAppDefaults(context: Context, packageName: String) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.clearPackagePreferredActivities(packageName)
+        }
+    }
+
+    fun setDefaultAppRole(
+        context: Context,
+        roleName: String,
+        packageName: String,
+        onComplete: (Boolean) -> Unit,
+    ) {
+        // For ROLE_HOME on Android TV, also update PackageManager preferred HOME activity
+        // so the Home key immediately switches even when a system launcher declares priority=2.
+        if (roleName == android.app.role.RoleManager.ROLE_HOME) {
+            runCatching {
+                val pm = context.packageManager
+                val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                val resolved = pm.queryIntentActivities(homeIntent, PackageManager.MATCH_ALL)
+                val set = resolved.mapNotNull { ri ->
+                    val ai = ri.activityInfo ?: return@mapNotNull null
+                    android.content.ComponentName(ai.packageName, ai.name)
+                }.toTypedArray()
+                val target = resolved.firstOrNull { it.activityInfo?.packageName == packageName }
+                    ?.activityInfo?.let { android.content.ComponentName(it.packageName, it.name) }
+                if (target != null && set.isNotEmpty()) {
+                    val filter = android.content.IntentFilter(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_HOME)
+                        addCategory(Intent.CATEGORY_DEFAULT)
+                    }
+                    PackageManager::class.java.getMethod(
+                        "replacePreferredActivity",
+                        android.content.IntentFilter::class.java,
+                        Int::class.javaPrimitiveType,
+                        Array<android.content.ComponentName>::class.java,
+                        android.content.ComponentName::class.java,
+                    ).invoke(pm, filter, android.content.IntentFilter.MATCH_CATEGORY_EMPTY, set, target)
+                }
+            }
+        }
+        val rm = runCatching { context.getSystemService(android.app.role.RoleManager::class.java) }.getOrNull()
+        if (rm == null) {
+            onComplete(false)
+            return
+        }
+        val invoked = runCatching {
+            val userHandle = android.os.Process.myUserHandle()
+            val callback = java.util.function.Consumer<Boolean> { ok -> onComplete(ok) }
+            android.app.role.RoleManager::class.java.getMethod(
+                "addRoleHolderAsUser",
+                String::class.java,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                android.os.UserHandle::class.java,
+                java.util.concurrent.Executor::class.java,
+                java.util.function.Consumer::class.java,
+            ).invoke(rm, roleName, packageName, 0, userHandle, context.mainExecutor, callback)
+            true
+        }.getOrDefault(false)
+        if (!invoked) onComplete(false)
     }
 
     fun setAppOpAllowed(context: Context, opStr: String, packageName: String, uid: Int, allowed: Boolean) {
