@@ -11,6 +11,8 @@ Private development repository tracking our clean AOSP 17 TV (`CP4A.261205.010`)
 | `kernel/vendor/jio/franklin-build/` | Kleaf `BUILD.bazel`, `build.config.franklin`, `franklin.fragment`, `modules.bzl` |
 | `kernel/dts/` | `g12a_s905x2_u212_franklin.dts` and verbatim stock `partition_mbox_franklin.dtsi` |
 | `patches/` | Exact `git diff` patches against `device/amlogic/common`, `device/amlogic/g12-common`, `frameworks/base`, `frameworks/native`, `frameworks/opt/net/wifi`, `external/wpa_supplicant_8`, `vendor/amlogic/g12-common` (binary, `git apply`), `kernel-5.15/vendor/amlogic/common_drivers` and `kernel-5.15/vendor/amlogic/media-modules` (G12A encoder firmware fix) |
+| `scripts/` | Build, kernel import, DTS generation, and ELF/init audit scripts |
+| `docs/` | Verified hardware reference (`HARDWARE.md` v3), lean roadmap (`PLAN_LEAN.md`), A17 patch notes (`PATCHES_A17.md`), jank fix report (`JANK_FIX_20261204.md`) |
 
 ## Branches
 | Branch | HOME launcher | GApps |
@@ -19,8 +21,6 @@ Private development repository tracking our clean AOSP 17 TV (`CP4A.261205.010`)
 | `nuvio` | `FranklinNuvioLauncher` | MindTheGapps ATV minimal |
 
 Both share the same device tree, kernel, Franklin TV Settings / Quick Settings / Setup Wizard / Keyboard / Voice Overlay and RROs; they differ only in the launcher block of `aosp_franklin.mk`.
-| `scripts/` | Build, kernel import, DTS generation, and ELF/init audit scripts |
-| `docs/` | Verified hardware reference (`HARDWARE.md` v3), lean roadmap (`PLAN_LEAN.md`), A17 patch notes (`PATCHES_A17.md`), jank fix report (`JANK_FIX_20261204.md`) |
 
 ## Baseline (Phase 0 — 2026-12-05)
 - **Clean Amlogic GKI 5.15.223** (no dirty `meson_hdmi.c` / `codec_mm.c` hacks; only franklin DTS + build target).
