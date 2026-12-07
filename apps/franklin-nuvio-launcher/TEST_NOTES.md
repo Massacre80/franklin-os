@@ -1,0 +1,32 @@
+# Test build notes
+
+<!--
+What's changed on dev since the last test build. When Build Test App's "What changed" box is left
+empty, the test build uses this list (headings with nothing under them are left out), and then
+removes the lines it used, so the next test build only shows what's new since. Add lines under the
+headings as changes land on dev. Typing in the box uses the box instead and leaves this file alone.
+-->
+
+## Live TV
+- Pausing live TV on a TV that's short on space now saves a shorter pause buffer instead of none, and says so when there's no room at all. Channels that only keep the last minute (like CBS News or WION) no longer get stuck on "loading" when you press play after a plain pause: they go straight back to live with a short message
+- Manage visibility (groups and channels): Left (hide all) and Right (show all) now ask first, with Cancel highlighted, so one stray press no longer hides everything; Manage visibility opens on the group you picked it from, and saving keeps the highlight where you were instead of jumping back to the top
+- Video no longer stays frozen (sound still playing) after going full screen from the Sports video window on some TVs: if the picture stops after moving, the stream quietly restarts, as switching channel up/down did by hand
+- Remote buttons: two new actions you can give any button: **Add to / remove from Favorites** (the channel playing, or the highlighted channel in the guide) and **Stop playback**. The remote's Stop button now stops playback in Live TV, the guide's preview, recordings and movies (in movies it used to pause), and Back still works as before
+- Remote buttons: a button layout shared from (or backed up on) a newer version no longer resets every button to normal when it uses an action this version doesn't know; only that button is left out
+
+## Rewind Anytime
+
+## Recordings
+
+## Sports
+- Game page: the "YOUR CHANNELS" heading is no longer cut off by the buttons beside it; Overview's results (a whole UFC/boxing card, a leaderboard) all show and scroll (OK on Overview or Down from the tabs goes into them); weight classes read in full ("Middleweight", not "Midd"); a game with nothing but Overview no longer shows a lone Overview tab that did nothing
+- Sports scores now load with the app's VPN on (Full app mode): Sports talks to ESPN and our scores service outside the VPN (streams stay inside), and if ESPN still won't answer, scores come from the shared copy instead of an empty page with "HTTP 403". When both fail, the message now says why each one failed
+
+## Other
+- Dolby Vision profile 7 videos now play on TVs that can't play profile 7 themselves (they were stuck on "Starting stream"): the app converts them to profile 8.1, like official Nuvio. Choosing "Convert to DV8.1" by hand works too now
+- Copy Settings pop-ups (Profile Options and Add Profile) now scroll, with Cancel / Copy Settings always on screen at the bottom; on smaller screens they were cut off below the edge
+- New profiles no longer vanish: when signed in, a new profile is added only once the Nuvio account has accepted it, otherwise "Could not create profile. Try again." shows (before, it was added on the TV first and the next refresh from the account could remove it)
+- VPN (OpenVPN): the status no longer gets stuck on "Waiting for a verified VPN connection" during long sessions while everything plays; it now sorts itself out without turning protection off and on
+- When add-ons don't answer (for example with the VPN on) and only On Demand copies come back, the source list now says so under the source chips, tries the add-ons again once by itself, and then points to Refresh
+- VPN (WireGuard): when the VPN server never answers, the VPN card explains that a WireGuard file works on only one device at a time; the VPN page's Setup Sync note says the same
+- Live TV settings: "Open on Last Group" is now "Open Live TV On" with three choices: Last group, Favorites, or Default group (All channels, or your first starred group when All channels is hidden). Favorites falls back to the default group when you have no favorites. Your current choice carries over.

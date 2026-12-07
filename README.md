@@ -19,6 +19,18 @@ Private development repository tracking our clean AOSP 17 TV (`CP4A.261205.010`)
 | `nuvio` | `FranklinNuvioLauncher` | MindTheGapps ATV minimal |
 
 Both share the same device tree, kernel, Franklin TV Settings / Quick Settings / Setup Wizard / Keyboard / Voice Overlay and RROs; they differ only in the launcher block of `aosp_franklin.mk`.
+
+### Nuvio launcher source (`nuvio` branch)
+`apps/franklin-nuvio-launcher/` is the launcher's Gradle project (`com.franklin.tv`). Signing keystores and
+`local.properties` are deliberately not committed (release builds fall back to debug signing; the ROM build
+re-signs the APK with the platform key anyway). To update the embedded APK:
+```
+cd apps/franklin-nuvio-launcher
+echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
+JAVA_HOME=<JDK 21> ./gradlew :app:assembleFullRelease      # Gradle 8.13 does not run on JDK 25
+cp app/build/outputs/apk/full/release/app-full-release.apk \
+   ../../device/jio/franklin/FranklinTvUiApps/FranklinNuvioLauncher.apk
+```
 | `scripts/` | Build, kernel import, DTS generation, and ELF/init audit scripts |
 | `docs/` | Verified hardware reference (`HARDWARE.md` v3), lean roadmap (`PLAN_LEAN.md`), A17 patch notes (`PATCHES_A17.md`), jank fix report (`JANK_FIX_20261204.md`) |
 
