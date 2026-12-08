@@ -109,6 +109,9 @@ class HomePosterWatchedTest {
                 every { cacheCleared } returns MutableStateFlow(0)
             }
         val viewModel = HomeViewModel(
+            networkRecovery = mockk {
+                every { generation } returns kotlinx.coroutines.flow.MutableStateFlow(0L)
+            },
             episodeShuffleStore = mockk(relaxed = true),
             episodeShuffle = com.nuvio.tv.domain.model.EpisodeShuffle(),
             appContext = mockk(relaxed = true),

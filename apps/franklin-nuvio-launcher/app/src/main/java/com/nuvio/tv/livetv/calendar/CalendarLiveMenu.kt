@@ -1,5 +1,8 @@
 package com.nuvio.tv.livetv.calendar
 
+import com.jio.franklin.ui.components.FranklinBadge
+import com.jio.franklin.ui.components.FranklinBadgeTone
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -154,16 +157,15 @@ internal fun whenLabel(ms: Long, now: Long, use24h: Boolean): String {
     }
 }
 
-/** Little tags for where an entry stands with Live TV: REC, SERIES, REMINDER, WAITING FOR GUIDE, RECORDED. */
+/** Small badges for where an entry stands with Live TV: Rec, Series, Reminder, Waiting for guide, Recorded. */
 @Composable
 internal fun LiveBadges(st: CalendarLiveStatus, compact: Boolean = false) {
-    val dim = Color.Black.copy(alpha = 0.78f)
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (st.recording) LiveTag("● REC", LIVE_RED, Color.White)
-        if (st.series) LiveTag(if (compact) "SERIES" else "● SERIES", if (st.recording) dim else LIVE_RED.copy(alpha = 0.85f), Color.White)
-        if (st.reminder) LiveTag(if (compact) "⏰" else "⏰ REMINDER", dim, Color.White)
-        if (st.waitRecord || st.waitRemind) LiveTag(if (compact) "WAITING" else "WAITING FOR GUIDE", dim, Color(0xFFFFD27A))
-        if (st.recordedId != null) LiveTag("▶ RECORDED", Color(0xFF1C6B45), Color.White)
+    Row(horizontalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinShapes.NestedMinCorner), verticalAlignment = Alignment.CenterVertically) {
+        if (st.recording) FranklinBadge("Rec", tone = FranklinBadgeTone.Live)
+        if (st.series) FranklinBadge("Series", tone = if (st.recording) FranklinBadgeTone.Neutral else FranklinBadgeTone.Live)
+        if (st.reminder) FranklinBadge(if (compact) "Reminder" else "Reminder set")
+        if (st.waitRecord || st.waitRemind) FranklinBadge(if (compact) "Waiting" else "Waiting for guide")
+        if (st.recordedId != null) FranklinBadge("Recorded", tone = FranklinBadgeTone.Success)
     }
 }
 

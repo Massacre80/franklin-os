@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-// Jio JHSD200 (franklin) — Jetpack Compose for TV M3E Setup Wizard & Remote Pairing
-// Overrides SetupWraithPrebuilt while preserving 100% of MindTheGapps GMS.
+// Jio JHSD200 (franklin) — Jetpack Compose for TV M3E Setup Wizard & Remote Pairing.
+// The setup wizard. Google's SetupWraithPrebuilt is still installed, only for its add-account
+// screen (QR / phone / computer Google sign-in). Its setup and Home entries are disabled from first
+// boot by franklin-setupwraith-overrides.xml (sysconfig component-override).
 
 android_app_import {
     name: "FranklinRemoteSetup",
     apk: "FranklinRemoteSetup.apk",
-    overrides: ["SetupWraithPrebuilt"],
     certificate: "platform",
     privileged: true,
     system_ext_specific: true,
+    // AOT-compiled at build time (speed-profile) with the app's own R8-rewritten ART profile,
+    // the same one Gradle embeds as assets/dexopt/baseline.prof.
     dex_preopt: {
-        enabled: false,
+        profile_guided: true,
+        profile: "FranklinRemoteSetup-prof.txt",
     },
+    optional_uses_libs: [
+        "androidx.window.extensions",
+        "androidx.window.sidecar",
+    ],
     required: [
         "privapp-permissions-franklin-setup.xml",
         "default-permissions-franklin-setup.xml",
+        "franklin-setupwraith-overrides.xml",
     ],
 }
 
@@ -30,4 +39,11 @@ prebuilt_etc {
     src: "default-permissions-franklin-setup.xml",
     sub_dir: "default-permissions",
     system_ext_specific: true,
+}
+
+prebuilt_etc {
+    name: "franklin-setupwraith-overrides.xml",
+    src: "franklin-setupwraith-overrides.xml",
+    sub_dir: "sysconfig",
+    product_specific: true,
 }

@@ -102,7 +102,9 @@ class HomeViewModel @Inject constructor(
         tmdbService,
         tmdbMetadataService,
         mdbListRepository
-    )
+    ),
+    /** Fires when the default network comes back / validates; drives home auto-recovery. */
+    internal val networkRecovery: com.nuvio.tv.core.network.SourceNetworkRecovery
 ) : ViewModel() {
     companion object {
         internal const val TAG = "HomeViewModel"
@@ -239,6 +241,9 @@ class HomeViewModel @Inject constructor(
     internal val catalogItemKeyIndex = mutableMapOf<String, MutableSet<String>>()
     internal val catalogOrder = mutableListOf<String>()
     internal var addonsCache: List<Addon> = emptyList()
+    /** Home catalog keys whose last load failed; cleared on success or a full reload. */
+    internal val failedCatalogKeys: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf())
     internal var collectionsCache: List<Collection> = emptyList()
     /** Live TV fork: the Live TV and Sports rows (key to name), in no particular order. */
     internal var liveRowsCache: List<Pair<String, String>> = emptyList()
@@ -406,6 +411,7 @@ class HomeViewModel @Inject constructor(
         }
 
         observeStartupAuthNotice()
+        observeNetworkRecoveryForHome()
         // Live TV fork: the Calendar's cards changed (a new episode is out, a bell rung): put
         // them in again without waiting for Continue Watching's next update.
         viewModelScope.launch {
@@ -845,7 +851,7 @@ class HomeViewModel @Inject constructor(
                     )
                 }
             }
-            HomeEvent.OnRetry -> viewModelScope.launch { loadAllCatalogs(addonsCache, forceReload = true) }
+            HomeEvent.OnRetry -> recoverHomeContent(reason = "retry", requestedByUser = true)
         }
     }
 

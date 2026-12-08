@@ -455,14 +455,14 @@ private fun CwStyleCard(
         border = CardDefaults.border(
             border = if (isSelected) Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.hairline),
-                shape = RoundedCornerShape(SettingsSecondaryCardRadius)
+                shape = com.jio.franklin.ui.theme.FranklinShapes.Card
             ) else Border.None,
             focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                shape = RoundedCornerShape(SettingsSecondaryCardRadius)
+                shape = com.jio.franklin.ui.theme.FranklinShapes.Card
             )
         ),
-        shape = CardDefaults.shape(RoundedCornerShape(SettingsSecondaryCardRadius)),
+        shape = CardDefaults.shape(com.jio.franklin.ui.theme.FranklinShapes.Card),
         scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
     ) {
         Column(
@@ -805,7 +805,7 @@ private fun CardDepthResetButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(SettingsSecondaryCardRadius)
+    val shape = com.jio.franklin.ui.theme.FranklinShapes.Card
     Button(
         onClick = onClick,
         modifier = modifier,

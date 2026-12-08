@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -270,12 +269,6 @@ class SportsViewModel @Inject constructor(
 
     /** Tunes Live TV to the channel (the screen then opens it full screen). */
     fun watchChannel(ch: LiveChannel) = watch(asMatch(ch))
-
-    /** Nothing followed yet and Pick Your Teams never seen: it opens by itself. */
-    suspend fun isFirstVisit(): Boolean {
-        val f = SportsFollows.fromJson(livePrefs.sportsMineJson.first())
-        return !f.setUp && f.isEmpty
-    }
 
     /**
      * Records [ev] on [m]'s channel: from 5 minutes before the start (or Live TV's own "record

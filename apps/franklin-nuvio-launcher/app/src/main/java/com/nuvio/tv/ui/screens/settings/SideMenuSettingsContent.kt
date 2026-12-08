@@ -50,8 +50,8 @@ private data class PageRow(val title: String, val subtitle: String, val on: Bool
 
 /**
  * Settings → Menu & Features: the one place that decides which pages are in the app (each
- * switch turns its whole feature on or off, not just its menu entry), their order in the side
- * menu, and the page the app opens on. Settings is always there, at the bottom.
+ * switch turns its whole feature on or off, not just its tab), their order in the top bar, and
+ * the page the app opens on. Search is the bar's search button and Apps is always the last tab.
  */
 @Composable
 fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
@@ -65,7 +65,7 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
     val s by prefs.settings.collectAsStateWithLifecycle(initialValue = LiveTvSettings())
     val sportsSettings by sports.settings.collectAsStateWithLifecycle()
     val follows by calendar.follows.collectAsStateWithLifecycle()
-    val discover by layout.discoverLocation.collectAsStateWithLifecycle(initialValue = DiscoverLocation.IN_SEARCH)
+    val discover by layout.discoverLocation.collectAsStateWithLifecycle(initialValue = DiscoverLocation.IN_TOP_BAR)
     val onDemandHas by onDemand.hasContent.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     fun update(t: (LiveTvSettings) -> LiveTvSettings) = scope.launch { prefs.updateSettings(t) }
@@ -92,8 +92,8 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
     fun rowFor(id: String): PageRow = when (id) {
         SideMenuPages.HOME -> {
             val off = id in hidden && startRoute != null
-            PageRow("Home", if (startRoute == null) "Continue Watching, new-episode cards and your rows. To take Home off the menu, open the app on another page first (above)."
-                else "Continue Watching, new-episode cards and your rows. Off: Home leaves the menu, and anything that would go back to Home goes to the page the app opens on.",
+            PageRow("Home", if (startRoute == null) "Continue Watching, new-episode cards and your rows. To take Home off the top bar, open the app on another page first (above)."
+                else "Continue Watching, new-episode cards and your rows. Off: Home leaves the top bar, and anything that would go back to Home goes to the page the app opens on.",
                 !off) {
                 if (!off && startRoute == null) {
                     LiveTvNotice.show("Pick another page in Open the App On first")
@@ -101,11 +101,10 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
                 } else setHidden(id, !off)
             }
         }
-        SideMenuPages.SEARCH -> PageRow("Search", "Search movies, shows, channels and On Demand", id !in hidden) { setHidden(id, id !in hidden) }
         SideMenuPages.LIBRARY -> PageRow("Library", "Your saved movies and shows", id !in hidden) { setHidden(id, id !in hidden) }
         SideMenuPages.DISCOVER -> PageRow(
             "Discover", "Browse by genre, network and more", discover != DiscoverLocation.OFF,
-            value = when (discover) { DiscoverLocation.IN_SIDEBAR -> "In the menu"; DiscoverLocation.IN_SEARCH -> "Inside Search"; DiscoverLocation.OFF -> "Off" }
+            value = when (discover) { DiscoverLocation.IN_TOP_BAR -> "In the top bar"; DiscoverLocation.IN_SEARCH -> "Inside Search"; DiscoverLocation.OFF -> "Off" }
         ) { dialog = "discover" }
         SideMenuPages.CALENDAR -> {
             val mode = when { id in hidden -> "OFF"; s.calendarInMenu -> "ALWAYS"; else -> "BELL" }
@@ -114,10 +113,10 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
                 when (mode) {
                     "OFF" -> "Off: no bells on show pages, no new-episode cards on Home"
                     "ALWAYS" -> "Release dates of your shows and movies, bells on show pages and new-episode cards on Home"
-                    else -> "Shows up in the menu by itself once your shows (watch history, Library or a bell) have episodes coming"
+                    else -> "Shows up in the top bar by itself once your shows (watch history, Library or a bell) have episodes coming"
                 },
                 mode != "OFF",
-                value = when (mode) { "OFF" -> "Off"; "ALWAYS" -> "Always in the menu"; else -> "Automatic" }
+                value = when (mode) { "OFF" -> "Off"; "ALWAYS" -> "Always in the top bar"; else -> "Automatic" }
             ) { dialog = "calendar" }
         }
         SideMenuPages.LIVE_TV -> PageRow("Live TV", "The guide, Recordings, the Live TV row on Home and channels in Search", s.showInSidebar) {
@@ -132,24 +131,24 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
                 "On Demand",
                 when {
                     mode == "OFF" -> "Off: no On Demand page, no On Demand in Search or in the stream list"
-                    mode == "NO_MENU" -> "Not in the menu. Your provider's movies and series still show in Search and in the stream list"
+                    mode == "NO_MENU" -> "Not in the top bar. Your provider's movies and series still show in Search and in the stream list"
                     onDemandHas -> "Your provider's movies and series: the page, in Search and in the stream list"
                     else -> "Your provider's movies and series. Shows up once they're imported (Settings → Live TV → On Demand)"
                 },
                 mode != "OFF",
-                value = when (mode) { "OFF" -> "Off"; "NO_MENU" -> "Off the menu only"; else -> "On" }
+                value = when (mode) { "OFF" -> "Off"; "NO_MENU" -> "Off the top bar only"; else -> "On" }
             ) { dialog = "on_demand" }
         }
         SideMenuPages.RECORDINGS -> PageRow(
             "Recordings",
-            if (s.recordingsInSidebar) "In the menu once anything is recorded or set to record. Always in Live TV too (● by the guide's ⚙)"
-            else "Off the menu only: recording still works, and Recordings is always in Live TV (● by the guide's ⚙)",
+            if (s.recordingsInSidebar) "In the top bar once anything is recorded or set to record. Always in Live TV too (● by the guide's ⚙)"
+            else "Off the top bar only: recording still works, and Recordings is always in Live TV (● by the guide's ⚙)",
             s.recordingsInSidebar
         ) { update { it.copy(recordingsInSidebar = !it.recordingsInSidebar) } }
         SideMenuPages.DOWNLOADS -> PageRow(
             "Downloads",
-            if (id !in hidden) "In the menu once anything is downloaded. Always in On Demand and Library too"
-            else "Off the menu only: downloads still work, and Downloads is always in On Demand and Library",
+            if (id !in hidden) "In the top bar once anything is downloaded. Always in On Demand and Library too"
+            else "Off the top bar only: downloads still work, and Downloads is always in On Demand and Library",
             id !in hidden
         ) { setHidden(id, id !in hidden) }
         else -> PageRow(id, "", true) {}
@@ -162,26 +161,22 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
         if (s.onDemandEnabled && s.onDemandInSidebar && onDemandHas) add("ON_DEMAND" to "On Demand")
         if (SideMenuPages.CALENDAR !in hidden) add("CALENDAR" to "Calendar")
         if (SideMenuPages.LIBRARY !in hidden) add("LIBRARY" to "Library")
-        if (SideMenuPages.SEARCH !in hidden) add("SEARCH" to "Search")
+        add("SEARCH" to "Search")
     }
     val startLabel = if (startRoute == null) "Home" else startChoices.firstOrNull { it.first == s.openOn }?.second ?: "Home"
 
     val first = initialFocusRequester ?: remember { FocusRequester() }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-        SettingsDetailHeader(
-            title = "Menu & Features",
-            subtitle = "What's in the app, its order in the side menu, and the page it opens on. A page that's off is off everywhere."
-        )
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+            contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+            verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
         ) {
             item(key = "start") {
                 SettingsGroupCard(title = "When the App Starts") {
                     SettingsActionRow(
                         title = "Open the App On",
-                        subtitle = "The app opens straight on this page; Back opens the menu as usual. Takes effect the next time the app starts.",
+                        subtitle = "The app opens straight on this page; Back goes up to the top bar as usual. Takes effect the next time the app starts.",
                         value = startLabel,
                         onClick = { dialog = "start" },
                         modifier = Modifier.focusRequester(first)
@@ -189,7 +184,7 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
                 }
             }
             item(key = "pages") {
-                SettingsGroupCard(title = "Pages", subtitle = "OK turns a page on or off. The arrows move it up or down the menu. Settings always stays at the bottom.") {
+                SettingsGroupCard(title = "Pages", subtitle = "OK turns a page on or off (off is off everywhere). The arrows move it earlier or later in the top bar. Apps always stays last.") {
                     order.forEachIndexed { index, id ->
                         val r = rowFor(id)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -216,30 +211,14 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
                     }
                 }
             }
-            item(key = "look") {
-                SettingsGroupCard(title = "How the Menu Looks") {
-                    SettingsToggleRow(
-                        title = "Line Above Live TV",
-                        subtitle = "The thin line between Nuvio's pages and the Live TV pages. Off: the pages sit a little closer together.",
-                        checked = s.sideMenuLine,
-                        onToggle = { update { it.copy(sideMenuLine = !it.sideMenuLine) } }
-                    )
-                    SettingsToggleRow(
-                        title = "Shrink the Menu to Fit",
-                        subtitle = "When there are more pages than fit on screen, the menu gets a little smaller so everything shows without scrolling. Off: the menu scrolls.",
-                        checked = s.sideMenuFit,
-                        onToggle = { update { it.copy(sideMenuFit = !it.sideMenuFit) } }
-                    )
-                }
-            }
             item(key = "reset") {
                 SettingsGroupCard {
                     SettingsActionRow(
                         title = "Put Back the Usual Order",
-                        subtitle = "Home, Discover, Search, Library, Calendar, Live TV, Sports, On Demand, Recordings",
+                        subtitle = "Home, Discover, Library, Calendar, Live TV, Sports, On Demand, Recordings, Downloads",
                         onClick = {
                             update { it.copy(sideMenuOrder = "") }
-                            LiveTvNotice.show("Menu order put back")
+                            LiveTvNotice.show("Top bar order put back")
                         }
                     )
                 }
@@ -254,7 +233,7 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
             selectedValue = if (startRoute == null) "HOME" else s.openOn,
             onOptionSelected = { v ->
                 update {
-                    // Back to Home: Home goes back in the menu too.
+                    // Back to Home: Home goes back in the top bar too.
                     if (v == "HOME") it.copy(openOn = v, sideMenuHidden = (SideMenuPages.hidden(it.sideMenuHidden) - SideMenuPages.HOME).joinToString(","))
                     else it.copy(openOn = v)
                 }
@@ -265,7 +244,7 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
         "discover" -> SettingsSingleChoiceDialog(
             title = "Discover",
             options = listOf(
-                SettingsPickerOption(DiscoverLocation.IN_SIDEBAR, "In the menu", "Its own page in the side menu"),
+                SettingsPickerOption(DiscoverLocation.IN_TOP_BAR, "In the top bar", "Its own page, a tab in the top bar"),
                 SettingsPickerOption(DiscoverLocation.IN_SEARCH, "Inside Search", "A tab on the Search page"),
                 SettingsPickerOption(DiscoverLocation.OFF, "Off", null)
             ),
@@ -276,8 +255,8 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
         "on_demand" -> SettingsSingleChoiceDialog(
             title = "On Demand",
             options = listOf(
-                SettingsPickerOption("ON", "On", "In the menu, in Search and in the stream list"),
-                SettingsPickerOption("NO_MENU", "Off the menu only", "No page in the menu; still in Search and in the stream list"),
+                SettingsPickerOption("ON", "On", "In the top bar, in Search and in the stream list"),
+                SettingsPickerOption("NO_MENU", "Off the top bar only", "No tab in the top bar; still in Search and in the stream list"),
                 SettingsPickerOption("OFF", "Off", "Nowhere: no page, no Search results, not in the stream list")
             ),
             selectedValue = when { !s.onDemandEnabled -> "OFF"; s.onDemandInSidebar -> "ON"; else -> "NO_MENU" },
@@ -290,8 +269,8 @@ fun SideMenuSettingsContent(initialFocusRequester: FocusRequester? = null) {
         "calendar" -> SettingsSingleChoiceDialog(
             title = "Calendar",
             options = listOf(
-                SettingsPickerOption("BELL", "Automatic", "In the menu once your shows have episodes coming"),
-                SettingsPickerOption("ALWAYS", "Always in the menu", "Including Airing Today, before you follow anything"),
+                SettingsPickerOption("BELL", "Automatic", "In the top bar once your shows have episodes coming"),
+                SettingsPickerOption("ALWAYS", "Always in the top bar", "Including Airing Today, before you follow anything"),
                 SettingsPickerOption("OFF", "Off", "No Calendar, no bells, no new-episode cards on Home")
             ),
             selectedValue = when { SideMenuPages.CALENDAR in hidden -> "OFF"; s.calendarInMenu -> "ALWAYS"; else -> "BELL" },
@@ -360,15 +339,11 @@ fun CalendarSettingsContent(initialFocusRequester: FocusRequester? = null) {
         "MX" to "Mexico", "AR" to "Argentina", "IN" to "India", "JP" to "Japan", "KR" to "South Korea", "ZA" to "South Africa"
     )
     val first = initialFocusRequester ?: remember { FocusRequester() }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-        SettingsDetailHeader(
-            title = "Calendar",
-            subtitle = "When your shows' new episodes and your movies come out (shows whose bell you rang, your Library, and what you're watching)"
-        )
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+            contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+            verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
         ) {
             item(key = "home") {
                 SettingsGroupCard(title = "On Home") {

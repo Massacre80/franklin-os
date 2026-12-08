@@ -68,7 +68,11 @@ data class LiveTvStatus(
     /** Busy, but nothing worth announcing (reading the saved channels at start-up). */
     val quiet: Boolean = false,
     /** A routine update (scheduled check, start-up): no "working on it" pill; failures still get their own. */
-    val silent: Boolean = false
+    val silent: Boolean = false,
+    /** How far the step in [message] has got (0..1), when that's known (an add-on list's groups). */
+    val progress: Float? = null,
+    /** The count that goes with [progress] ("12 of 30 groups"). */
+    val detail: String? = null
 )
 
 @Singleton
@@ -434,6 +438,8 @@ class LiveTvRepository @Inject constructor(
 
     suspend fun removePlaylist(id: String) {
         prefs.updatePlaylists { list -> list.filterNot { it.id == id } }
+        // An add-on list still being read stops now, instead of reading on (and saving) for nothing.
+        addonDownloads.remove(id)?.cancel()
         stalker.invalidate(id)
         File(playlistDir, "$id.m3u").delete()
         groupOrderFile(id).delete()
@@ -850,6 +856,11 @@ class LiveTvRepository @Inject constructor(
                         LIVE_REPORT.add(if (unchanged) "Playlist \"${pl.name}\": no changes" else "Playlist \"${pl.name}\": new content")
                         !unchanged
                     } else downloadM3u(pl, file, full = forcePlaylists || pl.id in forceIds)
+                }
+                // Deleted while it was being read: nothing to save or report.
+                if (result.exceptionOrNull() is PlaylistRemovedException) {
+                    LIVE_REPORT.add("Playlist \"${pl.name}\": deleted while it was being read; stopped")
+                    continue
                 }
                 // M3U links from Xtream providers (get.php with a login): the account's details.
                 if (!pl.hasCatalog && !pl.isAddon) refreshM3uAccount(pl)
@@ -2343,8 +2354,8 @@ class LiveTvRepository @Inject constructor(
     /** True while a routine update runs (see [refreshLocked], [rebuildLocked]): its progress isn't announced. */
     @Volatile private var routineRun = false
 
-    private fun setStatus(loading: Boolean, message: String?, quiet: Boolean = false, loud: Boolean = false) {
-        _status.value = _status.value.copy(loading = loading, message = message, quiet = quiet, silent = routineRun && !loud)
+    private fun setStatus(loading: Boolean, message: String?, quiet: Boolean = false, loud: Boolean = false, progress: Float? = null, detail: String? = null) {
+        _status.value = _status.value.copy(loading = loading, message = message, quiet = quiet, silent = routineRun && !loud, progress = progress, detail = detail)
     }
 
     /** Resolve UI text at emission, against the app setting rather than the system locale. */
@@ -4105,11 +4116,68 @@ class LiveTvRepository @Inject constructor(
         } finally { tmp.delete() }
     }
 
+    /** Add-on lists being read, by playlist: deleting the playlist stops its download. */
+    private val addonDownloads = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    /** The playlist was deleted while it was being read (nothing to report). */
+    private class PlaylistRemovedException : java.io.IOException("This playlist was deleted.")
+
     private suspend fun downloadAddonList(pl: PlaylistSource, target: File) {
         target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, target.name + ".tmp")
+        // A list read for the first time shows its channels group by group while the rest is
+        // still being read. One that's already saved keeps showing the saved channels until the
+        // new list is complete (a refresh never shows fewer channels part-way, and a failed one
+        // leaves the saved list as it was).
+        val firstTime = !target.exists()
+        val updating = statusText(R.string.iptv_repository_status_updating_playlist, pl.name)
+        var progressMessage = updating
+        val partial = if (!firstTime) null else AddonChannels.PartialSave { write ->
+            if (prefs.currentPlaylists().none { it.id == pl.id }) return@PartialSave
+            val part = File(target.parentFile, target.name + ".part.tmp")
+            try {
+                val order = fastGzip(part.outputStream()).bufferedWriter().use { write(it) }
+                if (order.isNotEmpty()) runCatching {
+                    groupOrderFile(pl.id).writeText(order.joinToString("\n") { it.replace('\n', ' ').replace('\r', ' ') })
+                }
+                if (!part.renameTo(target)) part.copyTo(target, overwrite = true)
+                markChanged(target)
+                // The status keeps saying how far the list has got (not "Reading channels…").
+                buildChannels(fixedMessage = progressMessage)
+            } finally { part.delete() }
+        }
         try {
-            val result = fastGzip(tmp.outputStream()).bufferedWriter().use { out -> AddonChannels.download(pl, out) }
+            val result = kotlinx.coroutines.coroutineScope {
+                val job = async(Dispatchers.IO) {
+                    fastGzip(tmp.outputStream()).bufferedWriter().use { out ->
+                        // How far it's got (groups read, channels found), so a list read in many
+                        // pages doesn't look stuck on the same line for minutes.
+                        AddonChannels.download(pl, out, progress = { done, groups, channels ->
+                            progressMessage = if (channels > 0) statusText(R.string.iptv_repository_status_updating_addon_progress, pl.name, channels) else updating
+                            if (groups > 1) setStatus(
+                                loading = true, message = progressMessage,
+                                progress = done.toFloat() / groups,
+                                detail = statusText(R.string.iptv_repository_status_groups_progress, done, groups)
+                            ) else setStatus(loading = true, message = progressMessage)
+                        }, partial = partial)
+                    }
+                }
+                addonDownloads[pl.id] = job
+                try {
+                    job.await()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // Only this list's download was stopped (the playlist was deleted): the rest
+                    // of the update carries on.
+                    if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false) throw PlaylistRemovedException()
+                    throw e
+                } finally {
+                    addonDownloads.remove(pl.id, job)
+                }
+            }
+            if (prefs.currentPlaylists().none { it.id == pl.id }) throw PlaylistRemovedException()
+            if (result.unfinished > 0) {
+                LiveTvNotice.show(statusText(R.string.iptv_repository_status_addon_partial, pl.name))
+            }
             val order = result.order
             // Lists that bring their own guide (Stremio's native EPG) get it as their built-in guide.
             runCatching { if (result.guide) addonGuideFile(pl.id).writeText("1") else addonGuideFile(pl.id).delete() }
@@ -4117,6 +4185,10 @@ class LiveTvRepository @Inject constructor(
                 groupOrderFile(pl.id).writeText(order.joinToString("\n") { it.replace('\n', ' ').replace('\r', ' ') })
             }
             if (!tmp.renameTo(target)) { tmp.copyTo(target, overwrite = true); tmp.delete() }
+        } catch (e: PlaylistRemovedException) {
+            // Deleted while it was read: nothing of it is kept.
+            target.delete(); groupOrderFile(pl.id).delete(); addonGuideFile(pl.id).delete()
+            throw e
         } finally {
             if (tmp.exists()) tmp.delete()
         }

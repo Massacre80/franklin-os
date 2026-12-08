@@ -233,12 +233,10 @@ class UsenetSourcesViewModel @Inject constructor(
         val ip = DeviceIpAddress.get(context) ?: return toast(R.string.error_network_required)
         stopPhoneSetup()
         val localized = UsenetSourcesWebPage.localized(context)
-        val logo by lazy { runCatching { context.resources.openRawResource(R.drawable.app_logo_wordmark).use { it.readBytes() } }.getOrNull() }
         val server = UsenetSourcesConfigServer.startOnAvailablePort(
             setup = PhoneSetup(current.profileId),
             page = { UsenetSourcesWebPage.html(localized) },
-            text = localized::getString,
-            logo = { logo }
+            text = localized::getString
         ) ?: return toast(R.string.error_server_ports_unavailable)
         phoneServer = server
         val url = "http://$ip:${server.listeningPort}/?t=${server.token}" +

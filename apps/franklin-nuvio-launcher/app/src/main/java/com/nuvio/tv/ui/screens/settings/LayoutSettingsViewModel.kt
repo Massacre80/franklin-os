@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.settings
 
-import com.nuvio.tv.core.util.readAppLogoBytes
 import com.nuvio.tv.domain.model.catalogRowLegacyKey
 import android.content.Context
 import android.graphics.Bitmap
@@ -47,14 +46,11 @@ data class LayoutSettingsUiState(
     val hasChosen: Boolean = false,
     val availableCatalogs: List<CatalogInfo> = emptyList(),
     val heroCatalogKeys: List<String> = emptyList(),
-    val sidebarCollapsedByDefault: Boolean = false,
-    val modernSidebarEnabled: Boolean = false,
-    val modernSidebarBlurEnabled: Boolean = false,
     val modernLandscapePostersEnabled: Boolean = false,
     val modernHeroFullScreenBackdropEnabled: Boolean = false,
     val heroSectionEnabled: Boolean = true,
-    val discoverLocation: DiscoverLocation = DiscoverLocation.IN_SEARCH,
-    val lastNonOffDiscoverLocation: DiscoverLocation = DiscoverLocation.IN_SEARCH,
+    val discoverLocation: DiscoverLocation = DiscoverLocation.IN_TOP_BAR,
+    val lastNonOffDiscoverLocation: DiscoverLocation = DiscoverLocation.IN_TOP_BAR,
     val posterLabelsEnabled: Boolean = true,
     val modernPosterLabelsEnabled: Boolean = false,
     val catalogAddonNameEnabled: Boolean = true,
@@ -111,9 +107,6 @@ data class CatalogInfo(
 sealed class LayoutSettingsEvent {
     data class SelectLayout(val layout: HomeLayout) : LayoutSettingsEvent()
     data class ToggleHeroCatalog(val catalogKey: String) : LayoutSettingsEvent()
-    data class SetSidebarCollapsed(val collapsed: Boolean) : LayoutSettingsEvent()
-    data class SetModernSidebarEnabled(val enabled: Boolean) : LayoutSettingsEvent()
-    data class SetModernSidebarBlurEnabled(val enabled: Boolean) : LayoutSettingsEvent()
     data class SetModernLandscapePostersEnabled(val enabled: Boolean) : LayoutSettingsEvent()
     data class SetModernHeroFullScreenBackdropEnabled(val enabled: Boolean) : LayoutSettingsEvent()
     data class SetHeroSectionEnabled(val enabled: Boolean) : LayoutSettingsEvent()
@@ -192,7 +185,6 @@ class LayoutSettingsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(LayoutSettingsUiState())
     val uiState: StateFlow<LayoutSettingsUiState> = _uiState.asStateFlow()
     private var streamBadgeServer: StreamBadgeConfigServer? = null
-    private val logoBytes: ByteArray? by lazy { context.readAppLogoBytes() }
 
     private val _streamBadgeUiState = MutableStateFlow(StreamBadgeSettingsUiState())
     val streamBadgeUiState: StateFlow<StreamBadgeSettingsUiState> = _streamBadgeUiState.asStateFlow()
@@ -225,21 +217,6 @@ class LayoutSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             layoutPreferenceDataStore.heroCatalogSelections.distinctUntilChanged().collectLatest { keys ->
                 updateUiStateIfChanged { it.copy(heroCatalogKeys = keys) }
-            }
-        }
-        viewModelScope.launch {
-            layoutPreferenceDataStore.sidebarCollapsedByDefault.distinctUntilChanged().collectLatest { collapsed ->
-                updateUiStateIfChanged { it.copy(sidebarCollapsedByDefault = collapsed) }
-            }
-        }
-        viewModelScope.launch {
-            layoutPreferenceDataStore.modernSidebarEnabled.distinctUntilChanged().collectLatest { enabled ->
-                updateUiStateIfChanged { it.copy(modernSidebarEnabled = enabled) }
-            }
-        }
-        viewModelScope.launch {
-            layoutPreferenceDataStore.modernSidebarBlurEnabled.distinctUntilChanged().collectLatest { enabled ->
-                updateUiStateIfChanged { it.copy(modernSidebarBlurEnabled = enabled) }
             }
         }
         viewModelScope.launch {
@@ -489,9 +466,6 @@ class LayoutSettingsViewModel @Inject constructor(
         when (event) {
             is LayoutSettingsEvent.SelectLayout -> selectLayout(event.layout)
             is LayoutSettingsEvent.ToggleHeroCatalog -> toggleHeroCatalog(event.catalogKey)
-            is LayoutSettingsEvent.SetSidebarCollapsed -> setSidebarCollapsed(event.collapsed)
-            is LayoutSettingsEvent.SetModernSidebarEnabled -> setModernSidebarEnabled(event.enabled)
-            is LayoutSettingsEvent.SetModernSidebarBlurEnabled -> setModernSidebarBlurEnabled(event.enabled)
             is LayoutSettingsEvent.SetModernLandscapePostersEnabled -> setModernLandscapePostersEnabled(event.enabled)
             is LayoutSettingsEvent.SetModernHeroFullScreenBackdropEnabled -> setModernHeroFullScreenBackdropEnabled(event.enabled)
             is LayoutSettingsEvent.SetHeroSectionEnabled -> setHeroSectionEnabled(event.enabled)
@@ -563,8 +537,7 @@ class LayoutSettingsViewModel @Inject constructor(
                 _streamBadgeUiState.update { it.copy(settings = settings) }
                 viewModelScope.launch { streamBadgeSettingsDataStore.setSettings(settings) }
             },
-            context = context,
-            logoProvider = { logoBytes }
+            context = context
         )
         val server = streamBadgeServer
         if (server == null) {
@@ -634,27 +607,6 @@ class LayoutSettingsViewModel @Inject constructor(
                 selected.add(catalogKey)
             }
             layoutPreferenceDataStore.setHeroCatalogKeys(selected)
-        }
-    }
-
-    private fun setSidebarCollapsed(collapsed: Boolean) {
-        if (_uiState.value.sidebarCollapsedByDefault == collapsed) return
-        viewModelScope.launch {
-            layoutPreferenceDataStore.setSidebarCollapsedByDefault(collapsed)
-        }
-    }
-
-    private fun setModernSidebarEnabled(enabled: Boolean) {
-        if (_uiState.value.modernSidebarEnabled == enabled) return
-        viewModelScope.launch {
-            layoutPreferenceDataStore.setModernSidebarEnabled(enabled)
-        }
-    }
-
-    private fun setModernSidebarBlurEnabled(enabled: Boolean) {
-        if (_uiState.value.modernSidebarBlurEnabled == enabled) return
-        viewModelScope.launch {
-            layoutPreferenceDataStore.setModernSidebarBlurEnabled(enabled)
         }
     }
 

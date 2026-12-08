@@ -89,7 +89,6 @@ ${UsenetRankingWebPage.style}
 <body>
 <div class="page">
   <div class="header">
-    <img src="/logo.png" alt="" onerror="this.remove()">
     <p>${s(R.string.usenet_sources_title)}</p>
   </div>
   <div class="intro">${s(R.string.usenet_phone_intro)}</div>

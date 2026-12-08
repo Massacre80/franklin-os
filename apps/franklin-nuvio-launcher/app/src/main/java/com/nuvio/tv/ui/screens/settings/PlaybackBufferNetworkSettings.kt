@@ -123,8 +123,11 @@ private fun CustomBufferControls(
     val maxDuration = if (isNativeMemory) 1200 else 120
     val durationStep = if (isNativeMemory) 10 else 5
 
-    SettingsSectionLabel(text = stringResource(R.string.playback_buffer_header))
-    SettingsNote(text = stringResource(R.string.playback_buffer_warning), tone = SettingsNoteTone.Warning)
+    SettingsSectionLabel(
+        text = stringResource(R.string.playback_buffer_header),
+        description = stringResource(R.string.playback_buffer_warning),
+        tone = SettingsNoteTone.Warning
+    )
 
     SliderSettingsItem(
         title = stringResource(R.string.playback_buffer_min),
@@ -291,8 +294,7 @@ private fun DiskCacheControls(
         title = stringResource(R.string.playback_cache_vod),
         subtitle = stringResource(R.string.playback_cache_vod_sub),
         checked = settings.vodCacheEnabled,
-        onToggle = { onUpdate { setVodCacheEnabled(!settings.vodCacheEnabled) } },
-        expandSubtitleOnFocus = true
+        onToggle = { onUpdate { setVodCacheEnabled(!settings.vodCacheEnabled) } }
     )
 
     if (!settings.vodCacheEnabled) return

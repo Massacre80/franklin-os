@@ -53,13 +53,28 @@ object AddonChannels {
      */
     private const val GUIDE_PAGE_LIMIT = 1000
     /**
-     * Background requests (lists, guides) to one add-on server per minute. Add-ons on the internet
-     * limit how often they're asked (PenguPlay: 15 a minute); this stays under that and leaves room
-     * for tuning channels, which never wait. Add-ons on this TV or the home network aren't paced.
+     * Background requests (lists, guides) per minute to an add-on server that has said "too many
+     * requests" (HTTP 429). Some add-ons limit how often they're asked (PenguPlay: 15 a minute);
+     * once one says so, it's asked no more than this for as long as the app runs, which leaves
+     * room for tuning channels (they never wait). Servers that never said so aren't slowed down:
+     * pacing every add-on at this rate made a list read in many small pages (CNCVerse's "Clown
+     * IPTV": 30 groups of 60-channel pages, ~95 requests) take 10 minutes or more.
      */
     private const val BACKGROUND_PER_MINUTE = 12
     /** Groups read at the same time: quick, without swamping an add-on running on this TV. */
-    private const val PARALLEL = 4
+    private const val PARALLEL = 3
+    /**
+     * The longest a channel list is read for. Past it the groups still being read stop, and the
+     * channels read so far are kept (the next update tries the rest again), so an add-on that's
+     * very slow or pages without end can't keep the update going forever.
+     */
+    private const val LIST_DEADLINE_MS = 5 * 60_000L
+    /** While a new list is read, the groups read so far are saved (and shown) at most this often. */
+    private const val PARTIAL_EVERY_MS = 4_000L
+    /** Smallest page that teaches the add-on's page size (see [PageSize]). */
+    private const val MIN_LEARNT_PAGE = 20
+    /** Pages of one group asked for at once, beyond the one it's on, when request slots are free. */
+    private const val READ_AHEAD = 2
     /** How long a channel's links are reused (switching back, reconnecting) before asking again. */
     private const val LINKS_TTL_MS = 3 * 60_000L
 
@@ -72,7 +87,8 @@ object AddonChannels {
         ForkHttp.builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
-            .callTimeout(2, TimeUnit.MINUTES)
+            // One page or one channel's links: a request still going after a minute won't answer.
+            .callTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .dns(ForkDns.provider)
@@ -118,18 +134,35 @@ object AddonChannels {
 
     // ------------------------------------------------------------------ reading a list
 
-    /** What [download] found: the groups in the add-on's order, and whether the list brings its own guide. */
-    class Downloaded(val order: List<String>, val guide: Boolean)
+    /**
+     * What [download] found: the groups in the add-on's order, whether the list brings its own
+     * guide, and how many groups weren't read to the end in time ([LIST_DEADLINE_MS]).
+     */
+    class Downloaded(val order: List<String>, val guide: Boolean, val unfinished: Int = 0)
+
+    /**
+     * How far reading a list has got, for the status line: groups read to the end of [groups],
+     * and channels found so far.
+     */
+    fun interface Progress { fun update(groupsDone: Int, groups: Int, channels: Int) }
+
+    /**
+     * Saves the groups read so far while the rest is still being read, so the channels show up
+     * as they come in: [save] gets a writer for the playlist so far (it returns the group order).
+     */
+    fun interface PartialSave { suspend fun save(write: (Appendable) -> List<String>) }
 
     /**
      * The list's channels written as an M3U playlist into [out] (the same file every playlist is
      * saved in). Groups come from the list's own choices (countries, "24/7"…), in the add-on's
      * order, which is also returned; a list without them is one group, named after the channels'
      * own genre when they say one. Throws when nothing could be read at all. Also says whether the
-     * list brings its own guide.
+     * list brings its own guide. Reading stops after [LIST_DEADLINE_MS]: what was read is kept.
      */
-    suspend fun download(pl: PlaylistSource, out: Appendable): Downloaded = withContext(Dispatchers.IO) {
+    suspend fun download(pl: PlaylistSource, out: Appendable, progress: Progress? = null, partial: PartialSave? = null): Downloaded = withContext(Dispatchers.IO) {
+        val deadline = System.currentTimeMillis() + LIST_DEADLINE_MS
         val manifest = runCatching { fetch(manifestUrl(pl.url)) }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException) throw it
             LiveTvLoadReport.add("Add-on list \"${pl.name}\": the add-on's details couldn't be read (${reason(it)})")
             throw unreachable(pl.name, it)
         }
@@ -139,49 +172,116 @@ object AddonChannels {
             ?: throw AddonLinkException("The add-on no longer offers \"${pl.name}\". It may have been changed or removed.")
         val genres = genreOptions(catalog)
         val limit = pageLimit(catalog)
-        val listName = pl.name
         var seenTotal = ConcurrentHashMap.newKeySet<String>()
         val failed = java.util.concurrent.atomic.AtomicInteger()
         val firstError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         val gate = Semaphore(PARALLEL)
-        var groups: List<Pair<String, List<Meta>>> = coroutineScope {
-            (genres.ifEmpty { listOf<String?>(null) }).map { genre ->
-                async {
-                    gate.withPermit {
-                        val result = runCatching { readAll(pl, genre, seenTotal, limit = limit) }
-                        result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it; failed.incrementAndGet(); firstError.compareAndSet(null, it) }
-                        (genre ?: "") to result.getOrDefault(emptyList())
-                    }
+        val slots = genres.ifEmpty { listOf<String?>(null) }
+        // Each group's channels, filled in page by page: what was read is still there if the
+        // deadline cuts a group off part-way.
+        val read = slots.map { ArrayList<Meta>() }
+        // Groups that have stopped (read to the end, or failed part-way), by slot: what a partial
+        // save writes, in the add-on's group order.
+        val finished = ConcurrentHashMap<Int, List<Meta>>()
+        val doneCount = java.util.concurrent.atomic.AtomicInteger()
+        val pages = PageSize()
+        val saving = kotlinx.coroutines.sync.Mutex()
+        val lastSave = java.util.concurrent.atomic.AtomicLong(0L)
+        /** The groups read so far, saved so they show in the guide while the rest is read. */
+        suspend fun savePart() {
+            val save = partial ?: return
+            if (!saving.tryLock()) return // one is being saved; the next group to finish saves again
+            try {
+                val now = System.currentTimeMillis()
+                if (now - lastSave.get() < PARTIAL_EVERY_MS) return
+                val snapshot = slots.indices.mapNotNull { i -> finished[i]?.let { (slots[i] ?: "") to it } }
+                if (snapshot.isEmpty() || snapshot.size == slots.size) return // all read: the full save follows
+                lastSave.set(now)
+                // Not cut off half-way by the deadline: the channel list it updates stays whole.
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching { save.save { out -> writeM3u(pl, snapshot, out).first } }
+                        .onFailure { LiveTvLoadReport.add("Add-on list \"${pl.name}\": showing the groups read so far failed (${reason(it)})") }
                 }
-            }.awaitAll()
+            } finally { saving.unlock() }
         }
+        progress?.update(0, slots.size, 0)
+        val inTime = kotlinx.coroutines.withTimeoutOrNull((deadline - System.currentTimeMillis()).coerceAtLeast(1L)) {
+            coroutineScope {
+                slots.mapIndexed { i, genre ->
+                    async {
+                        gate.withPermit {
+                            val result = runCatching { readAll(pl, genre, seenTotal, limit = limit, into = read[i], pages = pages, spare = gate) }
+                            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it; failed.incrementAndGet(); firstError.compareAndSet(null, it) }
+                            finished[i] = read[i]
+                            progress?.update(doneCount.incrementAndGet(), slots.size, seenTotal.size)
+                        }
+                        // After giving back the permit, so the next group's pages are already on their way.
+                        savePart()
+                    }
+                }.awaitAll()
+            }
+        } != null
+        // withTimeoutOrNull returns only once every group has stopped, so the lists are complete
+        // as far as they got.
+        var unfinished = slots.size - finished.size
+        if (!inTime) {
+            LiveTvLoadReport.add("Add-on list \"${pl.name}\": stopped after ${LIST_DEADLINE_MS / 60_000} min with $unfinished of ${slots.size} group(s) not read to the end; kept the ${seenTotal.size} channels read so far")
+        }
+        var groups: List<Pair<String, List<Meta>>> = slots.mapIndexed { i, g -> (g ?: "") to read[i] }
         var failures = failed.get()
         firstError.get()?.let {
             LiveTvLoadReport.add("Add-on list \"${pl.name}\": $failures of ${genres.size.coerceAtLeast(1)} request(s) failed (${reason(it)})")
         }
         // Nothing came back the usual way, but the list can also be asked for one day (lists with
         // their own guide, like PenguPlay's "Channels - TV"): that answer lists the same channels.
-        if (groups.all { it.second.isEmpty() } && "date" in extraNames(catalog)) {
+        if (inTime && groups.all { it.second.isEmpty() } && "date" in extraNames(catalog)) {
             val today = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
                 .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
             seenTotal = ConcurrentHashMap.newKeySet()
-            val byDay = runCatching { readAll(pl, null, seenTotal, date = today, limit = limit) }
-            byDay.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
-            val metas = byDay.getOrDefault(emptyList())
+            val metas = ArrayList<Meta>()
+            val byDay = runCatching {
+                kotlinx.coroutines.withTimeout((deadline - System.currentTimeMillis()).coerceAtLeast(1L)) {
+                    readAll(pl, null, seenTotal, date = today, limit = limit, into = metas, pages = PageSize())
+                }
+            }
+            byDay.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException && it !is kotlinx.coroutines.TimeoutCancellationException) throw it }
             LiveTvLoadReport.add("Add-on list \"${pl.name}\": asked for today's list instead: " +
                 (byDay.exceptionOrNull()?.let { "failed too (${reason(it)})" } ?: "${metas.size} channels"))
             if (metas.isNotEmpty()) {
                 groups = listOf("" to metas)
                 failures = 0
+                unfinished = if (byDay.isFailure) 1 else 0
             } else if (byDay.isFailure) failures++
         }
-        if (groups.all { it.second.isEmpty() } && failures > 0) throw unreachable(pl.name, firstError.get())
+        if (groups.all { it.second.isEmpty() }) {
+            if (!inTime) throw AddonLinkException("The add-on for ${pl.name} took too long to send its channels. Try again later.")
+            if (failures > 0) throw unreachable(pl.name, firstError.get())
+        }
+        val (order, count) = writeM3u(pl, groups, out)
+        LiveTvLoadReport.add("Add-on list \"${pl.name}\": $count channels in ${order.size} group(s)" +
+            (if (failures > 0) ", $failures group(s) couldn't be read" else ""))
+        val guide = hasGuide(manifest, catalog)
+        if (guide) LiveTvLoadReport.add("Add-on list \"${pl.name}\": brings its own guide")
+        Downloaded(order, guide, unfinished)
+    }
+
+    private data class Meta(val id: String, val type: String, val name: String, val logo: String?, val genre: String?)
+
+    /**
+     * Writes [groups] as an M3U playlist into [out]; returns the groups in order and how many
+     * channels were written. A channel the add-on lists in several groups (a sports channel under
+     * both a country and "PPV & Events") is written once, in the first group that has it, so "All"
+     * doesn't show it twice.
+     */
+    private fun writeM3u(pl: PlaylistSource, groups: List<Pair<String, List<Meta>>>, out: Appendable): Pair<List<String>, Int> {
         val order = ArrayList<String>()
+        val written = HashSet<String>()
         var count = 0
         out.append("#EXTM3U\n")
         for ((genre, metas) in groups) {
             for (m in metas) {
-                val group = genre.ifBlank { m.genre ?: listName }
+                if (!written.add(m.id)) continue
+                val group = genre.ifBlank { m.genre ?: pl.name }
                 if (group !in order) order += group
                 out.append("#EXTINF:-1 tvg-name=\"").append(attr(m.name)).append('"')
                 m.logo?.let { out.append(" tvg-logo=\"").append(attr(it)).append('"') }
@@ -191,14 +291,29 @@ object AddonChannels {
                 count++
             }
         }
-        LiveTvLoadReport.add("Add-on list \"${pl.name}\": $count channels in ${order.size} group(s)" +
-            (if (failures > 0) ", $failures group(s) couldn't be read" else ""))
-        val guide = hasGuide(manifest, catalog)
-        if (guide) LiveTvLoadReport.add("Add-on list \"${pl.name}\": brings its own guide")
-        Downloaded(order, guide)
+        return order to count
     }
 
-    private data class Meta(val id: String, val type: String, val name: String, val logo: String?, val genre: String?)
+    /**
+     * The add-on's page size, learnt while reading a list, so a page with fewer channels than that
+     * is known to be the last one (no extra request just to get an empty page back). A size counts
+     * once three groups' first pages had exactly that many; within a group, a later page shorter
+     * than its first is its last. The asked-for "limit" isn't trusted on its own: some add-ons
+     * send fewer per page than asked.
+     */
+    private class PageSize {
+        private val firstPages = ConcurrentHashMap<Int, java.util.concurrent.atomic.AtomicInteger>()
+        @Volatile private var known = 0
+
+        fun firstPage(n: Int) {
+            if (n < MIN_LEARNT_PAGE) return
+            val seen = firstPages.getOrPut(n) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
+            if (seen >= 3 && n > known) known = n
+        }
+
+        fun isLast(n: Int, groupFirst: Int, page: Int): Boolean =
+            (known > 0 && n < known) || (page > 0 && n < groupFirst)
+    }
 
     private fun genreOptions(catalog: JSONObject): List<String> {
         val extra = catalog.optJSONArray("extra") ?: return legacyGenres(catalog)
@@ -220,45 +335,79 @@ object AddonChannels {
         return (0 until g.length()).mapNotNull { g.optString(it).trim().ifBlank { null } }.distinct()
     }
 
-    /** Every page of one group (or of the whole list): until a page is empty or brings nothing new. */
-    private suspend fun readAll(pl: PlaylistSource, genre: String?, seenTotal: MutableSet<String>, date: String? = null, limit: Int? = null): List<Meta> {
-        val list = ArrayList<Meta>()
+    /**
+     * Every page of one group (or of the whole list), added to [into] as each page comes in (so a
+     * group cut off part-way keeps what it read): until a page is empty or brings nothing new.
+     */
+    private suspend fun readAll(pl: PlaylistSource, genre: String?, seenTotal: MutableSet<String>, date: String? = null, limit: Int? = null, into: MutableList<Meta>, pages: PageSize, spare: Semaphore? = null) {
+        val list = into
         val seen = HashSet<String>()
         var skip = 0
-        for (page in 0 until MAX_PAGES) {
-            coroutineContext.ensureActive()
+        var groupFirst = 0
+        fun urlAt(at: Int): String {
             val extra = buildList {
                 genre?.let { add("genre" to it) }
                 date?.let { add("date" to it) }
-                if (skip > 0 || limit != null) add("skip" to skip.toString())
+                if (at > 0 || limit != null) add("skip" to at.toString())
                 limit?.let { add("limit" to it.toString()) }
             }
-            val json = try { fetch(catalogUrl(pl.url, pl.addonType, pl.addonCatalog, extra)) } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException || page == 0) throw e
-                // A later page that fails (some add-ons don't do pages and hang or error on
-                // "skip"): keep the channels already read instead of losing the whole list.
-                LiveTvLoadReport.add("Add-on list \"${pl.name}\"${genre?.let { " ($it)" } ?: ""}: page ${page + 1} couldn't be read (${reason(e)}); kept the ${list.size} channels read before it")
-                break
-            }
-            val metas = json.optJSONArray("metas") ?: json.optJSONArray("metasDetailed") ?: JSONArray()
-            var added = 0
-            for (i in 0 until metas.length()) {
-                val m = metas.optJSONObject(i) ?: continue
-                val id = m.optString("id").trim().ifBlank { null } ?: continue
-                val name = m.optString("name").trim().ifBlank { null } ?: continue
-                if (!seen.add(id)) continue
-                added++
-                if (seenTotal.size >= MAX_CHANNELS) break
-                seenTotal += id
-                val logo = m.optString("logo").ifBlank { m.optString("poster") }.trim()
-                    .takeIf { it.startsWith("http://") || it.startsWith("https://") }
-                val ownGenre = m.optJSONArray("genres")?.optString(0)?.trim()?.ifBlank { null }
-                list += Meta(id, m.optString("type").trim(), name, logo, ownGenre)
-            }
-            if (metas.length() == 0 || added == 0 || seenTotal.size >= MAX_CHANNELS) break
-            skip += metas.length()
+            return catalogUrl(pl.url, pl.addonType, pl.addonCatalog, extra)
         }
-        return list
+        var page = 0
+        while (page < MAX_PAGES) {
+            coroutineContext.ensureActive()
+            // Once the first page has shown how many a page holds, the next few pages are asked
+            // for together whenever other groups leave request slots free ([spare], the list's
+            // shared limit): the last big group used to be read one page at a time while every
+            // other slot sat idle (Clown IPTV's biggest group alone outlasted the 5-minute limit).
+            var ahead = 0
+            if (spare != null && page > 0 && groupFirst > 0) {
+                while (ahead < READ_AHEAD && page + ahead + 1 < MAX_PAGES && spare.tryAcquire()) ahead++
+            }
+            val answers: List<Result<JSONObject>> = try {
+                coroutineScope {
+                    (0..ahead).map { k -> async { runCatching { fetch(urlAt(skip + k * groupFirst)) } } }.awaitAll()
+                }
+            } finally {
+                repeat(ahead) { spare?.release() }
+            }
+            var stop = false
+            for ((k, answer) in answers.withIndex()) {
+                val p = page + k
+                val json = answer.getOrElse { e ->
+                    if (e is kotlinx.coroutines.CancellationException || p == 0) throw e
+                    // A later page that fails (some add-ons don't do pages and hang or error on
+                    // "skip"): keep the channels already read instead of losing the whole list.
+                    LiveTvLoadReport.add("Add-on list \"${pl.name}\"${genre?.let { " ($it)" } ?: ""}: page ${p + 1} couldn't be read (${reason(e)}); kept the ${list.size} channels read before it")
+                    null
+                }
+                if (json == null) { stop = true; break }
+                val metas = json.optJSONArray("metas") ?: json.optJSONArray("metasDetailed") ?: JSONArray()
+                var added = 0
+                for (i in 0 until metas.length()) {
+                    val m = metas.optJSONObject(i) ?: continue
+                    val id = m.optString("id").trim().ifBlank { null } ?: continue
+                    val name = m.optString("name").trim().ifBlank { null } ?: continue
+                    if (!seen.add(id)) continue
+                    added++
+                    // Counted once however many groups list it (the playlist writes it once too).
+                    if (seenTotal.size >= MAX_CHANNELS && id !in seenTotal) break
+                    seenTotal += id
+                    val logo = m.optString("logo").ifBlank { m.optString("poster") }.trim()
+                        .takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    val ownGenre = m.optJSONArray("genres")?.optString(0)?.trim()?.ifBlank { null }
+                    list += Meta(id, m.optString("type").trim(), name, logo, ownGenre)
+                }
+                if (metas.length() == 0 || added == 0 || seenTotal.size >= MAX_CHANNELS) { stop = true; break }
+                if (p == 0) { groupFirst = metas.length(); pages.firstPage(groupFirst) }
+                if (pages.isLast(metas.length(), groupFirst, p)) { stop = true; break }
+                skip += metas.length()
+                // A page shorter than the first would have been the last, so the pages asked for
+                // ahead (at whole-page steps) line up with where the next one starts.
+            }
+            if (stop) break
+            page += answers.size
+        }
     }
 
     // ------------------------------------------------------------------ the add-on's own guide
@@ -539,6 +688,8 @@ object AddonChannels {
     /** Request times per add-on server (last minute), and when a server that said "too many" may be asked again. */
     private val recent = ConcurrentHashMap<String, ArrayDeque<Long>>()
     private val holdUntil = ConcurrentHashMap<String, Long>()
+    /** Servers that have said "too many requests": paced to [BACKGROUND_PER_MINUTE] from then on. */
+    private val limited = ConcurrentHashMap.newKeySet<String>()
     private val gates = ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
 
     private fun hostOf(url: String): String =
@@ -554,9 +705,14 @@ object AddonChannels {
         synchronized(q) { q.addLast(now); while (q.isNotEmpty() && now - q.first() >= 60_000L) q.removeFirst() }
     }
 
-    /** Waits until a background request to [host] keeps it under its limit, then counts it. */
+    /**
+     * Waits until a background request to [host] keeps it under its limit, then counts it. Only
+     * servers that have said "too many requests" have a limit; the others are asked as fast as
+     * they answer (no more than [PARALLEL] requests at once for a list).
+     */
     private suspend fun pace(host: String) {
         if (isLocal(host)) return
+        if (host !in limited) { note(host, System.currentTimeMillis()); return }
         gates.getOrPut(host) { kotlinx.coroutines.sync.Mutex() }.withLock {
             while (true) {
                 coroutineContext.ensureActive()
@@ -591,6 +747,10 @@ object AddonChannels {
             } catch (e: TooManyRequests) {
                 val wait = ((e.retryAfterSec ?: 20L).coerceIn(5L, 60L)) * 1000L
                 holdUntil[host] = System.currentTimeMillis() + wait
+                // From now on this server is asked at most BACKGROUND_PER_MINUTE times a minute.
+                if (!isLocal(host) && limited.add(host)) {
+                    LiveTvLoadReport.add("Add-on at $host: asked too often; from now on at most $BACKGROUND_PER_MINUTE requests a minute")
+                }
                 if (!background || ++busyTries > 3) throw e
                 LiveTvLoadReport.add("Add-on at $host: asked too often, waiting ${wait / 1000} s")
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -606,13 +766,30 @@ object AddonChannels {
     /** The add-on said it's being asked too often ("too many requests"). */
     private class TooManyRequests(val retryAfterSec: Long?) : IOException("HTTP 429")
 
-    private fun getJson(url: String, client: Call.Factory): JSONObject {
+    /**
+     * One request, cancelled along with the coroutine waiting for it: a list's deadline or a
+     * cancelled update stops the request at once instead of waiting out the read timeout.
+     */
+    private suspend fun getJson(url: String, client: Call.Factory): JSONObject {
         val request = Request.Builder().url(url).header("User-Agent", LiveTvRepository.DEFAULT_UA).build()
-        client.newCall(request).execute().use { response ->
-            if (response.code == 429) throw TooManyRequests(response.header("Retry-After")?.trim()?.toLongOrNull())
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val text = response.body?.string() ?: throw IOException("Empty response")
-            return JSONObject(text)
+        val call = client.newCall(request)
+        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    cont.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: Call, response: okhttp3.Response) {
+                    cont.resumeWith(runCatching {
+                        response.use {
+                            if (it.code == 429) throw TooManyRequests(it.header("Retry-After")?.trim()?.toLongOrNull())
+                            if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+                            JSONObject(it.body?.string() ?: throw IOException("Empty response"))
+                        }
+                    })
+                }
+            })
         }
     }
 }

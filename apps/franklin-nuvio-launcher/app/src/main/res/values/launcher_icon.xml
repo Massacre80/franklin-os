@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App icon and TV banner colours: Franklin surface and onSurface tokens (Paper "TV UI"). -->
+<resources>
+    <color name="launcher_icon_background">#191A1E</color>
+    <color name="launcher_icon_glyph">#F5F6FA</color>
+</resources>

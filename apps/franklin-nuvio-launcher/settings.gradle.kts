@@ -28,3 +28,14 @@ include(":app")
 include(":baselineprofile")
 include(":vpn-core")
 include(":vpn-android")
+
+// Franklin design system: the one shared by every ROM UI app (Settings, Setup, IME, Voice).
+// Compiled from source in the ROM tree, never copied. Override with -Pfranklin.coreUiDir=<path>.
+val franklinCoreUiDir = listOfNotNull(
+    providers.gradleProperty("franklin.coreUiDir").orNull,
+    "../franklin-aosp17-base/device/jio/franklin/tv-ui/core-ui", // workspace layout
+    "../../device/jio/franklin/tv-ui/core-ui",                 // inside franklin-aosp17-base/apps/
+).map { file(it) }.firstOrNull { it.resolve("build.gradle.kts").isFile }
+    ?: error("Franklin core-ui not found; set franklin.coreUiDir to tv-ui/core-ui in the ROM tree")
+include(":franklin-core-ui")
+project(":franklin-core-ui").projectDir = franklinCoreUiDir

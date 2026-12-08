@@ -4,15 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.LruCache
-import androidx.core.graphics.PathParser
 
 data class AppTileVisual(
     val foreground: Bitmap?,
@@ -32,44 +29,13 @@ object AppTileArt {
 
     private val visualCache = LruCache<String, AppTileVisual>(128)
 
-    private const val PLAY_STORE_PATH =
-        "M22.018 13.298l-3.919 2.218-3.515-3.493 3.543-3.521 3.891 2.202a1.49 1.49 0 0 1 0 2.594z" +
-            "M1.337.924a1.486 1.486 0 0 0-.112.568v21.017c0 .217.045.419.124.6l11.155-11.087L1.337.924z" +
-            "m12.207 10.065l3.258-3.238L3.45.195a1.466 1.466 0 0 0-.946-.179l11.04 10.973z" +
-            "m0 2.067l-11 10.933c.298.036.612-.016.906-.183l13.324-7.54-3.23-3.21z"
-
     fun loadForegroundAndTint(context: Context, packageName: String): AppTileVisual {
         visualCache.get(packageName)?.let { return it }
 
-        val visual = if (packageName == "com.android.vending") {
-            AppTileVisual(
-                foreground = renderPlayStoreGlyph(),
-                tintColor = Color.rgb(0x1F, 0x2A, 0x26),
-            )
-        } else {
-            extractPackageVisual(context, packageName)
-        }
+        val visual = extractPackageVisual(context, packageName)
 
         visualCache.put(packageName, visual)
         return visual
-    }
-
-    private fun renderPlayStoreGlyph(): Bitmap {
-        val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val path: Path = PathParser.createPathFromPathData(PLAY_STORE_PATH)
-        val matrix = Matrix()
-        val scale = (SIZE * 0.84f) / 24f
-        val offset = (SIZE - 24f * scale) / 2f
-        matrix.setScale(scale, scale)
-        matrix.postTranslate(offset, offset)
-        path.transform(matrix)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#34A853")
-            style = Paint.Style.FILL
-        }
-        canvas.drawPath(path, paint)
-        return out
     }
 
     private fun extractPackageVisual(context: Context, packageName: String): AppTileVisual {
@@ -117,6 +83,13 @@ object AppTileArt {
         val accent = sampleVibrantAccent(bmp)
         val tint = accent?.let { mixSubtleTint(it) } ?: Color.rgb(BASE_R, BASE_G, BASE_B)
         return AppTileVisual(bmp, tint)
+    }
+
+    /** Tile visual for an icon the user picked (icon pack or image file): the icon squared, tinted by its colour. */
+    fun visualOf(icon: Bitmap): AppTileVisual {
+        val art = prepare(icon)
+        val tint = sampleVibrantAccent(art)?.let { mixSubtleTint(it) } ?: Color.rgb(BASE_R, BASE_G, BASE_B)
+        return AppTileVisual(art, tint)
     }
 
     /** Samples the most representative vibrant (non-white, non-gray) hue in the bitmap. */

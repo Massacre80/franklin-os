@@ -23,12 +23,8 @@ internal fun ProfileSettingsContent(
 ) {
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+        verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
     ) {
-        SettingsDetailHeader(
-            title = stringResource(R.string.profile_title),
-            subtitle = stringResource(R.string.profile_subtitle)
-        )
         SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
             SettingsActionRow(
                 title = stringResource(R.string.profile_manage_button),

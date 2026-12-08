@@ -81,7 +81,7 @@ import com.nuvio.tv.domain.model.FocusedPosterTrailerPlaybackTarget
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.components.ContinueWatchingOptionsDialog
-import com.nuvio.tv.LocalSidebarExpanded
+import com.nuvio.tv.LocalTopBarHasFocus
 import com.nuvio.tv.LocalContentFocusRequester
 import com.nuvio.tv.ui.util.LocalRecompositionHighlighterEnabled
 import com.nuvio.tv.ui.util.StableList
@@ -152,8 +152,8 @@ fun ModernHomeContent(
 ) {
     val onRowItemFocusedPassedDown = rememberUpdatedState(onRowItemFocusedCallback)
     val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
-    val sidebarExpanded = LocalSidebarExpanded.current
-    val isSidebarExpanded = remember(sidebarExpanded) { derivedStateOf { sidebarExpanded } }
+    val topBarFocused = LocalTopBarHasFocus.current
+    val isTopBarFocused = remember(topBarFocused) { derivedStateOf { topBarFocused } }
     val lifecycleOwner = LocalLifecycleOwner.current
     val useLandscapePosters = uiState.modernLandscapePostersEnabled
     val alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo
@@ -273,8 +273,8 @@ fun ModernHomeContent(
     val expansionInteractionNonce = remember { mutableIntStateOf(0) }
 
     // Improved Back navigation: when focused item is not the first in a row,
-    // scroll the row to the start and focus the first item instead of opening the sidebar.
-    // Disabled when the sidebar owns focus (expanded) so Back can exit the app.
+    // scroll the row to the start and focus the first item instead of going to the top bar.
+    // Disabled when content has no focus (the bar has it) so Back reaches the bar.
     val backScrollScope = rememberCoroutineScope()
     val contentHasFocus = remember { mutableStateOf(false) }
     val fullscreenHeroTrailerPlaying = remember { mutableStateOf(false) }
@@ -338,15 +338,15 @@ fun ModernHomeContent(
             trailerPlaybackTarget,
             uiState.focusedPosterBackdropExpandDelaySeconds,
             verticalRowListState.isScrollInProgress,
-            // Re-run when the sidebar takes/returns focus so a pending expand cannot
-            // complete while the user is on the Home button (#2815).
-            isSidebarExpanded.value
+            // Re-run when the top bar takes/returns focus so a pending expand cannot
+            // complete while the user is on the bar (#2815).
+            isTopBarFocused.value
         ) {
-            // Always clear first so sidebar open / selection change collapses immediately.
+            // Always clear first so moving to the bar / a selection change collapses immediately.
             expandedCatalogFocusKey.value = null
             endedHeroTrailerFocusKey = null
             if (!shouldActivateFocusedPosterFlow) return@LaunchedEffect
-            if (isSidebarExpanded.value) return@LaunchedEffect
+            if (isTopBarFocused.value) return@LaunchedEffect
             if (verticalRowListState.isScrollInProgress) return@LaunchedEffect
             val selection = focusedCatalogSelection.value ?: return@LaunchedEffect
             if (selection.payload !is ModernPayload.Catalog) return@LaunchedEffect
@@ -354,7 +354,7 @@ fun ModernHomeContent(
             delay(expansionDelayMs)
             if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
             if (shouldActivateFocusedPosterFlow &&
-                !isSidebarExpanded.value &&
+                !isTopBarFocused.value &&
                 !verticalRowListState.isScrollInProgress &&
                 focusedCatalogSelection.value?.focusKey == selection.focusKey
             ) {
@@ -642,7 +642,7 @@ fun ModernHomeContent(
             val row = latestActiveRowHolder.value
             val focusedRowKey = row?.key
             // Only save focus state if home screen actually had focus (focusedRowKey is not null)
-            // This prevents saving invalid state like row -1 when sidebar was open
+            // This prevents saving invalid state like row -1 while the top bar had focus
             if (focusedRowKey == null) {
                 // Home screen didn't have focus, don't overwrite the saved state
                 return@onDispose
@@ -884,13 +884,13 @@ fun ModernHomeContent(
                 effectiveAutoplayEnabled,
                 trailerPlaybackTarget,
                 heroTrailerUrlsState,
-                isSidebarExpanded,
+                isTopBarFocused,
                 isRapidHorizontalNav
             ) {
                 derivedStateOf {
                     isScrollStoppedState.value &&
                         effectiveAutoplayEnabled &&
-                        !isSidebarExpanded.value &&
+                        !isTopBarFocused.value &&
                         !isRapidHorizontalNav.value &&
                         trailerPlaybackTarget != FocusedPosterTrailerPlaybackTarget.EXPANDED_CARD &&
                         !heroTrailerUrlsState.value.first.isNullOrBlank()
@@ -901,11 +901,11 @@ fun ModernHomeContent(
                 collectionHeroVideoUrl,
                 collectionHeroVideoPlaybackKey,
                 endedCollectionHeroVideoPlaybackKey,
-                isSidebarExpanded
+                isTopBarFocused
             ) {
                 derivedStateOf {
                     isScrollStoppedState.value &&
-                        !isSidebarExpanded.value &&
+                        !isTopBarFocused.value &&
                         !collectionHeroVideoUrl.isNullOrBlank() &&
                         collectionHeroVideoPlaybackKey != null &&
                         endedCollectionHeroVideoPlaybackKey != collectionHeroVideoPlaybackKey

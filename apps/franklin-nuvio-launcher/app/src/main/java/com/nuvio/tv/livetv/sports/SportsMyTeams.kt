@@ -304,7 +304,7 @@ internal fun MyTeamsRows(
                         size = 18.sp, weight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(10.dp))
-                    SportsAction("✎  Follow Teams & Leagues", modifier = Modifier.focusRequester(heroReq), onClick = onPick)
+                    SportsAction("Follow teams in Settings", modifier = Modifier.focusRequester(heroReq), onClick = onPick)
                 }
                 if (videoOn) {
                     Spacer(Modifier.width(16.dp))

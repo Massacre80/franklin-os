@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -234,11 +235,15 @@ fun FranklinSlider(
     position: FranklinShapes.GroupPosition = FranklinShapes.GroupPosition.Single,
     pillStyle: Boolean = false,
     step: Float = 0.05f,
+    /** Overrides the track shape, e.g. a cell of a connected group; null keeps the default. */
+    shape: Shape? = null,
+    /** Overrides the fill shape (inset 4dp in [pillStyle], 6dp otherwise); null keeps the default. */
+    fillShape: Shape? = null,
 ) {
     val colors = FranklinTheme.colors
     val clamped = value.coerceIn(0f, 1f)
-    val rowShape = if (pillStyle) CircleShape else FranklinShapes.groupedRow(position)
-    val fillShape = if (pillStyle) CircleShape else RoundedCornerShape(12.dp)
+    val rowShape = shape ?: if (pillStyle) CircleShape else FranklinShapes.groupedRow(position)
+    val fillShape = fillShape ?: if (pillStyle) CircleShape else RoundedCornerShape(12.dp)
     var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
     Surface(

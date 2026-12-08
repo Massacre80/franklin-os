@@ -206,7 +206,6 @@ internal fun Modifier.addonManagerFocusRestorer(
 @Composable
 fun AddonManagerScreen(
     viewModel: AddonManagerViewModel = hiltViewModel(),
-    showBuiltInHeader: Boolean = true,
     onBackPress: () -> Unit = {},
     onNavigateToCatalogOrder: () -> Unit = {},
     onNavigateToCollections: () -> Unit = {}
@@ -530,7 +529,7 @@ fun AddonManagerScreen(
             Text(
                 text = stringResource(R.string.addon_title),
                 style = MaterialTheme.typography.headlineMedium,
-                color = if (showBuiltInHeader) NuvioTheme.colors.TextPrimary else Color.Transparent
+                color = NuvioTheme.colors.TextPrimary
             )
 
             if (viewModel.isReadOnly) {

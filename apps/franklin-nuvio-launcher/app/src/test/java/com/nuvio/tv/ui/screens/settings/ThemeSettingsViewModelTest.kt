@@ -8,10 +8,7 @@ import com.nuvio.tv.domain.model.AppTheme
 import com.nuvio.tv.domain.model.CustomThemeColors
 import com.nuvio.tv.domain.model.MemberAccess
 import com.nuvio.tv.domain.model.MemberTier
-import com.nuvio.tv.domain.model.SettingsUiStyle
 import com.nuvio.tv.domain.model.ThemeSelection
-import com.nuvio.tv.launcher.AppIconManager
-import com.nuvio.tv.launcher.AppIconSettingsState
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -40,7 +37,6 @@ class ThemeSettingsViewModelTest {
         every { selectedFont } returns flowOf(AppFont.INTER)
         every { amoledMode } returns flowOf(false)
         every { amoledSurfacesMode } returns flowOf(false)
-        every { settingsUiStyle } returns flowOf(SettingsUiStyle.CLASSIC)
         coEvery { setCustomTheme(any()) } coAnswers {
             selection.value = ThemeSelection(AppTheme.CUSTOM, firstArg())
         }
@@ -133,7 +129,6 @@ class ThemeSettingsViewModelTest {
 
     private fun createViewModel(): ThemeSettingsViewModel {
         val members = mockk<MemberAccessRepository> { every { access } returns this@ThemeSettingsViewModelTest.access }
-        val icons = mockk<AppIconManager> { every { state } returns MutableStateFlow(AppIconSettingsState()) }
-        return ThemeSettingsViewModel(store, members, icons)
+        return ThemeSettingsViewModel(store, members)
     }
 }

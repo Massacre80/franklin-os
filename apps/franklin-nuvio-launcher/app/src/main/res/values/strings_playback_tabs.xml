@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings › Playback: section tabs -->
+    <string name="playback_tab_player">Player</string>
+    <string name="playback_tab_streams">Streams</string>
+    <string name="playback_tab_audio_subtitles">Audio &amp; subtitles</string>
+    <string name="playback_tab_video">Video</string>
+    <string name="playback_tab_network">Network</string>
+
+    <!-- Settings › Playback: group titles -->
+    <string name="playback_group_after_episode">After an episode</string>
+    <string name="playback_group_while_watching">While watching</string>
+    <string name="playback_group_this_tv">This TV</string>
+
+    <!-- Settings › Playback: accordion summaries -->
+    <string name="settings_value_on">On</string>
+    <string name="settings_value_off">Off</string>
+    <string name="settings_value_n_of_m_on">%1$d of %2$d on</string>
+
+    <!-- Settings › Playback › Network when the engine has no buffer settings -->
+    <string name="playback_network_exo_only">Buffer and network settings apply to the ExoPlayer engine. Set the internal player engine to ExoPlayer or Auto to change them.</string>
+
+    <!-- Settings › Live TV › Setup: group headings -->
+    <string name="iptv_group_sync_backup">Sync &amp; backup</string>
+    <string name="iptv_group_channels">Playlists &amp; channels</string>
+    <string name="iptv_group_more">More</string>
+</resources>

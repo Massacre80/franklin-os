@@ -33,6 +33,20 @@ import kotlinx.coroutines.launch
  */
 class TvSettingsActivity : ComponentActivity() {
 
+    companion object {
+        /** With [Settings.ACTION_WIFI_SETTINGS]: open the Wi-Fi list at the password prompt of this SSID. */
+        const val EXTRA_JOIN_WIFI_SSID = "com.jio.franklin.extra.JOIN_WIFI_SSID"
+
+        /** With [Settings.ACTION_BLUETOOTH_SETTINGS]: open Remotes & Accessories at the pairing scan. */
+        const val EXTRA_START_PAIRING = "com.jio.franklin.extra.START_PAIRING"
+
+        // Settings actions without a public constant in the SDK.
+        private const val ACTION_PICTURE_IN_PICTURE_SETTINGS = "android.settings.PICTURE_IN_PICTURE_SETTINGS"
+        private const val ACTION_DEVICE_ADMIN_SETTINGS = "android.settings.DEVICE_ADMIN_SETTINGS"
+        private const val ACTION_SPECIAL_APP_ACCESS_SETTINGS = "android.settings.SPECIAL_APP_ACCESS_SETTINGS"
+        private const val ACTION_MANAGE_APP_PERMISSIONS_SETTINGS = "com.jio.franklin.action.APP_PERMISSIONS"
+    }
+
     private lateinit var bluetoothController: FranklinBluetoothController
     private val settingsState = MutableStateFlow(TvSettingsUiState())
     private var wifiReceiverRegistered = false
@@ -108,6 +122,7 @@ class TvSettingsActivity : ComponentActivity() {
                 TvSettingsRoot(
                     uiState = ui,
                     btState = bt,
+                    onPaneRequestHandled = { settingsState.update { it.copy(paneRequest = null) } },
                     onSelectCategory = { cat ->
                         if (settingsState.value.selectedCategory != cat) {
                             settingsState.update { it.copy(selectedCategory = cat) }
@@ -212,12 +227,7 @@ class TvSettingsActivity : ComponentActivity() {
                         refreshNetworkOnly()
                     },
                     onSelectDisplayMode = { modeId ->
-                        val globalOk = SystemTelemetry.setGlobalDisplayMode(this, display, modeId)
-                        if (!globalOk) {
-                            val lp = window.attributes
-                            lp.preferredDisplayModeId = modeId
-                            window.attributes = lp
-                        }
+                        SystemTelemetry.applyDisplayMode(this, modeId)
                         refreshAllTelemetry()
                     },
                     onSelectHdrMode = { mode ->
@@ -237,15 +247,11 @@ class TvSettingsActivity : ComponentActivity() {
                         settingsState.update { it.copy(display = it.display.copy(mediaVolumePercent = actual)) }
                     },
                     onToggleCec = { enabled ->
-                        runCatching {
-                            Settings.Global.putInt(contentResolver, "hdmi_control_enabled", if (enabled) 1 else 0)
-                        }
+                        SystemTelemetry.setHdmiCecEnabled(this, enabled)
                         settingsState.update { it.copy(display = it.display.copy(cecEnabled = enabled)) }
                     },
                     onToggleSystemSounds = { enabled ->
-                        runCatching {
-                            Settings.System.putInt(contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, if (enabled) 1 else 0)
-                        }
+                        SystemTelemetry.setSystemSoundsEnabled(this, enabled)
                         settingsState.update { it.copy(display = it.display.copy(systemSoundsEnabled = enabled)) }
                     },
                     onToggleBluetooth = { enabled -> bluetoothController.setBluetoothEnabled(enabled) },
@@ -267,12 +273,6 @@ class TvSettingsActivity : ComponentActivity() {
                     },
                     onUninstallApp = { pkg ->
                         val intent = Intent(Intent.ACTION_DELETE).apply {
-                            data = Uri.fromParts("package", pkg, null)
-                        }
-                        runCatching { startActivity(intent) }
-                    },
-                    onOpenSystemAppDetails = { pkg ->
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = Uri.fromParts("package", pkg, null)
                         }
                         runCatching { startActivity(intent) }
@@ -397,22 +397,14 @@ class TvSettingsActivity : ComponentActivity() {
                         SystemTelemetry.setPlayProtectEnabled(this, enabled)
                         refreshAllTelemetry()
                     },
-                    onToggleUnknownSource = { pkg, uid, allowed ->
-                        SystemTelemetry.setUnknownSourcesAllowed(this, pkg, uid, allowed)
-                        refreshAllTelemetry()
-                    },
-                    onToggleSpecialAccess = { opStr, pkg, uid, allowed ->
-                        SystemTelemetry.setAppOpAllowed(this, opStr, pkg, uid, allowed)
-                        refreshAllTelemetry()
-                    },
                     onSetDefaultAppRole = { roleName, pkg ->
                         SystemTelemetry.setDefaultAppRole(this, roleName, pkg) {
                             refreshAllTelemetry()
                         }
                     },
-                    onOpenSystemAction = { action ->
-                        runCatching { startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    },
+                    onAppsChanged = { refreshAllTelemetry() },
+                    onRefreshCategory = { cat -> refreshCategoryAsync(cat, debounce = false) },
+                    onExitToCaller = { finishToCaller() },
                     onSetSecurityPin = { pin ->
                         SystemTelemetry.setSecurityPin(this, pin)
                         refreshAllTelemetry()
@@ -465,19 +457,88 @@ class TvSettingsActivity : ComponentActivity() {
         applyInitialCategoryFromIntent(intent)
     }
 
+    /** Action of the `ACTION_ADD_DEVICE_ADMIN` request being handled, to report its result. */
+    private var pendingAdminRequest: android.content.ComponentName? = null
+
+    /** Back from a page another app deep-linked to: return to that app, like AOSP Settings. */
+    private fun finishToCaller() {
+        pendingAdminRequest?.let { cn ->
+            val dpm = getSystemService(android.app.admin.DevicePolicyManager::class.java)
+            val active = runCatching { dpm?.isAdminActive(cn) == true }.getOrDefault(false)
+            setResult(if (active) RESULT_OK else RESULT_CANCELED)
+        }
+        finish()
+    }
+
+    private fun packageOf(intent: Intent): String? =
+        intent.data?.takeIf { it.scheme == "package" }?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+            ?: intent.getStringExtra("android.provider.extra.APP_PACKAGE")
+
+    private fun special(type: SpecialAccessType, pkg: String?) =
+        SettingsCategory.PrivacySecurity to PaneRequest.Access(AccessRoute.Special(type, pkg), external = true)
+
+    /**
+     * Maps the platform `Settings.ACTION_*` intents to a pane (and a page inside it). The TV image
+     * has no AOSP Settings app, so these must resolve here or apps asking for them would fail.
+     */
     private fun applyInitialCategoryFromIntent(intent: Intent?) {
-        val target = when (intent?.action) {
-            Settings.ACTION_WIFI_SETTINGS -> SettingsCategory.Network
-            Settings.ACTION_BLUETOOTH_SETTINGS -> SettingsCategory.Remotes
-            Settings.ACTION_DISPLAY_SETTINGS -> SettingsCategory.Display
-            Settings.ACTION_APPLICATION_SETTINGS -> SettingsCategory.Apps
-            Settings.ACTION_PRIVACY_SETTINGS, Settings.ACTION_SECURITY_SETTINGS -> SettingsCategory.PrivacySecurity
-            Settings.ACTION_ACCESSIBILITY_SETTINGS -> SettingsCategory.Accessibility
-            Settings.ACTION_SYNC_SETTINGS -> SettingsCategory.Accounts
-            Settings.ACTION_DEVICE_INFO_SETTINGS -> SettingsCategory.About
+        if (intent == null) return
+        val pkg = packageOf(intent)
+        pendingAdminRequest = null
+        val (target, request) = when (intent.action) {
+            Settings.ACTION_WIFI_SETTINGS -> SettingsCategory.Network to
+                intent.getStringExtra(EXTRA_JOIN_WIFI_SSID)?.takeIf { it.isNotBlank() }?.let { PaneRequest.JoinWifi(it) }
+            Settings.ACTION_BLUETOOTH_SETTINGS -> SettingsCategory.Remotes to
+                (if (intent.getBooleanExtra(EXTRA_START_PAIRING, false)) PaneRequest.PairAccessory else null)
+            Settings.ACTION_DISPLAY_SETTINGS, Settings.ACTION_SOUND_SETTINGS -> SettingsCategory.Display to null
+            Settings.ACTION_APPLICATION_SETTINGS -> SettingsCategory.Apps to null
+            Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS, Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS ->
+                SettingsCategory.Apps to PaneRequest.Apps(AppsRoute.AllApps, external = true)
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Settings.ACTION_APP_NOTIFICATION_SETTINGS ->
+                SettingsCategory.Apps to (pkg?.let { PaneRequest.Apps(AppsRoute.AppInfo(it), external = true) }
+                    ?: PaneRequest.Apps(AppsRoute.AllApps, external = true))
+            ACTION_MANAGE_APP_PERMISSIONS_SETTINGS ->
+                SettingsCategory.Apps to (pkg?.let { PaneRequest.Apps(AppsRoute.Access(AccessRoute.AppPermissions(it)), external = true) }
+                    ?: PaneRequest.Apps(AppsRoute.Access(AccessRoute.PermissionsHub), external = true))
+            Settings.ACTION_PRIVACY_SETTINGS, Settings.ACTION_SECURITY_SETTINGS -> SettingsCategory.PrivacySecurity to null
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION -> special(SpecialAccessType.Overlay, pkg)
+            Settings.ACTION_MANAGE_WRITE_SETTINGS -> special(SpecialAccessType.WriteSettings, pkg)
+            Settings.ACTION_USAGE_ACCESS_SETTINGS -> special(SpecialAccessType.UsageAccess, pkg)
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES -> special(SpecialAccessType.InstallUnknown, pkg)
+            Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION,
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION -> special(SpecialAccessType.AllFiles, pkg)
+            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM -> special(SpecialAccessType.ExactAlarms, pkg)
+            ACTION_PICTURE_IN_PICTURE_SETTINGS -> special(SpecialAccessType.PictureInPicture, pkg)
+            Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS -> special(SpecialAccessType.NotificationAccess, pkg)
+            Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS -> special(
+                SpecialAccessType.NotificationAccess,
+                intent.getStringExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME)
+                    ?.let { android.content.ComponentName.unflattenFromString(it)?.packageName } ?: pkg,
+            )
+            android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN -> {
+                val cn = intent.getParcelableExtra(
+                    android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, android.content.ComponentName::class.java,
+                )
+                pendingAdminRequest = cn
+                special(SpecialAccessType.DeviceAdmin, cn?.packageName)
+            }
+            ACTION_DEVICE_ADMIN_SETTINGS -> special(SpecialAccessType.DeviceAdmin, null)
+            ACTION_SPECIAL_APP_ACCESS_SETTINGS ->
+                SettingsCategory.PrivacySecurity to PaneRequest.Access(AccessRoute.SpecialHub, external = true)
+            Settings.ACTION_ACCESSIBILITY_SETTINGS, Settings.ACTION_CAPTIONING_SETTINGS -> SettingsCategory.Accessibility to null
+            Settings.ACTION_SYNC_SETTINGS, Settings.ACTION_ADD_ACCOUNT -> SettingsCategory.Accounts to null
+            Settings.ACTION_INTERNAL_STORAGE_SETTINGS, Settings.ACTION_MEMORY_CARD_SETTINGS -> SettingsCategory.Storage to null
+            Settings.ACTION_LOCALE_SETTINGS, Settings.ACTION_DATE_SETTINGS,
+            Settings.ACTION_INPUT_METHOD_SETTINGS -> SettingsCategory.System to null
+            Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS ->
+                (if (settingsState.value.devOptions.enabled) SettingsCategory.Developer else SettingsCategory.About) to null
+            Settings.ACTION_DEVICE_INFO_SETTINGS -> SettingsCategory.About to null
             else -> return
         }
-        settingsState.update { it.copy(selectedCategory = target) }
+        settingsState.update {
+            it.copy(selectedCategory = target, paneRequest = request, deepLinkNonce = it.deepLinkNonce + 1)
+        }
+        refreshCategoryAsync(target, debounce = false)
     }
 
     private fun refreshNetworkOnly() {
@@ -500,10 +561,10 @@ class TvSettingsActivity : ComponentActivity() {
      * Offloads per-category telemetry onto Dispatchers.IO with 120ms debounce so
      * rapid D-pad scrolling across the sidebar stays locked at 60 FPS with zero main-thread I/O.
      */
-    private fun refreshCategoryAsync(cat: SettingsCategory) {
+    private fun refreshCategoryAsync(cat: SettingsCategory, debounce: Boolean = true) {
         categoryRefreshJob?.cancel()
         categoryRefreshJob = lifecycleScope.launch(Dispatchers.IO) {
-            delay(120L)
+            if (debounce) delay(120L)
             when (cat) {
                 SettingsCategory.Network -> {
                     val net = SystemTelemetry.readNetwork(this@TvSettingsActivity)

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,30 +76,25 @@ fun LayoutSettingsContent(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
     ) {
-        SettingsDetailHeader(
-            title = stringResource(R.string.layout_title),
-            subtitle = stringResource(
-                if (essentialMode) R.string.layout_selection_subtitle else R.string.layout_subtitle
-            )
-        )
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            SettingsGroupCard(modifier = Modifier.fillMaxSize()) {
+            run {
                 val listState = rememberLazyListState()
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+                        contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+                        // One connected group: the sections 2dp apart, outer corners round.
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        items(items = sections, key = { it.name }) { section ->
+                        itemsIndexed(items = sections, key = { _, section -> section.name }) { index, section ->
                             val expanded = section.name in expandedSections
                             SettingsCollapsibleSection(
                                 title = stringResource(section.title),
@@ -113,6 +109,7 @@ fun LayoutSettingsContent(
                                     }
                                 },
                                 focusRequester = if (section == sections.first()) initialFocusRequester else null,
+                                position = com.jio.franklin.ui.theme.FranklinShapes.groupPosition(index, sections.size),
                                 modifier = Modifier.testTag(LayoutSettingsTestTags.section(section))
                             ) {
                                 LayoutSectionContent(
@@ -140,7 +137,7 @@ fun LayoutSettingsContent(
                     viewModel.stopStreamBadgeQrMode()
                 },
                 qrSize = 168.dp,
-                modifier = Modifier.clip(settingsGroupShape())
+                modifier = Modifier.clip(com.jio.franklin.ui.theme.FranklinShapes.Card)
             )
         }
 
@@ -154,7 +151,7 @@ fun LayoutSettingsContent(
                     viewModel.stopCustomPosterQrMode()
                 },
                 qrSize = 168.dp,
-                modifier = Modifier.clip(settingsGroupShape())
+                modifier = Modifier.clip(com.jio.franklin.ui.theme.FranklinShapes.Card)
             )
         }
         }
@@ -174,7 +171,6 @@ private fun LayoutSectionContent(
     when (section) {
         LayoutSection.HOME_LAYOUT -> LayoutHomeLayoutSection(uiState, onEvent)
         LayoutSection.HOME_CONTENT -> LayoutHomeContentSection(uiState, onEvent)
-        LayoutSection.SIDEBAR -> LayoutSidebarSection(uiState, onEvent)
         LayoutSection.CONTINUE_WATCHING -> LayoutContinueWatchingSection(uiState, onEvent)
         LayoutSection.FOCUSED_POSTER -> LayoutFocusedPosterSection(uiState, onEvent)
         LayoutSection.POSTER_CARD -> LayoutPosterCardSection(uiState, onEvent)

@@ -3,11 +3,8 @@ package com.nuvio.tv.livetv.sync
 import android.content.Context
 import android.content.SharedPreferences
 import com.nuvio.tv.LocaleCache
-import com.nuvio.tv.domain.model.AppIconOption
-import com.nuvio.tv.launcher.AppIconManager
 import com.nuvio.tv.livetv.multiview.MultiviewLayout
 import com.nuvio.tv.livetv.thumbs.SeekThumbSettings
-import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,7 +16,6 @@ import javax.inject.Singleton
 class TvSharedSettingsSync @Inject constructor(
     @ApplicationContext private val context: Context,
     private val playback: PlaybackSettingsBackup,
-    private val icons: Lazy<AppIconManager>,
 ) {
     private fun prefs(file: String) = context.getSharedPreferences(file, Context.MODE_PRIVATE)
 
@@ -31,13 +27,6 @@ class TvSharedSettingsSync @Inject constructor(
                 val value = saved[key] ?: continue
                 val payload = if (value is Set<*>) JSONArray(value.filterIsInstance<String>().sorted()) else value
                 data.put(wire(file, key), JSONObject().put("t", type).put("v", payload))
-            }
-        }
-        // Versions before the color preference was recorded kept it in launcher aliases.
-        if (!data.has(wire(ICON, "color"))) {
-            val selected = icons.get().state.value.selected
-            if (selected != AppIconOption.ORIGINAL) {
-                data.put(wire(ICON, "color"), JSONObject().put("t", "str").put("v", selected.name))
             }
         }
         val saved = prefs(USENET).all
@@ -77,7 +66,6 @@ class TvSharedSettingsSync @Inject constructor(
                 }
             }
             DNS -> {com.nuvio.tv.livetv.data.ForkDns.init(context);mapOf("choice" to com.nuvio.tv.livetv.data.ForkDns.choice.name)}
-            ICON -> icons.get().state.value.let {mapOf("color" to it.selected.name,"iptv_branding" to it.iptvBranding)}
             LANGUAGE -> mapOf("locale_tag" to "")
             "image_performance" -> mapOf("rgb565_enabled" to true,"hardware_bitmaps_enabled" to (android.os.Build.VERSION.SDK_INT<=30))
             NETWORK -> mapOf("buffer_mb" to com.nuvio.tv.livetv.record.NetworkFolderStore.bufferMb(context))
@@ -119,7 +107,6 @@ class TvSharedSettingsSync @Inject constructor(
             when {
                 file == SEEK && key == "when" -> SeekThumbSettings.When.valueOf(raw as String)
                 file == SEEK && key == "storage_mb" -> require((raw as Number).toInt() in SeekThumbSettings.STORAGE_CHOICES)
-                file == ICON && key == "color" -> AppIconOption.valueOf(raw as String)
                 file == MULTIVIEW && key == "layout" -> MultiviewLayout.valueOf(raw as String)
                 file == LANGUAGE -> require((raw as String).length <= 40 && raw.all { it.isLetterOrDigit() || it == '-' })
             }
@@ -150,17 +137,6 @@ class TvSharedSettingsSync @Inject constructor(
             }
             edit.apply()
         }
-        (value(ICON, "color") as? String)?.let { name ->
-            val option = AppIconOption.valueOf(name)
-            val manager = icons.get()
-            if (manager.state.value.selected == option) prefs(ICON).edit().putString("color", name).apply()
-            else check(manager.select(option)) { "Could not restore the launcher icon" }
-        }
-        (value(ICON, "iptv_branding") as? Boolean)?.let { enabled ->
-            val manager = icons.get()
-            if (manager.state.value.iptvBranding == enabled) prefs(ICON).edit().putBoolean("iptv_branding", enabled).apply()
-            else check(manager.setIptvBranding(enabled)) { "Could not restore the launcher branding" }
-        }
     }
 
     private fun playbackChoices(data: JSONObject): JSONObject {
@@ -183,7 +159,6 @@ class TvSharedSettingsSync @Inject constructor(
         private const val USENET = "usenet_performance"
         private const val USENET_WIRE = "${PREFIX}usenet_performance"
         private const val IMAGE = "image_performance"
-        private const val ICON = "livetv_app_icon"
         private const val LANGUAGE = "app_locale"
         private const val MULTIVIEW = "multiview"
         private val stores = mapOf(
@@ -198,7 +173,6 @@ class TvSharedSettingsSync @Inject constructor(
                 "maxConsecutiveMissing" to "i", "fallbackEnabled" to "b", "fallbackMaxAttempts" to "i",
                 "searchUserAgent" to "str", "downloadUserAgent" to "str",
             ),
-            ICON to mapOf("iptv_branding" to "b", "color" to "str"),
             LANGUAGE to mapOf("locale_tag" to "str"),
             MULTIVIEW to mapOf("layout" to "str", "collapsed_playlists" to "s"),
         )
@@ -218,7 +192,7 @@ class TvSharedSettingsSync @Inject constructor(
             return remaining
         }
 
-        fun lookSetting(key: String): Boolean = listOf(IMAGE, ICON, LANGUAGE, MULTIVIEW).any { key.startsWith("${PREFIX}${it}_") }
+        fun lookSetting(key: String): Boolean = listOf(IMAGE, LANGUAGE, MULTIVIEW).any { key.startsWith("${PREFIX}${it}_") }
         fun isFamily(key: String) = key.startsWith(PREFIX) || key.startsWith(SEEK_PREFIX) || key.startsWith(OTHER_PLATFORM)
     }
 }

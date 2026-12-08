@@ -88,8 +88,8 @@ internal fun SharingSettingsContent(onBack:()->Unit,initialFocusRequester:FocusR
   else->stringResource(R.string.settings_sharing_title)
  }
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-  SettingsDetailHeader(title=title,subtitle=stringResource(if(copy) R.string.sharing_copy_subtitle else R.string.sharing_subtitle))
-  LazyColumn(Modifier.weight(1f),state=listState,verticalArrangement=Arrangement.spacedBy(NuvioTheme.spacing.md)) {
+  if (field!=null||part!=null||category!=null||preview!=null||copy) SettingsDetailHeader(title=title,subtitle=stringResource(if(copy) R.string.sharing_copy_subtitle else R.string.sharing_subtitle))
+  LazyColumn(Modifier.weight(1f),state=listState,contentPadding=androidx.compose.foundation.layout.PaddingValues(bottom=SettingsListBottomPadding),verticalArrangement=Arrangement.spacedBy(NuvioTheme.spacing.md)) {
    item { SharingActionRow(focus,route,context.getString(R.string.sharing_back),null,onClick={back()},enabled=!busy,key=BACK) }
    message?.let {m-> item { SharingActionRow(focus,route,context.getString(SharingMessages.of(m)),context.getString(R.string.sharing_dismiss),onClick=vm::clearMessage,key="message") } }
    when {

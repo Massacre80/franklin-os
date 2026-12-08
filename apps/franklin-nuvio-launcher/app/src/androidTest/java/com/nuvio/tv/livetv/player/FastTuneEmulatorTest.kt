@@ -98,8 +98,7 @@ class FastTuneEmulatorTest {
                         }
                     }
                 }
-                assertTrue("guide did not initialize", until { vm?.settingsLoaded?.value == true &&
-                    vm?.menuStyleLoaded?.value == true && controller.player != null })
+                assertTrue("guide did not initialize", until { vm?.settingsLoaded?.value == true && controller.player != null })
                 main { navigation!!.navigate(Screen.LiveTvPlayer.route) { launchSingleTop = true } }
                 assertTrue("fullscreen not ready", until { LiveTvFullscreen.active.value })
                 modes.forEachIndexed { index, mode ->

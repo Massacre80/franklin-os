@@ -18,7 +18,6 @@ internal object CustomPosterWebPage {
             } else base
         }
 
-        val appName = context?.getString(R.string.app_name) ?: "NuvioTV"
         val pageTitle = context?.getString(R.string.web_custom_poster_title) ?: "Custom Poster Source"
         val pageSubtitle = context?.getString(R.string.web_custom_poster_subtitle)
             ?: "Paste a poster URL pattern below and press Save."
@@ -45,7 +44,7 @@ internal object CustomPosterWebPage {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>$appName - $pageTitle</title>
+<title>$pageTitle</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;

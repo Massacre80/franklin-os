@@ -99,6 +99,12 @@ class MultiviewPlaybackSession(
      * another playlist, or another stream of the same game. [tried] holds keys already tried.
      */
     private val findBackup: (paneId: Int, failed: LiveChannel, tried: Set<String>) -> LiveChannel? = { _, _, _ -> null },
+    /**
+     * Settings › Playback "decoder priority" (DefaultRenderersFactory extension renderer mode),
+     * as in the single Live TV player: the box's own audio decoders for some formats (E-AC-3 on
+     * Amlogic) put out silence, and "Prefer app decoder" is how they're avoided.
+     */
+    private val decoderPriority: Int = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -145,7 +151,7 @@ class MultiviewPlaybackSession(
         totalBufferBytes = MultiviewBufferBudget.totalBytes(MemoryBudget.heapMb),
         audioFocus = AndroidMultiviewAudioFocus(appContext),
         createPlayer = { _, bufferBytes, changed ->
-            AndroidMultiviewPanePlayer(appContext, bufferBytes, changed, autoReconnect, ::switchToBackup, playbackDiagnostics)
+            AndroidMultiviewPanePlayer(appContext, bufferBytes, changed, autoReconnect, ::switchToBackup, playbackDiagnostics, decoderPriority)
         },
         onChanged = ::publishState,
         mayPlayChannel = mayPlayChannel,
@@ -397,6 +403,7 @@ private class AndroidMultiviewPanePlayer(
     private val autoReconnect: () -> Boolean,
     private val switchToBackup: (MultiviewPanePlayer, LiveChannel) -> Boolean,
     private val diagnostics: MultiviewPlaybackDiagnostics,
+    private val decoderPriority: Int,
 ) : MultiviewPanePlayer {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -679,7 +686,7 @@ private class AndroidMultiviewPanePlayer(
             // Offload is already off unless asked for. Don't switch it off here: that call only
             // exists on Android 10 and up, and on older TVs it stopped every pane from starting.
             .build()
-    }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+    }.setExtensionRendererMode(decoderPriority)
         .setEnableDecoderFallback(true)
         .apply { if (MultiviewVideoWindows.feedFrameByFrame) forceDisableMediaCodecAsynchronousQueueing() }
 

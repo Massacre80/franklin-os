@@ -163,7 +163,7 @@ private fun AgendaDayRow(
             date = day.date,
             today = today,
             modifier = Modifier
-                .padding(start = NuvioTheme.spacing.xxxl)
+                .padding(start = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal)
                 .width(DateColumnWidth)
         )
         LazyRow(
@@ -171,7 +171,7 @@ private fun AgendaDayRow(
             modifier = Modifier
                 .weight(1f)
                 .restoreFocus(rowMemory),
-            contentPadding = PaddingValues(start = NuvioTheme.spacing.md, end = NuvioTheme.spacing.xxxl),
+            contentPadding = PaddingValues(start = NuvioTheme.spacing.md, end = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal),
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
         ) {
             itemsIndexed(

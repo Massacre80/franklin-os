@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -59,14 +62,44 @@ fun RemotesAndBluetoothPane(
     onForgetDevice: (BluetoothAccessory) -> Unit,
     onConfirmPairing: (Boolean) -> Unit,
     onLaunchDedicatedRemotePair: () -> Unit,
+    pairRequested: Boolean = false,
+    onPairRequestHandled: () -> Unit = {},
     onSubpageActiveChange: (Boolean) -> Unit = {},
 ) {
     var pairingMode by remember { mutableStateOf(false) }
     var selectedPaired by remember { mutableStateOf<BluetoothAccessory?>(null) }
     var confirmForget by remember { mutableStateOf<BluetoothAccessory?>(null) }
 
-    androidx.compose.runtime.LaunchedEffect(pairingMode, selectedPaired) {
+    val panelFocus = remember { FocusRequester() }
+    val pairedRowFocus = remember { mutableMapOf<String, FocusRequester>() }
+    var lastSelectedAddress by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pairingMode, selectedPaired) {
         onSubpageActiveChange(pairingMode || selectedPaired != null)
+        val sel = selectedPaired
+        if (sel != null) {
+            lastSelectedAddress = sel.address
+            // Let the action panel compose, then move focus into it.
+            kotlinx.coroutines.delay(32)
+            runCatching { panelFocus.requestFocus() }
+        } else if (!pairingMode) {
+            lastSelectedAddress?.let { addr -> runCatching { pairedRowFocus[addr]?.requestFocus() } }
+        }
+    }
+
+    // The accessory action panel is a sub-level: Back closes it and returns to the device row.
+    BackHandler(enabled = selectedPaired != null && !pairingMode && confirmForget == null) {
+        selectedPaired = null
+    }
+
+    // Deep link from Quick Settings: go straight to the pairing scan (Bluetooth must be on).
+    LaunchedEffect(pairRequested) {
+        if (!pairRequested) return@LaunchedEffect
+        if (btState.isBluetoothEnabled) {
+            pairingMode = true
+            onStartPairingScan()
+        }
+        onPairRequestHandled()
     }
 
     val colors = FranklinTheme.colors
@@ -76,6 +109,8 @@ fun RemotesAndBluetoothPane(
             onStopPairingScan()
             pairingMode = false
         }
+        val pairingFirstFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { pairingFirstFocus.requestFocus() } }
         // Dedicated Bluetooth Pairing Screen inside Settings
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -118,6 +153,7 @@ fun RemotesAndBluetoothPane(
                         pairingMode = false
                     },
                     height = 38.dp,
+                    modifier = Modifier.focusRequester(pairingFirstFocus),
                 )
                 FranklinConnectedButton(
                     text = "Scan again",
@@ -175,10 +211,10 @@ fun RemotesAndBluetoothPane(
                 } else {
                     LazyColumn(
                         modifier = Modifier.focusRestorer(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
                     ) {
                         itemsIndexed(btState.nearbyDevices, key = { _, item -> item.address }) { idx, dev ->
-                            val pos = groupPosition(idx, btState.nearbyDevices.size)
+                            val pos = FranklinShapes.groupPosition(idx, btState.nearbyDevices.size)
                             val active = btState.activeDeviceAddress == dev.address
                             val statusText = when {
                                 active && btState.phase == PairingPhase.Pairing -> "Pairing..."
@@ -280,7 +316,7 @@ fun RemotesAndBluetoothPane(
                         }
                     } else {
                         btState.pairedDevices.forEachIndexed { idx, dev ->
-                            val pos = groupPosition(idx, btState.pairedDevices.size)
+                            val pos = FranklinShapes.groupPosition(idx, btState.pairedDevices.size)
                             val detail = buildString {
                                 append(if (dev.isConnected) "Connected" else "Saved")
                                 dev.batteryPercent?.let { append(" · $it%") }
@@ -295,6 +331,7 @@ fun RemotesAndBluetoothPane(
                                 onClick = {
                                     selectedPaired = if (selectedPaired?.address == dev.address) null else dev
                                 },
+                                modifier = Modifier.focusRequester(pairedRowFocus.getOrPut(dev.address) { FocusRequester() }),
                             )
                         }
                     }
@@ -336,7 +373,9 @@ fun RemotesAndBluetoothPane(
                                 onClick = {
                                     if (dev.isConnected) onDisconnectDevice(dev) else onConnectDevice(dev)
                                 },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(panelFocus),
                                 height = 40.dp,
                             )
                             FranklinConnectedButton(
@@ -391,7 +430,7 @@ fun RemotesAndBluetoothPane(
     }
 }
 
-private fun accessoryIcon(category: AccessoryCategory): ImageVector = when (category) {
+internal fun accessoryIcon(category: AccessoryCategory): ImageVector = when (category) {
     AccessoryCategory.Remote -> FranklinIcons.Remote
     AccessoryCategory.Headphones -> FranklinIcons.Headphones
     AccessoryCategory.Speaker -> FranklinIcons.Speaker
@@ -399,9 +438,3 @@ private fun accessoryIcon(category: AccessoryCategory): ImageVector = when (cate
     AccessoryCategory.Keyboard, AccessoryCategory.Generic -> FranklinIcons.Bluetooth
 }
 
-internal fun groupPosition(index: Int, size: Int): FranklinShapes.GroupPosition = when {
-    size <= 1 -> FranklinShapes.GroupPosition.Single
-    index == 0 -> FranklinShapes.GroupPosition.First
-    index == size - 1 -> FranklinShapes.GroupPosition.Last
-    else -> FranklinShapes.GroupPosition.Middle
-}

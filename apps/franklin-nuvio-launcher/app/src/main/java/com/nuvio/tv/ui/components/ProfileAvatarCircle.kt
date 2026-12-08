@@ -1,7 +1,6 @@
 package com.nuvio.tv.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -13,7 +12,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -21,23 +19,25 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import com.nuvio.tv.ui.theme.NuvioPrimitives
+import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.core.util.firstGraphemeOrNull
 
+/**
+ * A profile's picture: its catalog or custom avatar image, or else its initial on its own colour.
+ * Focus is drawn by the caller (FranklinAvatarButton, the top bar item), never here.
+ */
 @Composable
 fun ProfileAvatarCircle(
     name: String,
     colorHex: String,
     modifier: Modifier = Modifier,
     size: Dp = 80.dp,
-    isSelected: Boolean = false,
     avatarImageUrl: String? = null,
     imageCrossfade: Boolean = true
 ) {
-    val avatarColor = runCatching { Color(android.graphics.Color.parseColor(colorHex)) }
-        .getOrDefault(NuvioPrimitives.blue500)
+    val colors = FranklinTheme.colors
+    val avatarColor = parseProfileColor(colorHex) ?: colors.surfaceContainerHighest
     val initial = name.firstGraphemeOrNull()?.uppercase() ?: "?"
-    val fontSize = (size.value * 0.4f).sp
     val context = LocalContext.current
     val imageRequest = remember(context, avatarImageUrl, imageCrossfade) {
         avatarImageUrl?.let {
@@ -52,32 +52,30 @@ fun ProfileAvatarCircle(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(avatarColor, CircleShape)
-            .then(
-                if (isSelected) {
-                    Modifier.border(3.dp, Color.White, CircleShape)
-                } else {
-                    Modifier
-                }
-            ),
+            .background(avatarColor),
         contentAlignment = Alignment.Center
     ) {
         if (imageRequest != null) {
             AsyncImage(
                 model = imageRequest,
                 contentDescription = name,
-                modifier = Modifier
-                    .size(size)
-                    .clip(CircleShape),
+                modifier = Modifier.size(size),
                 contentScale = ContentScale.Crop
             )
         } else {
+            // The initial scales with the avatar (Paper: 34 on an 84dp avatar).
             Text(
                 text = initial,
-                color = Color.White,
-                fontSize = fontSize,
-                fontWeight = FontWeight.Bold
+                style = FranklinTheme.typography.displayTitle.copy(
+                    fontSize = (size.value * 0.4f).sp,
+                    lineHeight = (size.value * 0.48f).sp
+                ),
+                color = colors.onSurface
             )
         }
     }
 }
+
+/** A profile's stored colour ("#RRGGBB"), or null when it isn't a colour. */
+fun parseProfileColor(colorHex: String?): Color? =
+    colorHex?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }

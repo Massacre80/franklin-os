@@ -1,5 +1,7 @@
 package com.jio.franklin.ui.components
 
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -29,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +44,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -73,6 +81,44 @@ fun Modifier.tvPointerClick(
     onClick: () -> Unit,
 ): Modifier = if (!enabled) this else this.pointerInput(enabled, onClick) {
     detectTapGestures(onTap = { onClick() })
+}
+
+/**
+ * Hands D-pad LEFT/RIGHT on this element to a host instead of spatial focus search, e.g. the
+ * outer buttons of a carousel's action group paging the carousel. A handler returns true to
+ * consume the press (focus stays put) or false to let focus move as usual.
+ */
+fun Modifier.onDpadHorizontal(
+    left: (() -> Boolean)? = null,
+    right: (() -> Boolean)? = null,
+): Modifier = if (left == null && right == null) this else onPreviewKeyEvent { event ->
+    val handler = when (event.key) {
+        Key.DirectionLeft -> left
+        Key.DirectionRight -> right
+        else -> null
+    } ?: return@onPreviewKeyEvent false
+    // Decide on KeyDown; the matching KeyUp is swallowed so nothing else reacts to it.
+    if (event.type == KeyEventType.KeyDown) handler() else true
+}
+
+/**
+ * Resting label colour of a connected button. Every button in one group should use the same
+ * emphasis so the group reads as one control; focus always turns a button white (Paper kit:
+ * "Filled Focused").
+ * - [High]: `onSurface` label (Paper kit "Tonal Resting"; hero actions).
+ * - [Default]: `onSurfaceVariant` label (settings and setup groups).
+ */
+enum class FranklinButtonEmphasis { High, Default }
+
+/** Connected button metrics. Regular = settings/dialog groups, Compact = hero actions. */
+enum class FranklinButtonSize(
+    val height: Dp,
+    val horizontalPadding: Dp,
+    val iconSize: Dp,
+    val iconGap: Dp,
+) {
+    Regular(height = 44.dp, horizontalPadding = 16.dp, iconSize = 15.dp, iconGap = 7.dp),
+    Compact(height = 34.dp, horizontalPadding = 14.dp, iconSize = 13.dp, iconGap = 6.dp),
 }
 
 /**
@@ -148,20 +194,32 @@ fun FranklinPillButton(
 
 /**
  * M3E Continuous Connected Button Group (exact half-height outer pill + 6.dp inner + 3.dp gap).
+ *
+ * The group draws its buttons' backgrounds itself, with a sliding highlight for the selected
+ * button and another for the focused one ([FranklinSlideIndicatorState]): moving focus or
+ * changing the selection glides the fill from button to button instead of cross-fading.
  */
 @Composable
 fun FranklinButtonGroup(
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
-    Row(
-        modifier = modifier
-            .focusGroup()
-            .focusRestorer(),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        content = content,
+    val colors = FranklinTheme.colors
+    val indicator = rememberFranklinSlideIndicator(
+        selectedColor = colors.surfaceContainerHighest,
+        selectedBorder = colors.outlineStrong,
     )
+    CompositionLocalProvider(LocalFranklinSlideIndicator provides indicator) {
+        Row(
+            modifier = modifier
+                .focusGroup()
+                .focusRestorer()
+                .franklinSlideIndicatorHost(indicator),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -173,12 +231,16 @@ fun FranklinConnectedButton(
     selected: Boolean = false,
     destructive: Boolean = false,
     leadingIcon: ImageVector? = null,
-    height: Dp = 44.dp,
+    /** Short mono value after the label, e.g. a category count (Paper: Apps Hub tabs). */
+    trailingText: String? = null,
+    emphasis: FranklinButtonEmphasis = FranklinButtonEmphasis.Default,
+    size: FranklinButtonSize = FranklinButtonSize.Regular,
+    height: Dp = size.height,
     enabled: Boolean = true,
 ) {
     val colors = FranklinTheme.colors
+    val typography = FranklinTheme.typography
     val buttonShape = remember(position, height) { FranklinShapes.connectedButton(position, height) }
-
     val baseContainer = when {
         destructive -> colors.errorSurface
         selected -> colors.surfaceContainerHighest
@@ -187,30 +249,83 @@ fun FranklinConnectedButton(
     val baseContent = when {
         destructive -> colors.error
         selected -> colors.onSurface
+        emphasis == FranklinButtonEmphasis.High -> colors.onSurface
         else -> colors.onSurfaceVariant
+    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val textStyle = when (size) {
+        FranklinButtonSize.Regular -> typography.button
+        FranklinButtonSize.Compact -> typography.buttonCompact
     }
     val focusedContainer = if (destructive) colors.error else colors.primary
     val focusedContent = colors.onPrimary
+    // Focus only recolours the button (animated); size, padding and type stay fixed, so moving
+    // focus along a group never reflows it.
+    val container by animateColorAsState(
+        targetValue = if (focused) focusedContainer else baseContainer,
+        animationSpec = FranklinMotion.fastEffects(),
+        label = "connectedButtonContainer",
+    )
+    val content by animateColorAsState(
+        targetValue = if (focused) focusedContent else baseContent,
+        animationSpec = FranklinMotion.fastEffects(),
+        label = "connectedButtonContent",
+    )
+
+    // Inside a FranklinButtonGroup the group draws this button's background (resting tile and
+    // the sliding selected/focused highlights); on its own the button draws it itself.
+    val group = LocalFranklinSlideIndicator.current
+    val slideModifier = if (group != null) {
+        val outer = height / 2f
+        val inner = 6.dp
+        val (topStart, topEnd) = when (position) {
+            FranklinShapes.GroupPosition.Single -> outer to outer
+            FranklinShapes.GroupPosition.First -> outer to inner
+            FranklinShapes.GroupPosition.Middle -> inner to inner
+            FranklinShapes.GroupPosition.Last -> inner to outer
+        }
+        Modifier.franklinSlideItem(
+            state = group,
+            selected = selected && !destructive,
+            focused = focused && enabled,
+            restingColor = when {
+                !enabled -> colors.surfaceContainerLow
+                destructive -> colors.errorSurface
+                else -> colors.surfaceContainerHigh
+            },
+            focusColor = focusedContainer,
+            topStart = topStart,
+            topEnd = topEnd,
+            bottomEnd = topEnd,
+            bottomStart = topStart,
+        )
+    } else {
+        Modifier
+    }
+    val surfaceContainer = if (group != null) Color.Transparent else container
 
     Surface(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         modifier = modifier
+            .then(slideModifier)
             .height(height)
             .tvPointerClick(enabled = enabled, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape = buttonShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = baseContainer,
-            contentColor = baseContent,
-            focusedContainerColor = focusedContainer,
-            focusedContentColor = focusedContent,
-            pressedContainerColor = focusedContainer,
-            pressedContentColor = focusedContent,
-            disabledContainerColor = colors.surfaceContainerLow,
+            containerColor = surfaceContainer,
+            contentColor = content,
+            focusedContainerColor = surfaceContainer,
+            focusedContentColor = content,
+            pressedContainerColor = surfaceContainer,
+            pressedContentColor = content,
+            disabledContainerColor = if (group != null) Color.Transparent else colors.surfaceContainerLow,
             disabledContentColor = colors.onSurfaceMuted,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = if (selected && !destructive) {
+            border = if (group == null && selected && !destructive) {
                 Border(BorderStroke(1.dp, colors.outlineStrong))
             } else {
                 Border.None
@@ -219,38 +334,52 @@ fun FranklinConnectedButton(
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
     ) {
+        // The tv Surface wraps content in a Box that does not pass its min width on, so this
+        // Row wraps its label; align() centres it when the button is stretched (weight(1f))
+        // and changes nothing when the button wraps its label.
         Row(
             modifier = Modifier
+                .align(Alignment.Center)
                 .fillMaxHeight()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = size.horizontalPadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(size.iconGap, Alignment.CenterHorizontally),
         ) {
             if (leadingIcon != null) {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(size.iconSize),
                 )
             }
             Text(
                 text = text,
-                style = FranklinTheme.typography.button,
+                style = textStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (trailingText != null) {
+                Text(
+                    text = trailingText,
+                    style = typography.caption,
+                    color = if (focused) colors.onPrimary.copy(alpha = 0.58f) else colors.onSurfaceMuted,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
 
 /**
- * M3E Grouped Section Container (label + 2.dp vertically stacked rows).
+ * M3E Grouped Section Container (label + rows connected with [FranklinShapes.GroupGap]).
  */
 @Composable
 fun FranklinSection(
     title: String,
     modifier: Modifier = Modifier,
     trailing: String? = null,
+    /** Replaces [trailing] with content of its own (e.g. a status pill); keep it 20dp tall or less. */
+    trailingContent: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = FranklinTheme.colors
@@ -258,7 +387,7 @@ fun FranklinSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (title.isNotEmpty() || !trailing.isNullOrEmpty()) {
+        if (title.isNotEmpty() || !trailing.isNullOrEmpty() || trailingContent != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -271,7 +400,9 @@ fun FranklinSection(
                     style = FranklinTheme.typography.sectionTitle,
                     color = colors.focusSurface,
                 )
-                if (trailing != null) {
+                if (trailingContent != null) {
+                    trailingContent()
+                } else if (trailing != null) {
                     Text(
                         text = trailing,
                         style = FranklinTheme.typography.monoTag,
@@ -282,7 +413,7 @@ fun FranklinSection(
         }
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
             content = content,
         )
     }
@@ -552,6 +683,8 @@ fun FranklinStatusPill(
 fun FranklinStorageBar(
     segments: List<Pair<Float, Color>>,
     modifier: Modifier = Modifier,
+    /** Free-space track; pick one that contrasts with the bar's container. */
+    trackColor: Color = FranklinTheme.colors.surfaceContainerHigh,
 ) {
     val colors = FranklinTheme.colors
     Row(
@@ -583,7 +716,7 @@ fun FranklinStorageBar(
                     .weight((1f - used).coerceAtLeast(0.02f))
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 4.dp, bottomEnd = 4.dp))
-                    .background(colors.surfaceContainerHigh),
+                    .background(trackColor),
             )
         }
     }

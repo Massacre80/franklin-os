@@ -11,7 +11,6 @@ import com.nuvio.tv.core.player.SubtitleFonts
 import com.nuvio.tv.core.qr.QrCodeGenerator
 import com.nuvio.tv.core.server.DeviceIpAddress
 import com.nuvio.tv.core.server.SubtitleFontUploadServer
-import com.nuvio.tv.core.util.readAppLogoBytes
 import com.nuvio.tv.core.util.withAppLocale
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -39,7 +38,6 @@ class SubtitleFontsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val store = SubtitleFontStore.get(context)
-    private val logoBytes: ByteArray? by lazy { context.readAppLogoBytes() }
     val fonts: StateFlow<List<SubtitleFont>> = store.fonts
 
     private val mutableImportState = MutableStateFlow(SubtitleFontImportState())
@@ -62,8 +60,7 @@ class SubtitleFontsViewModel @Inject constructor(
         }
         val startedServer = SubtitleFontUploadServer.startOnAvailablePort(
             context = context,
-            onFontUploaded = ::importUploadedFont,
-            logoProvider = { logoBytes }
+            onFontUploaded = ::importUploadedFont
         )
         if (startedServer == null) {
             showImportError(R.string.error_server_ports_unavailable)

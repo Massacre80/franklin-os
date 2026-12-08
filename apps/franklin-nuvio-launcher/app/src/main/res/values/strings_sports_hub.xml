@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sports page header (Paper "Sports · 02") -->
+    <string name="sports_tab_mine">My Sports</string>
+    <string name="sports_tab_live">Live</string>
+    <string name="sports_tab_all">All Events</string>
+    <string name="sports_tab_tables">Tables</string>
+    <string name="sports_tab_networks">Networks</string>
+    <string name="sports_filter_day">Day</string>
+    <string name="sports_filter_sport">Sport</string>
+    <string name="sports_filter_league">League</string>
+    <string name="sports_filter_all">All</string>
+    <string name="sports_day_yesterday">Yesterday</string>
+    <string name="sports_day_today">Today</string>
+    <string name="sports_day_tomorrow">Tomorrow</string>
+    <string name="sports_multiview">Multiview</string>
+    <string name="sports_settings">Sports settings</string>
+    <!-- Nothing followed yet (Paper "Sports · 01") -->
+    <string name="sports_empty_title">Follow your teams</string>
+    <string name="sports_empty_message">Follow teams or leagues and this page fills with their games, live scores and reminders.</string>
+    <string name="sports_empty_action">Set up in Settings</string>
+</resources>

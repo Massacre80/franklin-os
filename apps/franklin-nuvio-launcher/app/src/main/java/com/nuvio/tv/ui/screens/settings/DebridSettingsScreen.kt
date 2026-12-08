@@ -122,7 +122,7 @@ fun DebridSettingsContent(
     }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
     ) {
         SettingsDetailHeader(
             title = stringResource(R.string.debrid_title),
@@ -140,8 +140,8 @@ fun DebridSettingsContent(
                     LazyColumn(
                         state = state,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+                        verticalArrangement = Arrangement.spacedBy(2.dp) // one connected group, like every settings group
                     ) {
                         item(key = "debrid_notice") {
                             DebridInfoText(text = stringResource(R.string.debrid_experimental_notice))
@@ -383,7 +383,7 @@ fun DebridSettingsContent(
                         formatterFocusRequester.requestFocus()
                         viewModel.stopFormatterQrMode()
                     },
-                    modifier = Modifier.clip(settingsGroupShape())
+                    modifier = Modifier.clip(com.jio.franklin.ui.theme.FranklinShapes.Card)
                 )
             }
         }
@@ -741,14 +741,7 @@ fun DebridSettingsContent(
 
 @Composable
 private fun DebridInfoText(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = NuvioTheme.colors.TextSecondary,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = NuvioTheme.spacing.sm)
-    )
+    SettingsNote(text = text)
 }
 
 @Composable

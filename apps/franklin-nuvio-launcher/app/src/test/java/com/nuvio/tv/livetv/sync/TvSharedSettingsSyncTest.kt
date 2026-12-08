@@ -2,14 +2,9 @@ package com.nuvio.tv.livetv.sync
 
 import android.content.Context
 import android.os.Looper
-import com.nuvio.tv.domain.model.AppIconOption
-import com.nuvio.tv.launcher.AppIconManager
-import com.nuvio.tv.launcher.AppIconSettingsState
 import com.nuvio.tv.livetv.thumbs.SeekThumbSettings
-import dagger.Lazy
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
@@ -24,10 +19,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28])
 class TvSharedSettingsSyncTest {
     private val context: Context = RuntimeEnvironment.getApplication()
-    private val icons = mockk<AppIconManager>(relaxed = true) {
-        every { state } returns MutableStateFlow(AppIconSettingsState(selected = AppIconOption.ORIGINAL))
-    }
-    private val owner = TvSharedSettingsSync(context, mockk(relaxed = true), Lazy { icons })
+    private val owner = TvSharedSettingsSync(context, mockk(relaxed = true))
     private fun prefs(file: String) = context.getSharedPreferences(file, Context.MODE_PRIVATE)
     private fun entry(type: String, value: Any) = JSONObject().put("t", type).put("v", value)
     private fun exported() = JSONObject().also(owner::exportInto)

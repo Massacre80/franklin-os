@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Profile screens (Paper "07 · Profiles"). -->
+<resources>
+    <string name="profile_name_label">Name</string>
+    <string name="profile_edit_intro">Give this profile a name and a picture. Its watch history and settings stay with it.</string>
+    <string name="profile_create_intro">Pick a name and a picture for the new profile. You can change them at any time.</string>
+    <string name="profile_copy_api_keys">Copy missing API keys</string>
+    <string name="profile_copy_live_tv">Copy Live TV choices</string>
+    <string name="profile_keep_matched">Keep matched</string>
+    <string name="profile_locked_with_pin">Locked with a PIN</string>
+</resources>

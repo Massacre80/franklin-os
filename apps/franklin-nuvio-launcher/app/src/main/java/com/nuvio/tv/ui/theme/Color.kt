@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.theme
 
+import com.jio.franklin.ui.theme.DefaultFranklinColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -128,11 +129,11 @@ class NuvioColorScheme(
     val OnSecondary = palette.onSecondary
     val OnSecondaryVariant = palette.onSecondaryVariant
 
-    val TextPrimary = NuvioPrimitives.graphitePrimary
-    val TextSecondary = NuvioPrimitives.graphiteVariant
-    val TextTertiary = NuvioPrimitives.graphiteMuted
-    val TextDisabled = NuvioPrimitives.graphiteMuted.copy(alpha = 0.6f)
-    val TextInverse = NuvioPrimitives.graphiteOnPrimary
+    val TextPrimary = DefaultFranklinColors.primary
+    val TextSecondary = DefaultFranklinColors.onSurfaceVariant
+    val TextTertiary = DefaultFranklinColors.onSurfaceMuted
+    val TextDisabled = DefaultFranklinColors.onSurfaceMuted.copy(alpha = 0.6f)
+    val TextInverse = DefaultFranklinColors.onPrimary
 
     val FocusRing = palette.focusRing
     val FocusBackground = palette.focusBackground

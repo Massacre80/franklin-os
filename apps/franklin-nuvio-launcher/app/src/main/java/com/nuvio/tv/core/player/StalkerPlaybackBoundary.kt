@@ -8,7 +8,7 @@ internal fun isStalkerPlaybackAddress(value: String?): Boolean {
 }
 
 internal const val STALKER_EXTERNAL_PLAYBACK_UNAVAILABLE =
-    "Stalker streams currently play only inside Nuvio. External playback is unavailable."
+    "Stalker streams currently play only inside this app. External playback is unavailable."
 
 /** Drop the whole diagnostic value: truncating an encoded command can expose embedded credentials. */
 internal fun redactStalkerPlaybackDetails(value: String): String =

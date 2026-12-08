@@ -28,6 +28,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Reorder
 import androidx.compose.material3.Card as Material3Card
 import androidx.compose.material3.CardDefaults as Material3CardDefaults
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import com.jio.franklin.ui.components.FranklinButtonGroup
+import com.jio.franklin.ui.components.FranklinButtonSize
+import com.jio.franklin.ui.components.FranklinConnectedButton
+import com.jio.franklin.ui.components.FranklinM3eSwitch
+import com.jio.franklin.ui.motion.FranklinMotion
+import com.jio.franklin.ui.theme.FranklinShapes
+import com.jio.franklin.ui.theme.FranklinTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -141,7 +151,7 @@ internal fun MDBListSettingsBody(
     val moveButtonFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
     ) {
         SettingsDetailHeader(
             title = stringResource(R.string.mdblist_title),
@@ -180,7 +190,7 @@ internal fun MDBListSettingsBody(
                     header = {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp) // one connected group, like every settings group
                         ) {
                             SettingsToggleRow(
                                 title = stringResource(R.string.mdblist_enable_title),
@@ -234,15 +244,7 @@ internal fun MDBListSettingsBody(
                                 }
                             )
 
-                            Text(
-                                text = stringResource(R.string.mdblist_rating_order_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NuvioTheme.colors.TextSecondary,
-                                modifier = Modifier.padding(
-                                    top = NuvioTheme.spacing.sm,
-                                    bottom = NuvioTheme.spacing.md
-                                )
-                            )
+                            SettingsNote(text = stringResource(R.string.mdblist_rating_order_subtitle))
                         }
                     }
                 ) { item, isMoving, onItemStartMove, onItemConfirmMove ->
@@ -404,6 +406,10 @@ private fun maskApiKey(key: String, notSetLabel: String): String {
     return if (trimmed.length <= 4) "••••" else "••••••${trimmed.takeLast(4)}"
 }
 
+/**
+ * A rating source in the order list: its name, a switch, and a move button (Left/Right between
+ * them). While moving, the row is highlighted and Up/Down move it (TvReorderList).
+ */
 @Composable
 private fun RatingOrderRow(
     title: String,
@@ -423,144 +429,77 @@ private fun RatingOrderRow(
             runCatching { moveFocusRequester.requestFocus() }
         }
     }
-    val flat = isFlatSettingsStyle()
-    val contentAlpha = if (enabled) 1f else 0.4f
-    val rowShape = settingsRowShape()
-    val toggleShape = RoundedCornerShape(NuvioTheme.radii.md)
-    val moveButtonShape = RoundedCornerShape(NuvioTheme.radii.md)
+    val colors = FranklinTheme.colors
     val canToggle = enabled && actionsEnabled && !isMoving
     val moveButtonEnabled = isMoving || (canMove && actionsEnabled)
-
     val containerColor by animateColorAsState(
-        targetValue = when {
-            isMoving -> NuvioTheme.colors.FocusBackground
-            flat -> Color.Transparent
-            else -> NuvioTheme.colors.Background
-        },
-        animationSpec = NuvioMotion.focusTween(),
+        targetValue = if (isMoving) colors.surfaceContainerHighest else colors.surfaceContainerLow,
+        animationSpec = FranklinMotion.fastEffects(),
         label = "ratingOrderRowColor"
     )
-    val containerBorder = if (isMoving) {
-        BorderStroke(NuvioTheme.spacing.xxs, NuvioTheme.colors.FocusRing)
-    } else {
-        null
-    }
 
-    Material3Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = Material3CardDefaults.cardColors(containerColor = containerColor),
-        elevation = Material3CardDefaults.cardElevation(defaultElevation = 0.dp),
-        shape = rowShape,
-        border = containerBorder
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 58.dp)
+            .clip(settingsRowShape())
+            .background(containerColor)
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 62.dp)
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = NuvioTheme.colors.TextPrimary.copy(alpha = contentAlpha),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+        Text(
+            text = title,
+            style = FranklinTheme.typography.rowTitle,
+            color = colors.onSurface.copy(alpha = if (enabled) 1f else 0.4f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
 
-            Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
+        FranklinButtonGroup {
+            var switchFocused by remember { mutableStateOf(false) }
+            Surface(
+                onClick = { if (canToggle) onToggle() },
+                modifier = Modifier
+                    .height(FranklinButtonSize.Compact.height)
+                    .focusProperties { canFocus = enabled }
+                    .onFocusChanged { switchFocused = it.isFocused }
+                    .semantics {
+                        if (!canToggle) disabled()
+                        role = Role.Switch
+                        contentDescription = title
+                        toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+                    },
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = colors.surfaceContainerHigh,
+                    focusedContainerColor = colors.primary,
+                    pressedContainerColor = colors.primary
+                ),
+                shape = ClickableSurfaceDefaults.shape(
+                    FranklinShapes.connectedButton(FranklinShapes.GroupPosition.First, FranklinButtonSize.Compact.height)
+                ),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
             ) {
-                Surface(
-                    onClick = {
-                        if (canToggle) onToggle()
-                    },
+                Box(
                     modifier = Modifier
-                        .focusProperties { canFocus = enabled }
-                        .semantics {
-                            if (!canToggle) disabled()
-                            role = Role.Switch
-                            contentDescription = title
-                            toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-                        },
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = Color.Transparent,
-                        focusedContainerColor = NuvioTheme.colors.FocusBackground
-                    ),
-                    border = ClickableSurfaceDefaults.border(
-                        focusedBorder = Border(
-                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                            shape = toggleShape
-                        )
-                    ),
-                    shape = ClickableSurfaceDefaults.shape(toggleShape),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
+                        .height(FranklinButtonSize.Compact.height)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        SettingsTogglePill(
-                            checked = checked,
-                            enabled = enabled
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = if (isMoving) onConfirmMove else onStartMove,
-                    enabled = moveButtonEnabled,
-                    modifier = Modifier
-                        .focusRequester(moveFocusRequester)
-                        .focusProperties { canFocus = enabled }
-                        .semantics { role = Role.Button },
-                    colors = if (isMoving) {
-                        ButtonDefaults.colors(
-                            containerColor = NuvioTheme.colors.Secondary,
-                            contentColor = NuvioTheme.colors.OnSecondary,
-                            focusedContainerColor = NuvioTheme.colors.SecondaryVariant,
-                            focusedContentColor = NuvioTheme.colors.OnSecondary
-                        )
-                    } else {
-                        ButtonDefaults.colors(
-                            containerColor = if (flat) {
-                                NuvioTheme.colors.BackgroundElevated.copy(alpha = 0.7f)
-                            } else {
-                                NuvioTheme.colors.BackgroundCard
-                            },
-                            contentColor = NuvioTheme.colors.TextSecondary.copy(alpha = contentAlpha),
-                            focusedContainerColor = NuvioTheme.colors.FocusBackground,
-                            focusedContentColor = NuvioTheme.colors.Primary,
-                            disabledContainerColor = if (flat) {
-                                NuvioTheme.colors.BackgroundElevated.copy(alpha = 0.25f)
-                            } else {
-                                NuvioTheme.colors.BackgroundCard.copy(alpha = 0.4f)
-                            },
-                            disabledContentColor = NuvioTheme.colors.TextTertiary.copy(alpha = 0.4f)
-                        )
-                    },
-                    border = ButtonDefaults.border(
-                        focusedBorder = Border(
-                            border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                            shape = moveButtonShape
-                        ),
-                        focusedDisabledBorder = tvReorderDisabledFocusBorder(moveButtonShape)
-                    ),
-                    shape = ButtonDefaults.shape(moveButtonShape),
-                    scale = ButtonDefaults.scale(focusedScale = 1f, pressedScale = 1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Reorder,
-                        contentDescription = stringResource(R.string.cd_reorder)
-                    )
+                    FranklinM3eSwitch(checked = checked, inverted = switchFocused)
                 }
             }
+            FranklinConnectedButton(
+                text = stringResource(if (isMoving) R.string.settings_action_done else R.string.cd_reorder),
+                position = FranklinShapes.GroupPosition.Last,
+                onClick = if (isMoving) onConfirmMove else onStartMove,
+                selected = isMoving,
+                leadingIcon = Icons.Default.Reorder,
+                size = FranklinButtonSize.Compact,
+                enabled = enabled && moveButtonEnabled,
+                modifier = Modifier.focusRequester(moveFocusRequester)
+            )
         }
     }
 }

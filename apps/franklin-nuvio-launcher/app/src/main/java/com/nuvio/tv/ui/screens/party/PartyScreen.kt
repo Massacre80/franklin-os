@@ -66,7 +66,6 @@ import com.nuvio.tv.ui.screens.settings.SettingsDetailHeader
 import com.nuvio.tv.ui.screens.settings.SettingsGroupCard
 import com.nuvio.tv.ui.screens.settings.SettingsStandaloneScaffold
 import com.nuvio.tv.ui.screens.settings.SettingsVerticalScrollIndicators
-import com.nuvio.tv.ui.screens.settings.settingsHeaderInset
 import com.nuvio.tv.ui.screens.stream.StreamBackdrop
 import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -123,18 +122,13 @@ fun PartyScreen(
         }
         SettingsStandaloneScaffold(
             title = stringResource(R.string.party_title),
-            subtitle = stringResource(R.string.party_settings_description),
-            classicContainer = false,
+            subtitle = shown
+                ?.takeIf { mode != PartyScreenMode.Join }
+                ?.member(shown.hostMemberId)
+                ?.displayName
+                ?.let { stringResource(R.string.party_hosted_by, it) }
+                ?: stringResource(R.string.party_settings_description),
         ) {
-            SettingsDetailHeader(
-                title = stringResource(R.string.party_title),
-                subtitle = shown
-                    ?.takeIf { mode != PartyScreenMode.Join }
-                    ?.member(shown.hostMemberId)
-                    ?.displayName
-                    ?.let { stringResource(R.string.party_hosted_by, it) }
-                    ?: stringResource(R.string.party_settings_description),
-            )
             AnimatedContent(
                 targetState = mode,
                 transitionSpec = {
@@ -143,8 +137,7 @@ fun PartyScreen(
                 label = "partyScreenMode",
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .padding(start = settingsHeaderInset()),
+                    .fillMaxWidth(),
             ) { target ->
                 when (target) {
                     PartyScreenMode.Join -> JoinContent(

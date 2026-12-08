@@ -255,10 +255,10 @@ private fun AttributionDetailRow(
         border = CardDefaults.border(
             focusedBorder = Border(
                 border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                shape = RoundedCornerShape(SettingsSecondaryCardRadius)
+                shape = com.jio.franklin.ui.theme.FranklinShapes.Card
             )
         ),
-        shape = CardDefaults.shape(RoundedCornerShape(SettingsSecondaryCardRadius)),
+        shape = CardDefaults.shape(com.jio.franklin.ui.theme.FranklinShapes.Card),
         scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
     ) {
         Row(

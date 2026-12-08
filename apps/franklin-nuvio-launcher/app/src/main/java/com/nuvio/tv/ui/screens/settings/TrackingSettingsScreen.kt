@@ -58,8 +58,7 @@ fun TrackingSettingsScreen(
 
     SettingsStandaloneScaffold(
         title = stringResource(R.string.settings_tracking_title),
-        subtitle = stringResource(R.string.settings_tracking_description),
-        classicContainer = false
+        subtitle = stringResource(R.string.settings_tracking_description)
     ) {
         TrackingSettingsContent(initialFocusRequester = initialFocusRequester)
     }
@@ -574,20 +573,16 @@ internal fun TrackingSettingsOverview(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
     ) {
-        SettingsDetailHeader(
-            title = stringResource(R.string.settings_tracking_title),
-            subtitle = stringResource(R.string.settings_tracking_description)
-        )
         Box(modifier = Modifier.weight(1f)) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag(TrackingSettingsTestTags.OVERVIEW_LIST),
-                contentPadding = PaddingValues(bottom = NuvioTheme.spacing.md),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+                verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
             ) {
                 item(key = "tracking_accounts") {
                     SettingsGroupCard(

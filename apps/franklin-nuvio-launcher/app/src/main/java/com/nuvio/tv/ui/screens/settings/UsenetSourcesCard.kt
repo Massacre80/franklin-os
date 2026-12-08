@@ -123,7 +123,7 @@ internal fun UsenetSourcesCard(
             })
         }
     val unlimited = stringResource(R.string.usenet_no_limit)
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)) {
         SettingsGroupCard(title = stringResource(R.string.usenet_sources_title)) {
             SettingsToggleRow(title = stringResource(R.string.usenet_builtin_enabled),
                 subtitle = stringResource(R.string.usenet_builtin_description), checked = configuration.enabled,

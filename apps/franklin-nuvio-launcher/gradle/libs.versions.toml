@@ -1,18 +1,18 @@
 [versions]
-agp = "8.13.2"
+agp = "9.1.0"
 cryptoJs = "4.2.0"
 kotlin = "2.3.0"
-coreKtx = "1.15.0"
+coreKtx = "1.16.0"
 appcompat = "1.6.1"
-composeBom = "2026.05.01"
+composeBom = "2026.11.01"
 tvFoundation = "1.0.0-rc01"
-tvMaterial = "1.1.0-rc01"
+tvMaterial = "1.1.0"
 tvprovider = "1.0.0"
-lifecycleRuntimeKtx = "2.8.7"
+lifecycleRuntimeKtx = "2.9.0"
 activityCompose = "1.11.0"
 
 # New dependencies
-hilt = "2.58"
+hilt = "2.61"
 hiltNavigationCompose = "1.2.0"
 retrofit = "2.9.0"
 okhttp = "4.12.0"
@@ -21,12 +21,12 @@ smbj = "0.15.0"
 bouncycastle = "1.82"
 re2j = "1.8"
 moshi = "1.15.1"
-coroutines = "1.8.1"
+coroutines = "1.10.2"
 coil = "3.3.0"
 navigationCompose = "2.8.8"
 datastore = "1.1.1"
-lifecycleViewModelCompose = "2.8.7"
-ksp = "2.3.0"
+lifecycleViewModelCompose = "2.9.0"
+ksp = "2.3.15"
 media3 = "1.8.0"
 quickjsKt = "1.0.5"
 jsoup = "1.17.2"
@@ -41,14 +41,14 @@ supabase = "3.2.1"
 ktor = "3.1.1"
 kotlinxSerialization = "1.8.0"
 sentry = "8.47.0"
-sentryGradle = "6.14.0"
-benchmarkMacro = "1.4.1"
+sentryGradle = "6.28.0"
+benchmarkMacro = "1.5.0"
 androidxTestExtJunit = "1.2.1"
 androidxTestRunner = "1.6.2"
 espresso = "3.7.0"
 uiautomator = "2.3.0"
 profileinstaller = "1.4.1"
-baselineProfilePlugin = "1.4.1"
+baselineProfilePlugin = "1.5.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -64,6 +64,11 @@ androidx-tv-foundation = { group = "androidx.tv", name = "tv-foundation", versio
 androidx-tv-material = { group = "androidx.tv", name = "tv-material", version.ref = "tvMaterial" }
 androidx-tvprovider = { group = "androidx.tvprovider", name = "tvprovider", version.ref = "tvprovider" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
+# Aliases used by the shared Franklin design system (tv-ui/core-ui); names match tv-ui's catalog.
+androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycleRuntimeKtx" }
+androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
+androidx-compose-animation = { group = "androidx.compose.animation", name = "animation" }
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 
 # Hilt
@@ -154,7 +159,6 @@ androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profi
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 android-test = { id = "com.android.test", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

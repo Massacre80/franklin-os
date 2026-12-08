@@ -1,5 +1,25 @@
 package com.nuvio.tv.ui.screens.search
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontWeight
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.size.Precision
+import com.jio.franklin.ui.components.FranklinDropdownOption
+import com.jio.franklin.ui.components.FranklinFilterDropdown
+import com.jio.franklin.ui.components.FranklinPosterAspect
+import com.jio.franklin.ui.components.FranklinPosterCard
+import com.jio.franklin.ui.icons.FranklinHugeIcons
+import com.jio.franklin.ui.theme.FranklinShapes
+import com.jio.franklin.ui.theme.FranklinTheme
+import com.nuvio.tv.domain.model.PosterShape
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.screens.home.HeroBackdropState
 
@@ -34,6 +54,8 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,7 +98,6 @@ import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.ui.components.EmptyScreenState
-import com.nuvio.tv.ui.components.GridContentCard
 import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.components.LocalCardDepthStyle
 import com.nuvio.tv.ui.components.PosterCardStyle
@@ -91,7 +112,6 @@ import com.nuvio.tv.ui.util.localizedGenreLabel
 @Composable
 internal fun DiscoverSection(
     uiState: SearchUiState,
-    posterCardStyle: PosterCardStyle,
     watchedMovieIds: Set<String> = emptySet(),
     watchedSeriesIds: Set<String> = emptySet(),
     focusResults: Boolean,
@@ -111,7 +131,14 @@ internal fun DiscoverSection(
     modifier: Modifier = Modifier
 ) {
     val selectedCatalog = uiState.discoverCatalogs.firstOrNull { it.key == uiState.selectedDiscoverCatalogKey }
-    val filteredCatalogs = uiState.discoverCatalogs.filter { it.type == uiState.selectedDiscoverType }
+    // Addon is a view filter over the catalogs (every catalog carries its addon), so it narrows the
+    // Type and Catalog menus without a ViewModel round trip. null = all addons.
+    var addonFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val addons = remember(uiState.discoverCatalogs) {
+        uiState.discoverCatalogs.distinctBy { it.addonId }.map { it.addonId to it.addonName }
+    }
+    val scopedCatalogs = uiState.discoverCatalogs.filter { addonFilter == null || it.addonId == addonFilter }
+    val filteredCatalogs = scopedCatalogs.filter { it.type == uiState.selectedDiscoverType }
     val genres = selectedCatalog?.genres.orEmpty()
     var expandedPicker by remember { mutableStateOf<String?>(null) }
     val filterFocusRequester = remember { FocusRequester() }
@@ -124,103 +151,114 @@ internal fun DiscoverSection(
     val localContext = LocalContext.current
     fun localizedTypeLabel(type: String): String = localizedContentType(localContext, type)
 
-    val availableTypes = remember(uiState.discoverCatalogs) {
-        uiState.discoverCatalogs.map { it.type }.distinct()
-    }
+    val availableTypes = scopedCatalogs.map { it.type }.distinct()
     val selectedTypeLabel = localizedTypeLabel(uiState.selectedDiscoverType)
     val selectedCatalogLabel = selectedCatalog?.catalogName ?: stringResource(R.string.discover_select_catalog)
     val selectedGenreLabel = uiState.selectedDiscoverGenre?.let { localizedGenreLabel(it) } ?: stringResource(R.string.discover_genre_default)
+    val allAddonsLabel = stringResource(R.string.discover_addon_all)
+    val pillFocus = Modifier.focusProperties { canFocus = !blockFilterFocus }
+    fun toggle(name: String): (Boolean) -> Unit = { open -> expandedPicker = if (open) name else null }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = NuvioTheme.spacing.xxxl),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+            .padding(horizontal = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = stringResource(R.string.discover_title),
-            style = MaterialTheme.typography.headlineMedium,
-            color = if (showBuiltInHeader) NuvioTheme.colors.TextPrimary else Color.Transparent
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
-        ) {
-            DiscoverDropdownPicker(
-                modifier = Modifier.weight(1f)
-                    .focusRequester(filterFocusRequester),
-                title = stringResource(R.string.discover_filter_type),
-                value = selectedTypeLabel,
-                selectedValue = uiState.selectedDiscoverType,
-                expanded = expandedPicker == "type",
-                options = availableTypes.map { type ->
-                    val label = localizedTypeLabel(type)
-                    DiscoverOption(label, type)
-                },
-                onExpandedChange = { shouldExpand ->
-                    expandedPicker = if (shouldExpand) "type" else null
-                },
-                onSelect = { option ->
-                    onSelectType(option.value)
-                    expandedPicker = null
-                },
-                blockFocus = blockFilterFocus
-            )
-
-            DiscoverDropdownPicker(
-                modifier = Modifier.weight(1f),
-                title = stringResource(R.string.discover_filter_catalog),
-                value = selectedCatalogLabel,
-                selectedValue = uiState.selectedDiscoverCatalogKey,
-                expanded = expandedPicker == "catalog",
-                options = filteredCatalogs.map { DiscoverOption(it.catalogName, it.key) },
-                onExpandedChange = { shouldExpand ->
-                    expandedPicker = if (shouldExpand) "catalog" else null
-                },
-                onSelect = { option ->
-                    onSelectCatalog(option.value)
-                    expandedPicker = null
-                },
-                blockFocus = blockFilterFocus
-            )
-
-            DiscoverDropdownPicker(
-                modifier = Modifier.weight(1f),
-                title = stringResource(R.string.discover_filter_genre),
-                value = selectedGenreLabel,
-                selectedValue = uiState.selectedDiscoverGenre ?: "__default__",
-                expanded = expandedPicker == "genre",
-                options = buildList {
-                    add(DiscoverOption(stringResource(R.string.discover_genre_default), "__default__"))
-                    addAll(genres.map { DiscoverOption(localizedGenreLabel(it), it) })
-                },
-                onExpandedChange = { shouldExpand ->
-                    expandedPicker = if (shouldExpand) "genre" else null
-                },
-                onSelect = { option ->
-                    onSelectGenre(option.value.takeUnless { it == "__default__" })
-                    expandedPicker = null
-                },
-                blockFocus = blockFilterFocus
+        if (showBuiltInHeader) {
+            Text(
+                text = stringResource(R.string.discover_title),
+                style = FranklinTheme.typography.screenTitle,
+                color = FranklinTheme.colors.onSurface
             )
         }
 
-        selectedCatalog?.let { catalog ->
-            val metadataSegments = buildList {
-                add(catalog.addonName)
-                if (uiState.catalogTypeSuffixEnabled) {
-                    localizedTypeLabel(catalog.type)
-                        .takeIf { it.isNotEmpty() }
-                        ?.let(::add)
-                }
-                uiState.selectedDiscoverGenre?.let { add(localizedGenreLabel(it)) }
+        // Paper Discover: one slim row of filter pills, the source summary at the right end.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (addons.isNotEmpty()) {
+                FranklinFilterDropdown(
+                    label = stringResource(R.string.discover_filter_addon),
+                    value = addons.firstOrNull { it.first == addonFilter }?.second ?: allAddonsLabel,
+                    options = buildList {
+                        add(FranklinDropdownOption(allAddonsLabel, ALL_ADDONS, trailing = uiState.discoverCatalogs.size.toString()))
+                        addons.forEach { (id, name) ->
+                            add(FranklinDropdownOption(name, id, trailing = uiState.discoverCatalogs.count { it.addonId == id }.toString()))
+                        }
+                    },
+                    selectedValue = addonFilter ?: ALL_ADDONS,
+                    expanded = expandedPicker == "addon",
+                    onExpandedChange = toggle("addon"),
+                    onSelect = { option ->
+                        val id = option.value.takeUnless { it == ALL_ADDONS }
+                        addonFilter = id
+                        if (id != null && selectedCatalog?.addonId != id) {
+                            val inAddon = uiState.discoverCatalogs.filter { it.addonId == id }
+                            (inAddon.firstOrNull { it.type == uiState.selectedDiscoverType } ?: inAddon.firstOrNull())
+                                ?.let { onSelectCatalog(it.key) }
+                        }
+                    },
+                    modifier = pillFocus.focusRequester(filterFocusRequester)
+                )
             }
-            Text(
-                text = metadataSegments.joinToString(" • "),
-                style = MaterialTheme.typography.bodySmall,
-                color = NuvioTheme.colors.TextSecondary
+            FranklinFilterDropdown(
+                label = stringResource(R.string.discover_filter_type),
+                value = selectedTypeLabel,
+                options = availableTypes.map { FranklinDropdownOption(localizedTypeLabel(it), it) },
+                selectedValue = uiState.selectedDiscoverType,
+                expanded = expandedPicker == "type",
+                onExpandedChange = toggle("type"),
+                onSelect = { option -> onSelectType(option.value) },
+                modifier = if (addons.isNotEmpty()) pillFocus else pillFocus.focusRequester(filterFocusRequester)
             )
+            FranklinFilterDropdown(
+                label = stringResource(R.string.discover_filter_catalog),
+                value = selectedCatalogLabel,
+                // With several addons, each catalog row names its addon (two "Popular"s are told apart).
+                options = filteredCatalogs.map {
+                    FranklinDropdownOption(it.catalogName, it.key, trailing = it.addonName.takeIf { addonFilter == null && addons.size > 1 })
+                },
+                selectedValue = uiState.selectedDiscoverCatalogKey,
+                expanded = expandedPicker == "catalog",
+                onExpandedChange = toggle("catalog"),
+                onSelect = { option -> onSelectCatalog(option.value) },
+                modifier = pillFocus
+            )
+            if (genres.isNotEmpty()) {
+                FranklinFilterDropdown(
+                    label = stringResource(R.string.discover_filter_genre),
+                    value = selectedGenreLabel,
+                    options = buildList {
+                        add(FranklinDropdownOption(stringResource(R.string.discover_genre_default), DEFAULT_GENRE))
+                        addAll(genres.map { FranklinDropdownOption(localizedGenreLabel(it), it) })
+                    },
+                    selectedValue = uiState.selectedDiscoverGenre ?: DEFAULT_GENRE,
+                    expanded = expandedPicker == "genre",
+                    onExpandedChange = toggle("genre"),
+                    onSelect = { option -> onSelectGenre(option.value.takeUnless { it == DEFAULT_GENRE }) },
+                    modifier = pillFocus
+                )
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            selectedCatalog?.let { catalog ->
+                Text(
+                    text = buildAnnotatedString {
+                        append(catalog.addonName)
+                        if (addons.isNotEmpty()) {
+                            withStyle(SpanStyle(color = FranklinTheme.colors.onSurfaceMuted)) {
+                                append(" · ")
+                                append(pluralStringResource(R.plurals.discover_source_addon_count, addons.size, addons.size))
+                            }
+                        }
+                    },
+                    style = FranklinTheme.typography.caption,
+                    color = FranklinTheme.colors.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
 
         when {
@@ -236,10 +274,34 @@ internal fun DiscoverSection(
             }
 
             uiState.discoverResults.isNotEmpty() -> {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Paper: catalog name on the left, the focused title's details on the right.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = selectedCatalog?.catalogName.orEmpty(),
+                        style = FranklinTheme.typography.sidebarLabel.copy(fontWeight = FontWeight.SemiBold),
+                        color = FranklinTheme.colors.onSurface,
+                        maxLines = 1
+                    )
+                    val focusedItem = uiState.discoverResults.getOrNull(focusedItemIndex)?.takeIf { gridHasFocus }
+                    if (focusedItem != null) {
+                        Text(
+                            text = listOfNotNull(focusedItem.name, focusedItem.runtime?.takeIf { it.isNotBlank() })
+                                .joinToString(" · "),
+                            style = FranklinTheme.typography.caption,
+                            color = FranklinTheme.colors.onSurfaceMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Box(modifier = Modifier.onFocusChanged { gridHasFocus = it.hasFocus }) {
                 DiscoverGrid(
                     items = uiState.discoverResults,
-                    posterCardStyle = posterCardStyle,
                     watchedMovieIds = watchedMovieIds,
                     watchedSeriesIds = watchedSeriesIds,
                     focusResults = focusResults,
@@ -266,6 +328,7 @@ internal fun DiscoverSection(
                     filterKey = "${uiState.selectedDiscoverType}|${uiState.selectedDiscoverCatalogKey}|${uiState.selectedDiscoverGenre}"
                 )
                 }
+                }
             }
 
             uiState.discoverInitialized && selectedCatalog == null -> {
@@ -287,203 +350,13 @@ internal fun DiscoverSection(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
-@Composable
-private fun DiscoverDropdownPicker(
-    modifier: Modifier = Modifier,
-    title: String,
-    value: String,
-    selectedValue: String?,
-    expanded: Boolean,
-    options: List<DiscoverOption>,
-    onExpandedChange: (Boolean) -> Unit,
-    onSelect: (DiscoverOption) -> Unit,
-    blockFocus: Boolean = false
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    var anchorSize by remember { mutableStateOf(IntSize.Zero) }
-    // Seed focused option with the current selection so reopen highlights the right row
-    // even before focus lands (fixes #2848 / incomplete #2507 race on TV).
-    var focusedOptionValue by remember(expanded) {
-        mutableStateOf(if (expanded) selectedValue else null)
-    }
-    val selectedItemFocusRequester = remember { FocusRequester() }
-    val selectedBringIntoViewRequester = remember { BringIntoViewRequester() }
-
-    // Popup content attaches focus targets a few frames after expand. A fixed 50ms
-    // delay was flaky on TV and left focus on the first item for non-top selections.
-    LaunchedEffect(expanded, selectedValue) {
-        if (!expanded || selectedValue == null) return@LaunchedEffect
-        var focused = selectedItemFocusRequester.requestFocusAfterFrames(frames = 3)
-        var attempt = 0
-        while (!focused && attempt < 6) {
-            delay(32)
-            focused = runCatching { selectedItemFocusRequester.requestFocus() }.getOrDefault(false)
-            attempt++
-        }
-        if (!focused) return@LaunchedEffect
-        runCatching { selectedBringIntoViewRequester.bringIntoView() }
-        // Material DropdownMenu may still move initial focus to the first item after
-        // the popup settles; re-assert once so long lists keep the real selection.
-        delay(48)
-        if (runCatching { selectedItemFocusRequester.requestFocus() }.getOrDefault(false)) {
-            runCatching { selectedBringIntoViewRequester.bringIntoView() }
-        }
-    }
-
-    Box(modifier = modifier) {
-        Card(
-            onClick = { onExpandedChange(!expanded) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .onSizeChanged { anchorSize = it }
-                .onFocusChanged { state ->
-                    isFocused = state.isFocused
-                }
-                .then(
-                    if (blockFocus) Modifier.focusProperties { canFocus = false }
-                    else Modifier
-                ),
-            shape = CardDefaults.shape(shape = RoundedCornerShape(14.dp)),
-            colors = CardDefaults.colors(
-                containerColor = NuvioTheme.colors.BackgroundCard,
-                focusedContainerColor = NuvioTheme.colors.FocusBackground
-            ),
-            border = CardDefaults.border(
-                border = Border(
-                    border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border),
-                    shape = RoundedCornerShape(14.dp)
-                ),
-                focusedBorder = Border(
-                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                    shape = RoundedCornerShape(14.dp)
-                )
-            ),
-            scale = CardDefaults.scale(
-                focusedScale = 1.0f,
-                pressedScale = 1.0f
-            )
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xxs)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NuvioTheme.colors.TextTertiary
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = value,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            textDirection = value.contentTextDirection()
-                        ),
-                        color = NuvioTheme.colors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Icon(
-                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (expanded) stringResource(R.string.cd_collapse, title) else stringResource(R.string.cd_expand, title),
-                        modifier = Modifier.size(20.dp),
-                        tint = if (isFocused) NuvioTheme.colors.FocusRing else NuvioTheme.colors.TextSecondary
-                    )
-                }
-            }
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = {
-                focusedOptionValue = null
-                onExpandedChange(false)
-            },
-            modifier = Modifier
-                .width(with(LocalDensity.current) { anchorSize.width.toDp() })
-                .heightIn(max = 320.dp),
-            shape = RoundedCornerShape(14.dp),
-            containerColor = NuvioTheme.colors.BackgroundCard,
-            tonalElevation = NuvioTheme.spacing.none,
-            shadowElevation = NuvioTheme.spacing.sm,
-            border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border)
-        ) {
-            options.forEach { option ->
-                val isSelected = option.value == selectedValue
-                val isOptionFocused = option.value == focusedOptionValue
-                val itemTextColor = when {
-                    isOptionFocused -> NuvioTheme.colors.OnSecondary
-                    isSelected -> NuvioTheme.colors.TextPrimary
-                    else -> NuvioTheme.colors.TextPrimary
-                }
-                val itemBackgroundColor = when {
-                    isOptionFocused -> NuvioTheme.colors.Secondary
-                    isSelected -> NuvioTheme.colors.FocusBackground
-                    else -> Color.Transparent
-                }
-
-                DropdownMenuItem(
-                    modifier = Modifier
-                        .then(
-                            if (isSelected) {
-                                Modifier
-                                    .focusRequester(selectedItemFocusRequester)
-                                    .bringIntoViewRequester(selectedBringIntoViewRequester)
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .padding(horizontal = 6.dp, vertical = NuvioTheme.spacing.xxs)
-                        .background(
-                            color = itemBackgroundColor,
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        .onFocusChanged { state ->
-                            val hasFocus = state.isFocused || state.hasFocus
-                            focusedOptionValue = when {
-                                hasFocus -> option.value
-                                focusedOptionValue == option.value -> null
-                                else -> focusedOptionValue
-                            }
-                        },
-                    text = {
-                        Text(
-                            text = option.label,
-                            color = itemTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                textDirection = option.label.contentTextDirection()
-                            )
-                        )
-                    },
-                    onClick = { onSelect(option) },
-                    colors = MenuDefaults.itemColors(
-                        textColor = itemTextColor,
-                        disabledTextColor = NuvioTheme.colors.TextDisabled
-                    )
-                )
-            }
-        }
-    }
-}
-
-private data class DiscoverOption(
-    val label: String,
-    val value: String
-)
+private const val ALL_ADDONS = "__all__"
+private const val DEFAULT_GENRE = "__default__"
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun DiscoverGrid(
     items: List<MetaPreview>,
-    posterCardStyle: PosterCardStyle,
     watchedMovieIds: Set<String> = emptySet(),
     watchedSeriesIds: Set<String> = emptySet(),
     focusResults: Boolean,
@@ -500,6 +373,7 @@ internal fun DiscoverGrid(
     onItemLongPress: (MetaPreview) -> Unit = {},
     filterKey: String = ""
 ) {
+    val context = LocalContext.current
     val restoreFocusRequester = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
     var pendingFocusOnNewItemIndex by remember { mutableStateOf<Int?>(null) }
@@ -520,6 +394,15 @@ internal fun DiscoverGrid(
         focusedItemIndex
     }
     val effectiveShouldRestoreFocusedItem = shouldRestoreFocusedItem || localShouldRestoreFocusedItem
+    // The grid items read these through State: focusedItemIndex changes on every D-pad step, and a
+    // plain Int captured by the item lambda gave the grid a new item lambda each step, which
+    // recomposed every visible tile (24+) instead of none.
+    val restoreTargetState = rememberUpdatedState(
+        if (effectiveShouldRestoreFocusedItem) effectiveFocusedItemIndex else -1
+    )
+    val currentOnItemFocused by rememberUpdatedState(onItemFocused)
+    val currentOnItemClick by rememberUpdatedState(onItemClick)
+    val currentOnItemLongPress by rememberUpdatedState(onItemLongPress)
     val actionType = when {
         pendingCount > 0 -> DiscoverGridAction.ShowMore
         isLoadingMore -> DiscoverGridAction.Loading
@@ -529,14 +412,19 @@ internal fun DiscoverGrid(
     val totalCells = items.size + if (actionType != DiscoverGridAction.None) 1 else 0
     val hasActionCell = actionType != DiscoverGridAction.None
 
+    // Tile shape follows the catalog (Stremio posterShape) or the landscape-poster setting:
+    // portrait 2:3 in six columns (Paper Discover), landscape 16:9 in four, square in six.
     val globalLandscape = com.nuvio.tv.ui.components.LocalLandscapePosterMode.current
-    val adaptiveStyle = remember(posterCardStyle) {
-        val cardWidth = posterCardStyle.width
-        posterCardStyle.copy(
-            width = cardWidth,
-            height = cardWidth * 1.5f
-        )
+    val gridShape = when {
+        globalLandscape -> PosterShape.LANDSCAPE
+        else -> items.firstOrNull()?.posterShape ?: PosterShape.POSTER
     }
+    val tileAspect = when (gridShape) {
+        PosterShape.LANDSCAPE -> FranklinPosterAspect.Landscape
+        PosterShape.SQUARE -> FranklinPosterAspect.Square
+        PosterShape.POSTER -> FranklinPosterAspect.Portrait
+    }
+    val columns = if (gridShape == PosterShape.LANDSCAPE) 4 else 6
 
     LaunchedEffect(effectiveShouldRestoreFocusedItem, effectiveFocusedItemIndex, totalCells) {
         if (!effectiveShouldRestoreFocusedItem) return@LaunchedEffect
@@ -576,12 +464,16 @@ internal fun DiscoverGrid(
 
     // Infinite scroll: auto-load more when the user scrolls near the end.
     val shouldAutoLoad = canLoadMore && !isLoadingMore && items.isNotEmpty()
-    LaunchedEffect(gridState.firstVisibleItemIndex, items.size, shouldAutoLoad) {
+    // Watched with snapshotFlow, not read in composition: reading firstVisibleItemIndex here
+    // recomposed the whole grid on every row scrolled.
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(items.size, shouldAutoLoad) {
         if (!shouldAutoLoad) return@LaunchedEffect
-        val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
-        if (lastVisible >= items.size - 6) {
-            onLoadMore()
-        }
+        val threshold = items.size - 6
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { lastVisible ->
+                if (lastVisible >= threshold) currentOnLoadMore()
+            }
     }
 
     // Per-item FocusRequesters for focusRestorer on the grid.
@@ -601,9 +493,7 @@ internal fun DiscoverGrid(
 
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Adaptive(
-            minSize = if (globalLandscape) posterCardStyle.height else adaptiveStyle.width
-        ),
+        columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize()
             .focusRestorer { focusedItemRequester }
             .dpadVerticalFastScroll(
@@ -654,7 +544,7 @@ internal fun DiscoverGrid(
             ),
         contentPadding = PaddingValues(bottom = NuvioTheme.spacing.xxl),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         itemsIndexed(
             items = items,
@@ -663,27 +553,57 @@ internal fun DiscoverGrid(
         ) { index, item ->
             val itemFocusReq = remember(index) { itemFocusRequesters.getOrPut(index) { FocusRequester() } }
             val focusReq = when {
-                effectiveShouldRestoreFocusedItem && index == effectiveFocusedItemIndex -> restoreFocusRequester
+                index == restoreTargetState.value -> restoreFocusRequester
                 focusResults && index == 0 -> firstItemFocusRequester
                 else -> itemFocusReq
             }
-            GridContentCard(
-                item = item,
-                onClick = { onItemClick(index, item) },
-                onLongPress = { onItemLongPress(item) },
-                posterCardStyle = adaptiveStyle,
-                isWatched = run {
-                    val isSeries = item.apiType.equals("series", ignoreCase = true) || item.apiType.equals("tv", ignoreCase = true)
-                    if (isSeries) item.id in watchedSeriesIds else item.id in watchedMovieIds
-                },
+            val watched = run {
+                val isSeries = item.apiType.equals("series", ignoreCase = true) || item.apiType.equals("tv", ignoreCase = true)
+                if (isSeries) item.id in watchedSeriesIds else item.id in watchedMovieIds
+            }
+            val imageUrl = if (gridShape == PosterShape.LANDSCAPE) {
+                item.landscapePoster ?: item.background ?: item.poster
+            } else {
+                item.poster
+            }
+            FranklinPosterCard(
+                title = item.name,
+                // Paper poster tile: "year · type" under the title, maturity and IMDb chips on top.
+                caption = listOfNotNull(
+                    item.releaseInfo?.takeIf { it.isNotBlank() },
+                    localizedContentType(context, item.apiType).takeIf { it.isNotBlank() }
+                ).joinToString(" · "),
+                tag = item.ageRating?.takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT),
+                rating = item.imdbRating?.takeIf { it > 0f }?.let { String.format(java.util.Locale.ROOT, "%.1f", it) },
+                aspectRatio = tileAspect,
+                onClick = { currentOnItemClick(index, item) },
+                onLongClick = { currentOnItemLongPress(item) },
                 modifier = Modifier
-                    .padding(top = 3.dp)
-                    .width(adaptiveStyle.width),
-                focusRequester = focusReq,
-                onFocused = {
-                    onItemFocused(index)
+                    .focusRequester(focusReq)
+                    .onFocusChanged { if (it.isFocused) currentOnItemFocused(index) },
+                badge = if (watched) {
+                    { DiscoverWatchedBadge() }
+                } else null
+            ) {
+                // Hardware bitmap (no RenderThread texture upload while the grid scrolls) decoded
+                // at tile size (~282x423 px portrait, ~420x236 landscape) instead of the source size.
+                val request = remember(imageUrl, gridShape) {
+                    ImageRequest.Builder(context)
+                        .data(imageUrl)
+                        .apply {
+                            if (gridShape == PosterShape.LANDSCAPE) size(480, 270) else size(300, 450)
+                        }
+                        .precision(Precision.INEXACT)
+                        .allowHardware(true)
+                        .build()
                 }
-            )
+                AsyncImage(
+                    model = request,
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         if (hasActionCell) {
@@ -699,10 +619,7 @@ internal fun DiscoverGrid(
                 }
                 DiscoverActionCard(
                     actionType = actionType,
-                    posterCardStyle = adaptiveStyle,
-                    modifier = Modifier
-                        .padding(top = 3.dp)
-                        .width(adaptiveStyle.width),
+                    aspectRatio = tileAspect,
                     focusRequester = focusReq,
                     onFocused = { onItemFocused(actionIndex) },
                     onClick = {
@@ -733,91 +650,82 @@ private sealed class DiscoverGridAction {
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
+/** "Watched" mark on a Discover tile. */
+@Composable
+private fun DiscoverWatchedBadge() {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .background(FranklinTheme.colors.primary, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = FranklinHugeIcons.Check,
+            contentDescription = null,
+            tint = FranklinTheme.colors.onPrimary,
+            modifier = Modifier.size(12.dp)
+        )
+    }
+}
+
+/** "Load more" / loading tile at the end of the grid, the same size and focus as a poster. */
 @Composable
 private fun DiscoverActionCard(
     actionType: DiscoverGridAction,
-    posterCardStyle: PosterCardStyle,
+    aspectRatio: Float,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
     onFocused: () -> Unit = {},
     onClick: () -> Unit
 ) {
-    val cardShape = RoundedCornerShape(posterCardStyle.cornerRadius)
     val title = when (actionType) {
         DiscoverGridAction.ShowMore -> stringResource(R.string.discover_load_more)
         DiscoverGridAction.LoadMore -> stringResource(R.string.discover_load_more)
         DiscoverGridAction.Loading -> stringResource(R.string.discover_loading)
         DiscoverGridAction.None -> ""
     }
-    val cardDepthStyle = LocalCardDepthStyle.current
-    val globalLandscape = com.nuvio.tv.ui.components.LocalLandscapePosterMode.current
     val endKey = RtlKeyUtils.endDpadKey(
         androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     )
-
-    Column(
-        modifier = modifier.then(if (globalLandscape) Modifier.fillMaxWidth() else Modifier.width(posterCardStyle.width))
+    val colors = FranklinTheme.colors
+    androidx.tv.material3.Surface(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(aspectRatio)
+            .focusProperties { canFocus = actionType != DiscoverGridAction.Loading }
+            .onPreviewKeyEvent { event ->
+                actionType != DiscoverGridAction.None &&
+                    event.nativeKeyEvent.action == AndroidKeyEvent.ACTION_DOWN &&
+                    event.nativeKeyEvent.keyCode == endKey
+            }
+            .onFocusChanged { state -> if (state.isFocused) onFocused() }
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
+        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(FranklinShapes.MediaCard),
+        colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
+            containerColor = colors.surfaceContainer,
+            contentColor = colors.onSurface,
+            focusedContainerColor = colors.surfaceContainerHigh,
+            focusedContentColor = colors.onSurface,
+        ),
+        border = androidx.tv.material3.ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, colors.outline)),
+            focusedBorder = Border(BorderStroke(2.dp, colors.primary)),
+        ),
+        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
     ) {
-        Card(
-            onClick = onClick,
-            modifier = Modifier
-                .then(
-                    if (globalLandscape) Modifier.fillMaxWidth().aspectRatio(com.nuvio.tv.domain.model.PosterShape.LANDSCAPE.aspectRatio())
-                    else Modifier.width(posterCardStyle.width).height(posterCardStyle.height)
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (actionType == DiscoverGridAction.Loading) {
+                LoadingIndicator()
+            } else {
+                Text(
+                    text = title,
+                    style = FranklinTheme.typography.body.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center
                 )
-                .focusProperties { canFocus = actionType != DiscoverGridAction.Loading }
-                .onPreviewKeyEvent { event ->
-                    actionType != DiscoverGridAction.None &&
-                        event.nativeKeyEvent.action == AndroidKeyEvent.ACTION_DOWN &&
-                        event.nativeKeyEvent.keyCode == endKey
-                }
-                .onFocusChanged { state -> if (state.isFocused) onFocused() }
-                .then(
-                    if (focusRequester != null) Modifier.focusRequester(focusRequester)
-                    else Modifier
-                ),
-            shape = CardDefaults.shape(shape = cardShape),
-            colors = CardDefaults.colors(
-                containerColor = NuvioTheme.colors.BackgroundCard,
-                focusedContainerColor = NuvioTheme.colors.FocusBackground
-            ),
-            border = CardDefaults.border(
-                focusedBorder = Border(
-                    border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
-                    shape = cardShape
-                )
-            ),
-            scale = CardDefaults.scale(focusedScale = posterCardStyle.focusedScale)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(cardShape)
-                    .nuvioCardDepth(
-                        shape = cardShape,
-                        surface = CardDepthSurface.POSTERS,
-                        style = cardDepthStyle
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (actionType == DiscoverGridAction.Loading) {
-                    LoadingIndicator()
-                } else {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NuvioTheme.colors.TextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                }
             }
         }
-        // Reserve space for label to match GridContentCard height
-        Spacer(
-            modifier = Modifier
-                .then(if (globalLandscape) Modifier.fillMaxWidth() else Modifier.width(posterCardStyle.width))
-                .padding(top = NuvioTheme.spacing.sm)
-                .height(MaterialTheme.typography.titleMedium.lineHeight.value.dp)
-        )
     }
+
 }

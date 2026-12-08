@@ -26,7 +26,6 @@ object AddFromPhoneServer {
         val languageTag: String,
         val isRtl: Boolean,
         val title: String,
-        val brandName: String,
         val connectedTo: String,
         val heading: String,
         val instructions: String,
@@ -96,7 +95,6 @@ object AddFromPhoneServer {
                     languageTag = languageTag,
                     isRtl = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL,
                     title = resources.getString(R.string.iptv_phone_title),
-                    brandName = resources.getString(R.string.iptv_phone_brand_name),
                     connectedTo = resources.getString(R.string.iptv_phone_connected_to, tvName),
                     heading = resources.getString(R.string.iptv_phone_heading),
                     instructions = resources.getString(R.string.iptv_phone_instructions),
@@ -190,7 +188,6 @@ object AddFromPhoneServer {
     fun start(
         texts: Texts,
         accent: String,
-        logo: () -> ByteArray?,
         onEntry: (Entry) -> String
     ): Handle? {
         val ip = localAddress() ?: return null
@@ -199,7 +196,7 @@ object AddFromPhoneServer {
         Thread {
             while (!server.isClosed) {
                 val client = try { server.accept() } catch (e: Exception) { break }
-                Thread { serve(client, token, texts, accent, logo, onEntry) }.apply { isDaemon = true; start() }
+                Thread { serve(client, token, texts, accent, onEntry) }.apply { isDaemon = true; start() }
             }
         }.apply { isDaemon = true; name = "add-from-phone"; start() }
         return Handle("http://$ip:${server.localPort}/$token", server)
@@ -243,7 +240,6 @@ object AddFromPhoneServer {
         token: String,
         texts: Texts,
         accent: String,
-        logo: () -> ByteArray?,
         onEntry: (Entry) -> String
     ) {
         runCatching {
@@ -275,11 +271,6 @@ object AddFromPhoneServer {
                 when {
                     method == "GET" && path == token ->
                         send("200 OK", "text/html; charset=utf-8", page(token, texts, accent).toByteArray(Charsets.UTF_8))
-                    method == "GET" && path == "$token/logo.png" -> {
-                        val bytes = logo()
-                        if (bytes != null) send("200 OK", "image/png", bytes)
-                        else send("404 Not Found", "text/plain; charset=utf-8", texts.notFound.toByteArray(Charsets.UTF_8))
-                    }
                     // A guide file chosen on the phone, sent as it is (plain XML or .gz).
                     method == "POST" && path == "$token/epgfile" -> {
                         val query = request.split(' ').getOrNull(1).orEmpty().substringAfter('?', "")
@@ -429,7 +420,6 @@ object AddFromPhoneServer {
 body{margin:0;background:#0E0E12;color:#F2F2F5;font-family:-apple-system,Roboto,"Segoe UI",sans-serif}
 main{max-width:480px;margin:0 auto;padding:28px 20px 32px;display:flex;flex-direction:column;gap:20px}
 .top{display:flex;flex-direction:column;align-items:center;gap:14px}
-.logo{width:220px;height:auto}
 .chip{display:flex;align-items:center;gap:8px;background:#17171D;border:1px solid #26262F;border-radius:999px;padding:6px 12px;font-size:13px;color:#C9C9D3}
 .dot{width:8px;height:8px;border-radius:50%;background:#3DDC97}
 h1{margin:0 0 4px;font-size:24px}
@@ -456,7 +446,6 @@ details .field{margin-bottom:16px}
 [hidden]{display:none!important}
 </style></head><body><main>
 <div class="top">
-<img class="logo" src="/${esc(token)}/logo.png" alt="${esc(texts.brandName)}" onerror="this.hidden=true">
 <div class="chip"><span class="dot"></span><span>${esc(texts.connectedTo)}</span></div>
 </div>
 <div><h1>${esc(texts.heading)}</h1><p class="sub">${esc(texts.instructions)}</p></div>

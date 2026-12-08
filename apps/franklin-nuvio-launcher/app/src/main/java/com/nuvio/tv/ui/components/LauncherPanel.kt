@@ -206,8 +206,8 @@ fun LauncherToggleRow(
         description = description,
         onClick = onToggle,
         modifier = modifier,
-        // The same switch as Nuvio's own settings.
-        valueContent = { com.nuvio.tv.ui.screens.settings.SettingsTogglePill(checked = checked, enabled = true) }
+        // The same switch as the launcher's settings.
+        valueContent = { com.jio.franklin.ui.components.FranklinM3eSwitch(checked = checked, inverted = false) }
     )
 }
 

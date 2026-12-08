@@ -48,7 +48,7 @@ internal fun MediaServersSettingsContent(
     val connections = uiState.connections
     val focusModifier = initialFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)) {
         SettingsDetailHeader(
             title = stringResource(R.string.settings_media_servers),
             subtitle = stringResource(R.string.settings_media_servers_subtitle)
@@ -63,18 +63,13 @@ internal fun MediaServersSettingsContent(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(2.dp) // one connected group, like every settings group
                 ) {
                     item(key = "servers_label") { ServerSectionLabel(stringResource(R.string.servers_section_connected)) }
                     if (connections.isEmpty()) {
                         item(key = "servers_empty") {
-                            Text(
-                                text = stringResource(R.string.servers_empty),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = NuvioTheme.colors.TextSecondary,
-                                modifier = Modifier.padding(horizontal = NuvioTheme.spacing.sm)
-                            )
+                            SettingsNote(text = stringResource(R.string.servers_empty))
                         }
                     }
                     items(connections, key = { "server_${it.id}" }) { connection ->
@@ -139,12 +134,7 @@ internal fun ServerSignInRoute(
 
 @Composable
 internal fun ServerSectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = NuvioTheme.colors.TextPrimary,
-        modifier = Modifier.padding(start = NuvioTheme.spacing.sm, top = NuvioTheme.spacing.sm)
-    )
+    SettingsSectionLabel(text = text)
 }
 
 @Composable

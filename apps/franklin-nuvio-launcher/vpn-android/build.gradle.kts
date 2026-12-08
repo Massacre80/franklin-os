@@ -20,7 +20,7 @@ val vpnHasValidNdk = vpnSdkDir != null && File(vpnSdkDir, "ndk/29.0.14206865/sou
 
 android {
     namespace = "com.nuvio.vpn.android"
-    compileSdk = 36
+    compileSdk = 37
     if (vpnHasValidNdk) {
         ndkVersion = "29.0.14206865"
     }

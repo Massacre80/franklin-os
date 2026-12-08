@@ -1043,8 +1043,11 @@ class LiveTvPlaybackController @Inject constructor(
     private val frameRateEstimator = LiveFrameRateEstimator()
     val measuredFps: Float get() = frameRateEstimator.framesPerSecond
     fun frameRateDiagnostics(): String = frameRateEstimator.diagnostics()
+    /** Whether the picture keeps moving after the video moves screens (see [checkPictureKeepsMoving]). */
+    private val pictureCheck = LivePictureCheck()
     private val frameListener = androidx.media3.exoplayer.video.VideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
         frameRateEstimator.onFrame(presentationTimeUs)
+        pictureCheck.onFrame(presentationTimeUs)
     }
 
     /** A new channel: measure its frame rate afresh. */
@@ -1057,6 +1060,26 @@ class LiveTvPlaybackController @Inject constructor(
         set(value) {
             if (field == value) return
             field = value
+            val p = _player ?: return
+            val ch = currentChannel
+            val url = currentUrl
+            val title = _state.value.catchupTitle
+            val providerRef = activeStalkerRef
+            val wasPlaying = p.playWhenReady
+            release()
+            if (ch != null && wasPlaying) play(ch, overrideUrl = url.takeIf { it != ch.url }, catchupTitle = title, stalkerStream = providerRef)
+        }
+
+    /**
+     * Playback settings' decoder priority (DefaultRenderersFactory's extension renderer mode:
+     * 0 device decoders only, 1 app decoders as a fallback, 2 app decoders first). Changing it
+     * rebuilds the player (and carries on with the same channel).
+     */
+    var decoderPriority: Int = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+        set(value) {
+            val mode = value.coerceIn(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF, DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            if (field == mode) return
+            field = mode
             val p = _player ?: return
             val ch = currentChannel
             val url = currentUrl
@@ -2261,7 +2284,8 @@ class LiveTvPlaybackController @Inject constructor(
                 }
             }
         }
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            // The decoder choice from Playback settings, as Nuvio's own player uses it.
+            .setExtensionRendererMode(decoderPriority)
             .setEnableDecoderFallback(true)
             // Asked each time a decoder opens: software only for a channel whose hardware
             // decoder failed (see onPlayerError), hardware as normal everywhere else.
@@ -2430,26 +2454,22 @@ class LiveTvPlaybackController @Inject constructor(
         val key = currentChannel?.key ?: return
         motionJob = scope.launch {
             delay(MOTION_SETTLE_MS)
-            var lastFrames = -1
-            var lastPicture: IntArray? = null
+            var last: LivePictureCheck.Sample? = null
             var still = 0
             repeat(MOTION_CHECKS) {
                 if (currentChannel?.key != key || _player !== p || !p.isPlaying ||
                     p.playbackState != Player.STATE_READY || _state.value.error != null) return@launch
-                // Frames the decoder put on screen, and a tiny copy of what the screen shows.
-                val frames = p.videoDecoderCounters?.let { c -> c.ensureUpdated(); c.renderedOutputBufferCount } ?: -1
-                val picture = LivePictureCheck.sample(p)
-                val noNewFrames = frames >= 0 && lastFrames >= 0 && frames == lastFrames
-                val samePicture = picture != null && lastPicture != null && picture.contentEquals(lastPicture)
-                still = if (noNewFrames || samePicture) still + 1 else 0
+                // Frames the decoder put out and handed to the screen, against the playing
+                // position (no screen read-back: see LivePictureCheck).
+                val now = pictureCheck.sample(p)
+                still = if (last?.let { pictureCheck.still(it, now) } == true) still + 1 else 0
                 if (still >= MOTION_STILL_CHECKS) {
                     Log.w(TAG, "Picture stopped after moving the video; restarting the stream")
                     com.nuvio.tv.livetv.model.LiveTvLoadReport.add("Picture froze after moving ${currentChannel?.name}; restarted")
                     restartOnNewScreen(p)
                     return@launch
                 }
-                lastFrames = frames
-                lastPicture = picture
+                last = now
                 delay(MOTION_INTERVAL_MS)
             }
         }

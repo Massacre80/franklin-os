@@ -7,7 +7,6 @@ import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.domain.model.AppFont
 import com.nuvio.tv.domain.model.AppTheme
 import com.nuvio.tv.domain.model.CustomThemeColors
-import com.nuvio.tv.domain.model.SettingsUiStyle
 import com.nuvio.tv.domain.model.ThemeSelection
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -33,7 +32,6 @@ class ThemeDataStore @Inject constructor(
     private val fontKey = stringPreferencesKey("selected_font")
     private val amoledModeKey = booleanPreferencesKey("amoled_mode")
     private val amoledSurfacesModeKey = booleanPreferencesKey("amoled_surfaces_mode")
-    private val settingsUiStyleKey = stringPreferencesKey("settings_ui_style")
 
     val themeSelection: Flow<ThemeSelection> = profileManager.activeProfileId.flatMapLatest { pid ->
         factory.get(pid, FEATURE).data.map { prefs ->
@@ -64,17 +62,6 @@ class ThemeDataStore @Inject constructor(
     val amoledSurfacesMode: Flow<Boolean> = profileManager.activeProfileId.flatMapLatest { pid ->
         factory.get(pid, FEATURE).data.map { prefs ->
             prefs[amoledSurfacesModeKey] ?: false
-        }
-    }
-
-    val settingsUiStyle: Flow<SettingsUiStyle> = profileManager.activeProfileId.flatMapLatest { pid ->
-        factory.get(pid, FEATURE).data.map { prefs ->
-            val styleName = prefs[settingsUiStyleKey] ?: SettingsUiStyle.CLASSIC.name
-            try {
-                SettingsUiStyle.valueOf(styleName)
-            } catch (e: IllegalArgumentException) {
-                SettingsUiStyle.CLASSIC
-            }
         }
     }
 
@@ -109,12 +96,6 @@ class ThemeDataStore @Inject constructor(
     suspend fun setAmoledSurfacesMode(enabled: Boolean) {
         store().edit { prefs ->
             prefs[amoledSurfacesModeKey] = enabled
-        }
-    }
-
-    suspend fun setSettingsUiStyle(style: SettingsUiStyle) {
-        store().edit { prefs ->
-            prefs[settingsUiStyleKey] = style.name
         }
     }
 

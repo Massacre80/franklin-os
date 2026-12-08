@@ -151,7 +151,7 @@ internal fun CalendarMonthView(
             .fillMaxSize()
             .dpadRepeatThrottle()
             .restoreFocus(focusMemory) { cellRequesters[currentSelectedDate] }
-            .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = NuvioTheme.spacing.xl),
+            .padding(start = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, end = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, bottom = NuvioTheme.spacing.xl),
         horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xl)
     ) {
         Column(

@@ -173,8 +173,6 @@ class LiveTvPreferences @Inject internal constructor(
         val sideMenuOrder = stringPreferencesKey("side_menu_order")
         val sideMenuHidden = stringPreferencesKey("side_menu_hidden")
         val calendarInMenu = booleanPreferencesKey("calendar_in_menu")
-        val sideMenuLine = booleanPreferencesKey("side_menu_line")
-        val sideMenuFit = booleanPreferencesKey("side_menu_fit")
         val calendarUpcomingRow = booleanPreferencesKey("calendar_upcoming_row")
         val calendarNewEpisodeCards = booleanPreferencesKey("calendar_new_episode_cards")
         val calendarHideSpoilers = booleanPreferencesKey("calendar_hide_spoilers")
@@ -347,12 +345,12 @@ class LiveTvPreferences @Inject internal constructor(
 
     /**
      * The Menu & Features choices (Settings → Menu & Features), kept per profile: which pages are
-     * on, their order, the page the app opens on, and how the menu looks. The first profile keeps
+     * on, their order, and the page the app opens on. The first profile keeps
      * the original keys; the others use "<key>_p<id>". Sports on/off is [Keys.sportsInSidebar].
      */
     private val menuBoolKeys: List<Preferences.Key<Boolean>> = listOf(
         Keys.showInSidebar, Keys.onDemandEnabled, Keys.onDemandInSidebar, Keys.recordingsInSidebar,
-        Keys.calendarInMenu, Keys.sideMenuLine, Keys.sideMenuFit
+        Keys.calendarInMenu
     )
     private val menuStringKeys: List<Preferences.Key<String>> = listOf(
         Keys.sideMenuOrder, Keys.openOn, Keys.sideMenuHidden
@@ -515,15 +513,13 @@ class LiveTvPreferences @Inject internal constructor(
             if (v.isNotEmpty()) p[own(k, to)] = v else p.remove(own(k, to))
         }
         // The whole Menu & Features setup goes too: which pages are on, their order, the page
-        // the app opens on, how the menu looks, and Sports on/off.
+        // the app opens on, and Sports on/off.
         val menuSrc = buildSettings(withMyMenu(before, from))
         p[own(Keys.showInSidebar, to)] = menuSrc.showInSidebar
         p[own(Keys.onDemandEnabled, to)] = menuSrc.onDemandEnabled
         p[own(Keys.onDemandInSidebar, to)] = menuSrc.onDemandInSidebar
         p[own(Keys.recordingsInSidebar, to)] = menuSrc.recordingsInSidebar
         p[own(Keys.calendarInMenu, to)] = menuSrc.calendarInMenu
-        p[own(Keys.sideMenuLine, to)] = menuSrc.sideMenuLine
-        p[own(Keys.sideMenuFit, to)] = menuSrc.sideMenuFit
         p[own(Keys.sideMenuOrder, to)] = menuSrc.sideMenuOrder
         p[own(Keys.openOn, to)] = menuSrc.openOn
         p[own(Keys.sideMenuHidden, to)] = menuSrc.sideMenuHidden
@@ -829,8 +825,6 @@ class LiveTvPreferences @Inject internal constructor(
             sideMenuOrder = p[Keys.sideMenuOrder] ?: d.sideMenuOrder,
             sideMenuHidden = p[Keys.sideMenuHidden] ?: d.sideMenuHidden,
             calendarInMenu = p[Keys.calendarInMenu] ?: d.calendarInMenu,
-            sideMenuLine = p[Keys.sideMenuLine] ?: d.sideMenuLine,
-            sideMenuFit = p[Keys.sideMenuFit] ?: d.sideMenuFit,
             calendarUpcomingRow = p[Keys.calendarUpcomingRow] ?: d.calendarUpcomingRow,
             calendarNewEpisodeCards = p[Keys.calendarNewEpisodeCards] ?: d.calendarNewEpisodeCards,
             calendarHideSpoilers = p[Keys.calendarHideSpoilers] ?: d.calendarHideSpoilers,
@@ -1223,8 +1217,6 @@ class LiveTvPreferences @Inject internal constructor(
         putMenuString(Keys.sideMenuOrder, s.sideMenuOrder, seenMenu.sideMenuOrder)
         putMenuString(Keys.sideMenuHidden, s.sideMenuHidden, seenMenu.sideMenuHidden)
         putMenuBool(Keys.calendarInMenu, s.calendarInMenu, seenMenu.calendarInMenu)
-        putMenuBool(Keys.sideMenuLine, s.sideMenuLine, seenMenu.sideMenuLine)
-        putMenuBool(Keys.sideMenuFit, s.sideMenuFit, seenMenu.sideMenuFit)
         p[Keys.calendarUpcomingRow] = s.calendarUpcomingRow
         p[Keys.calendarNewEpisodeCards] = s.calendarNewEpisodeCards
         p[Keys.calendarHideSpoilers] = s.calendarHideSpoilers

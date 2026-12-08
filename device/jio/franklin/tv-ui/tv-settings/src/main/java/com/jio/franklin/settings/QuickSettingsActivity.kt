@@ -1,539 +1,406 @@
 package com.jio.franklin.settings
 
+import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Bundle
-import android.os.PowerManager
-import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Icon
-import androidx.tv.material3.LocalContentColor
-import androidx.tv.material3.Surface
-import androidx.tv.material3.Text
-import com.jio.franklin.ui.components.FranklinButtonGroup
-import com.jio.franklin.ui.components.FranklinConnectedButton
-import com.jio.franklin.ui.components.FranklinDialogOverlay
-import com.jio.franklin.ui.components.FranklinSection
-import com.jio.franklin.ui.components.FranklinSettingRow
-import com.jio.franklin.ui.components.FranklinSlider
-import com.jio.franklin.ui.components.tvPointerClick
-import com.jio.franklin.ui.icons.FranklinIcons
-import com.jio.franklin.ui.theme.FranklinShapes
-import com.jio.franklin.ui.theme.FranklinTheme
+import com.jio.franklin.ui.bluetooth.FranklinBluetoothController
 import com.jio.franklin.ui.theme.FranklinTvTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-private val SheetShape = RoundedCornerShape(26.dp)
-private val BadgeShape = RoundedCornerShape(8.dp)
-private val TileShape = RoundedCornerShape(16.dp)
-private val TogglePillShape = RoundedCornerShape(14.dp)
+/** Deep link the launcher answers with its own settings screen. */
+private const val LAUNCHER_SETTINGS_URI = "nuvio://settings"
+
+/** How long a Wi-Fi scan or connection may take before the sheet stops showing progress. */
+private const val WIFI_SCAN_TIMEOUT_MS = 12_000L
+private const val WIFI_CONNECT_TIMEOUT_MS = 20_000L
 
 @Immutable
-private data class QuickSettingsUiState(
-    val wifiSsid: String = "Wi-Fi",
-    val wifiBand: String = "—",
-    val displayBadge: String = "1080p",
-    val audioSummary: String = "Display & Audio",
-    val cecEnabled: Boolean = true,
-    val soundsEnabled: Boolean = true,
-    val volumePercent: Int = 50,
+internal data class QuickSettingsUiState(
+    /** False until the first telemetry read finishes. */
+    val loaded: Boolean = false,
+    val network: NetworkSnapshot = NetworkSnapshot(),
+    val display: DisplaySnapshot = DisplaySnapshot(),
+    val isScanningWifi: Boolean = false,
+    /** SSID a connection was started to from the sheet, until it connects, fails or times out. */
+    val connectingSsid: String? = null,
+    val wifiError: String? = null,
+    /** The current home app, when it answers [LAUNCHER_SETTINGS_URI]; null hides that option. */
+    val launcherSettingsPackage: String? = null,
+    val accessibility: AccessibilitySnapshot = AccessibilitySnapshot(),
+    /** Screensavers are on and one is chosen, so "Start screensaver" can show it. */
+    val screensaverAvailable: Boolean = false,
+    /** The running lullaby (sleep timer that fades the volume out), or null when it is off. */
+    val lullaby: Lullaby.Running? = null,
 )
 
+/** Places outside the sheet that it can open. Opening one closes the sheet. */
+enum class QuickSettingsDestination {
+    NetworkSettings,
+    RemotesSettings,
+    PairAccessory,
+    AccessibilitySettings,
+    LauncherSettings,
+    AllSettings,
+}
+
+/** Everything the sheet can do; implemented by [QuickSettingsActivity]. */
+internal interface QuickSettingsActions {
+    fun setVolume(percent: Int)
+    fun setMuted(muted: Boolean)
+    fun setWifiEnabled(enabled: Boolean)
+    fun scanWifi()
+    fun connectSavedWifi(ssid: String, networkId: Int)
+    fun connectOpenWifi(ssid: String)
+    /** A secured network that is not saved: its password is entered in TV Settings. */
+    fun joinSecuredWifi(ssid: String)
+    fun turnOnBluetooth()
+    fun connectBluetoothDevice(address: String)
+    fun selectDisplayMode(modeId: Int)
+    fun selectMatchFrameRate(mode: Int)
+    fun selectHdrConversion(mode: Int)
+    fun selectSurround(mode: Int)
+    fun setHdmiCecEnabled(enabled: Boolean)
+    fun setUiSoundsEnabled(enabled: Boolean)
+    fun setCaptionsEnabled(enabled: Boolean)
+    fun setHighContrastText(enabled: Boolean)
+    fun selectFontScale(scale: Float)
+    /** Moves the lullaby to its next step (Off, 30 min, 1 h, 1 h 30, 2 h, Off). */
+    fun cycleLullaby()
+    fun startScreensaver()
+    fun open(destination: QuickSettingsDestination)
+    fun sleep()
+    fun restart()
+    fun dismiss()
+}
+
 /**
- * M3E Monochrome Graphite right-docked Quick Settings side sheet.
- * - Zero main-thread I/O: telemetry loads asynchronously on Dispatchers.IO and refreshes onResume.
- * - Direct deep-links to Network, Remotes, Display & Sound, and All Settings.
- * - Official Compose for TV focusGroup + focusRestorer + initial FocusRequester + safe Restart confirmation.
+ * Right-docked Quick Settings sheet over any app. The status grid opens pages inside the sheet
+ * (Network, Remotes & Bluetooth, Display & sound, Accessibility); cells marked as leaving the
+ * sheet open TV Settings or the home app's own settings. System reads and writes run on
+ * Dispatchers.IO.
  */
-class QuickSettingsActivity : ComponentActivity() {
+class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
 
     private val uiState = MutableStateFlow(QuickSettingsUiState())
+    private lateinit var bluetoothController: FranklinBluetoothController
+    private var wifiReceiverRegistered = false
+    private var scanTimeoutJob: Job? = null
+    private var connectTimeoutJob: Job? = null
+
+    private val wifiReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            if (intent?.action == WifiManager.SCAN_RESULTS_AVAILABLE_ACTION) {
+                scanTimeoutJob?.cancel()
+                uiState.update { it.copy(isScanningWifi = false) }
+            }
+            refreshNetworkAsync()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        refreshTelemetryAsync()
+
+        bluetoothController = FranklinBluetoothController(context = this)
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+            bluetoothController.start(autoScan = false)
+        }
 
         setContent {
             FranklinTvTheme {
                 val state by uiState.collectAsStateWithLifecycle()
-
-                QuickSettingsSideSheet(
-                    state = state,
-                    onToggleCec = {
-                        val next = !uiState.value.cecEnabled
-                        uiState.update { it.copy(cecEnabled = next) }
-                        lifecycleScope.launch(Dispatchers.IO) {
-                            runCatching {
-                                Settings.Global.putInt(contentResolver, "hdmi_control_enabled", if (next) 1 else 0)
-                            }
-                        }
-                    },
-                    onToggleSounds = {
-                        val next = !uiState.value.soundsEnabled
-                        uiState.update { it.copy(soundsEnabled = next) }
-                        lifecycleScope.launch(Dispatchers.IO) {
-                            runCatching {
-                                Settings.System.putInt(contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, if (next) 1 else 0)
-                            }
-                        }
-                    },
-                    onSetVolume = { pct ->
-                        val applied = SystemTelemetry.setMediaVolumePercent(this, pct)
-                        uiState.update { it.copy(volumePercent = applied) }
-                    },
-                    onOpenWifiSettings = { openSettingsAction(Settings.ACTION_WIFI_SETTINGS) },
-                    onOpenRemotesSettings = { openSettingsAction(Settings.ACTION_BLUETOOTH_SETTINGS) },
-                    onOpenDisplaySettings = { openSettingsAction(Settings.ACTION_DISPLAY_SETTINGS) },
-                    onOpenAllSettings = { openSettingsAction(Settings.ACTION_SETTINGS) },
-                    onSleep = {
-                        runCatching {
-                            val pm = getSystemService(PowerManager::class.java)
-                            PowerManager::class.java.getMethod(
-                                "goToSleep",
-                                Long::class.javaPrimitiveType,
-                            ).invoke(pm, SystemClock.uptimeMillis())
-                        }
-                        finish()
-                    },
-                    onRestart = {
-                        SystemTelemetry.requestReboot(this, null)
-                        finish()
-                    },
-                    onDismiss = { finish() },
-                )
+                val bluetooth by bluetoothController.state.collectAsStateWithLifecycle()
+                QuickSettingsSheet(state = state, bluetooth = bluetooth, actions = this)
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onStart() {
+        super.onStart()
+        registerReceiver(
+            wifiReceiver,
+            IntentFilter().apply {
+                addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+                addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+                addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+            },
+            Context.RECEIVER_EXPORTED,
+        )
+        wifiReceiverRegistered = true
         refreshTelemetryAsync()
     }
 
-    private fun openSettingsAction(action: String) {
-        startActivity(Intent(this, TvSettingsActivity::class.java).apply { this.action = action })
-        finish()
+    override fun onStop() {
+        if (wifiReceiverRegistered) {
+            unregisterReceiver(wifiReceiver)
+            wifiReceiverRegistered = false
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        bluetoothController.destroy()
+        super.onDestroy()
     }
 
     private fun refreshTelemetryAsync() {
         lifecycleScope.launch(Dispatchers.IO) {
             val net = SystemTelemetry.readNetwork(this@QuickSettingsActivity)
             val disp = SystemTelemetry.readDisplay(this@QuickSettingsActivity, display)
-            uiState.value = QuickSettingsUiState(
-                wifiSsid = net.connectedWifi?.ssid ?: net.transportLabel,
-                wifiBand = net.connectedWifi?.band ?: if (net.wifiEnabled) "ON" else "OFF",
-                displayBadge = disp.currentModeLabel.ifBlank { "1080p" },
-                audioSummary = "${SystemTelemetry.surroundLabel(disp.surroundMode)} · ${disp.currentModeLabel}",
-                cecEnabled = disp.cecEnabled,
-                soundsEnabled = disp.systemSoundsEnabled,
-                volumePercent = disp.mediaVolumePercent,
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickSettingsSideSheet(
-    state: QuickSettingsUiState,
-    onToggleCec: () -> Unit,
-    onToggleSounds: () -> Unit,
-    onSetVolume: (Int) -> Unit,
-    onOpenWifiSettings: () -> Unit,
-    onOpenRemotesSettings: () -> Unit,
-    onOpenDisplaySettings: () -> Unit,
-    onOpenAllSettings: () -> Unit,
-    onSleep: () -> Unit,
-    onRestart: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = FranklinTheme.colors
-    val scope = rememberCoroutineScope()
-    val firstFocus = remember { FocusRequester() }
-    var visible by remember { mutableStateOf(false) }
-    var showRestartConfirm by remember { mutableStateOf(false) }
-    var clockText by remember { mutableStateOf(formatTime()) }
-
-    fun dismissSmoothly() {
-        if (!visible) return
-        visible = false
-        scope.launch {
-            delay(170L)
-            onDismiss()
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        visible = true
-        while (true) {
-            clockText = formatTime()
-            delay(15_000L)
-        }
-    }
-
-    BackHandler {
-        if (showRestartConfirm) {
-            showRestartConfirm = false
-        } else {
-            dismissSmoothly()
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Clean dimmed backdrop (zero distracting left-side text over running apps/video)
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x9908090C))
-                    .pointerInput(Unit) { detectTapGestures(onTap = { dismissSmoothly() }) },
-            )
-        }
-
-        // Right-docked floating M3E Graphite Side Sheet (deep #0E0F12 surface so all M3E containers & sliders pop cleanly)
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(tween(160)) + slideInHorizontally(tween(220)) { it / 3 },
-            exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 3 },
-            modifier = Modifier.align(Alignment.CenterEnd),
-        ) {
-            LaunchedEffect(Unit) {
-                runCatching { firstFocus.requestFocus() }
-            }
-            Column(
-                modifier = Modifier
-                    .padding(18.dp)
-                    .width(376.dp)
-                    .fillMaxHeight()
-                    .clip(SheetShape)
-                    .background(colors.surface)
-                    .border(1.dp, colors.outlineStrong, SheetShape)
-                    .pointerInput(Unit) { detectTapGestures { /* consume clicks inside sheet */ } }
-                    .focusGroup()
-                    .focusRestorer()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Header: Quick Settings | [1080p 60Hz] [03:58]
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Quick Settings",
-                            style = FranklinTheme.typography.screenTitle.copy(fontSize = 20.sp),
-                            color = colors.onSurface,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(BadgeShape)
-                                    .background(colors.surfaceContainer)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                            ) {
-                                Text(
-                                    text = state.displayBadge,
-                                    style = FranklinTheme.typography.monoTag,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                text = clockText,
-                                style = FranklinTheme.typography.monoValue,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    // 2x2 Quick Tile Grid (tight M3E cluster)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusGroup()
-                            .focusRestorer(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            QuickSquareTile(
-                                title = state.wifiSsid,
-                                badge = state.wifiBand,
-                                icon = FranklinIcons.Wifi,
-                                onClick = onOpenWifiSettings,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .focusRequester(firstFocus),
-                            )
-                            QuickSquareTile(
-                                title = "Remotes",
-                                badge = "BLE",
-                                icon = FranklinIcons.Bluetooth,
-                                onClick = onOpenRemotesSettings,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            QuickTogglePill(
-                                label = "HDMI-CEC",
-                                active = state.cecEnabled,
-                                onClick = onToggleCec,
-                                modifier = Modifier.weight(1f),
-                            )
-                            QuickTogglePill(
-                                label = "UI Sounds",
-                                active = state.soundsEnabled,
-                                onClick = onToggleSounds,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-
-                    // Pill-Fill Volume Slider
-                    FranklinSlider(
-                        label = "Volume",
-                        value = state.volumePercent / 100f,
-                        valueLabel = "${state.volumePercent}%",
-                        leadingIcon = FranklinIcons.Speaker,
-                        pillStyle = true,
-                        onValueChange = { frac -> onSetVolume((frac * 100f).toInt()) },
-                    )
-
-                    // Grouped Navigation Rows
-                    FranklinSection(title = "") {
-                        FranklinSettingRow(
-                            title = "Display & Sound",
-                            subtitle = state.audioSummary,
-                            leadingIcon = FranklinIcons.Tv,
-                            position = FranklinShapes.GroupPosition.First,
-                            onClick = onOpenDisplaySettings,
-                        )
-                        FranklinSettingRow(
-                            title = "All Settings",
-                            leadingIcon = FranklinIcons.Settings,
-                            position = FranklinShapes.GroupPosition.Last,
-                            onClick = onOpenAllSettings,
-                        )
-                    }
-                }
-
-                // Bottom Connected Pair: Sleep | Restart
-                FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
-                    FranklinConnectedButton(
-                        text = "Sleep",
-                        leadingIcon = FranklinIcons.Power,
-                        position = FranklinShapes.GroupPosition.First,
-                        onClick = onSleep,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FranklinConnectedButton(
-                        text = "Restart",
-                        leadingIcon = FranklinIcons.Refresh,
-                        position = FranklinShapes.GroupPosition.Last,
-                        onClick = { showRestartConfirm = true },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+            val launcherPackage = resolveLauncherSettingsPackage()
+            val accessibility = SystemTelemetry.readAccessibility(this@QuickSettingsActivity)
+            val screensaver = SystemPower.screensaverAvailable(this@QuickSettingsActivity)
+            val lullaby = Lullaby.read(this@QuickSettingsActivity)
+            uiState.update {
+                it.copy(
+                    loaded = true,
+                    network = net,
+                    display = disp,
+                    launcherSettingsPackage = launcherPackage,
+                    accessibility = accessibility,
+                    screensaverAvailable = screensaver,
+                    lullaby = lullaby,
+                ).settleConnection()
             }
         }
+    }
 
-        if (showRestartConfirm) {
-            FranklinDialogOverlay(
-                title = "Restart device?",
-                body = "Your JioSTB will reboot and return to the home screen.",
-                primaryLabel = "Restart",
-                onPrimary = {
-                    showRestartConfirm = false
-                    onRestart()
-                },
-                secondaryLabel = "Cancel",
-                onSecondary = { showRestartConfirm = false },
-                destructive = true,
-            )
+    private fun refreshNetworkAsync() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val net = SystemTelemetry.readNetwork(this@QuickSettingsActivity)
+            uiState.update { it.copy(network = net).settleConnection() }
         }
     }
-}
 
-@Composable
-private fun QuickSquareTile(
-    title: String,
-    badge: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = FranklinTheme.colors
+    private fun refreshDisplayAsync() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val disp = SystemTelemetry.readDisplay(this@QuickSettingsActivity, display)
+            uiState.update { it.copy(display = disp) }
+        }
+    }
 
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .height(74.dp)
-            .tvPointerClick(onClick = onClick),
-        shape = ClickableSurfaceDefaults.shape(TileShape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = colors.surfaceContainerHigh,
-            contentColor = colors.onSurface,
-            focusedContainerColor = colors.primary,
-            focusedContentColor = colors.onPrimary,
-            pressedContainerColor = colors.primary,
-            pressedContentColor = colors.onPrimary,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(BorderStroke(1.dp, colors.primary), shape = TileShape),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = badge,
-                    style = FranklinTheme.typography.monoTag,
-                    color = LocalContentColor.current.copy(alpha = 0.72f),
-                    maxLines = 1,
-                )
+    /** A pending connection is finished once the network it was for is the connected one. */
+    private fun QuickSettingsUiState.settleConnection(): QuickSettingsUiState {
+        val pending = connectingSsid ?: return this
+        if (network.connectedWifi?.ssid != pending) return this
+        connectTimeoutJob?.cancel()
+        return copy(connectingSsid = null, wifiError = null)
+    }
+
+    /**
+     * The package of the current home app if it handles [LAUNCHER_SETTINGS_URI]. When no home
+     * app is chosen the resolver activity answers HOME, and it does not handle the link either.
+     */
+    private fun resolveLauncherSettingsPackage(): String? {
+        val home = SystemTelemetry.homePackage(this) ?: return null
+        val handled = packageManager.resolveActivity(launcherSettingsIntent(home), 0) != null
+        return home.takeIf { handled }
+    }
+
+    private fun launcherSettingsIntent(homePackage: String): Intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(LAUNCHER_SETTINGS_URI))
+            .setPackage(homePackage)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    // region QuickSettingsActions
+
+    override fun setVolume(percent: Int) {
+        val applied = SystemTelemetry.setMediaVolumePercent(this, percent)
+        // Changing the level unmutes, as the remote's volume keys do.
+        val wasMuted = uiState.value.display.mediaMuted
+        val muted = if (wasMuted && applied > 0) SystemTelemetry.setMediaMuted(this, false) else wasMuted
+        uiState.update { it.copy(display = it.display.copy(mediaVolumePercent = applied, mediaMuted = muted)) }
+    }
+
+    override fun setMuted(muted: Boolean) {
+        val now = SystemTelemetry.setMediaMuted(this, muted)
+        uiState.update { it.copy(display = it.display.copy(mediaMuted = now)) }
+    }
+
+    override fun setWifiEnabled(enabled: Boolean) {
+        uiState.update {
+            it.copy(network = it.network.copy(wifiEnabled = enabled), wifiError = null, connectingSsid = null)
+        }
+        // Turning Wi-Fi on makes the platform scan by itself; show it until results arrive.
+        if (enabled) showScanProgress()
+        lifecycleScope.launch(Dispatchers.IO) { SystemTelemetry.setWifiEnabled(this@QuickSettingsActivity, enabled) }
+    }
+
+    override fun scanWifi() {
+        if (!uiState.value.network.wifiEnabled) return
+        showScanProgress()
+        lifecycleScope.launch(Dispatchers.IO) { SystemTelemetry.triggerWifiScan(this@QuickSettingsActivity) }
+    }
+
+    private fun showScanProgress() {
+        uiState.update { it.copy(isScanningWifi = true) }
+        scanTimeoutJob?.cancel()
+        scanTimeoutJob = lifecycleScope.launch {
+            delay(WIFI_SCAN_TIMEOUT_MS)
+            uiState.update { it.copy(isScanningWifi = false) }
+        }
+    }
+
+    override fun connectSavedWifi(ssid: String, networkId: Int) {
+        startConnecting(ssid) { onFailure ->
+            SystemTelemetry.connectSavedWifi(this, networkId, onActionFailure = onFailure)
+        }
+    }
+
+    override fun connectOpenWifi(ssid: String) {
+        startConnecting(ssid) { onFailure ->
+            SystemTelemetry.connectWifi(this, ssid, passphrase = null, secured = false, onActionFailure = onFailure)
+        }
+    }
+
+    private fun startConnecting(ssid: String, connect: (onFailure: (String) -> Unit) -> Boolean) {
+        uiState.update { it.copy(connectingSsid = ssid, wifiError = null) }
+        val fail = {
+            uiState.update {
+                if (it.connectingSsid == ssid) it.copy(connectingSsid = null, wifiError = "Couldn't connect to $ssid") else it
             }
-            Text(
-                text = title,
-                style = FranklinTheme.typography.rowTitle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        }
+        connectTimeoutJob?.cancel()
+        connectTimeoutJob = lifecycleScope.launch {
+            delay(WIFI_CONNECT_TIMEOUT_MS)
+            fail()
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val started = connect { _ -> fail() }
+            if (!started) fail()
         }
     }
-}
 
-@Composable
-private fun QuickTogglePill(
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = FranklinTheme.colors
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .height(44.dp)
-            .tvPointerClick(onClick = onClick),
-        shape = ClickableSurfaceDefaults.shape(TogglePillShape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (active) colors.surfaceContainerHigh else colors.surfaceContainer,
-            contentColor = if (active) colors.onSurface else colors.onSurfaceVariant,
-            focusedContainerColor = colors.primary,
-            focusedContentColor = colors.onPrimary,
-            pressedContainerColor = colors.primary,
-            pressedContentColor = colors.onPrimary,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = FranklinTheme.typography.body,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = if (active) "ON" else "OFF",
-                style = FranklinTheme.typography.monoTag,
-                color = LocalContentColor.current.copy(alpha = if (active) 0.78f else 0.56f),
-                maxLines = 1,
-            )
-        }
+    override fun joinSecuredWifi(ssid: String) {
+        startActivity(
+            Intent(this, TvSettingsActivity::class.java)
+                .setAction(Settings.ACTION_WIFI_SETTINGS)
+                .putExtra(TvSettingsActivity.EXTRA_JOIN_WIFI_SSID, ssid),
+        )
+        finish()
     }
-}
 
-private fun formatTime(): String = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+    override fun turnOnBluetooth() {
+        bluetoothController.setBluetoothEnabled(true)
+    }
+
+    override fun connectBluetoothDevice(address: String) {
+        bluetoothController.connectBondedDevice(address)
+    }
+
+    override fun selectDisplayMode(modeId: Int) {
+        val option = uiState.value.display.supportedModes.firstOrNull { it.modeId == modeId } ?: return
+        uiState.update { it.copy(display = it.display.copy(currentModeId = modeId, currentModeLabel = option.label)) }
+        SystemTelemetry.applyDisplayMode(this, modeId)
+        refreshDisplayAsync()
+    }
+
+    override fun selectMatchFrameRate(mode: Int) = writeDisplaySetting({ copy(matchFrameRateMode = mode) }) {
+        SystemTelemetry.setMatchFrameRateMode(this, mode)
+    }
+
+    override fun selectHdrConversion(mode: Int) = writeDisplaySetting({ copy(hdrConversionMode = mode) }) {
+        SystemTelemetry.setHdrConversionMode(this, mode)
+    }
+
+    override fun selectSurround(mode: Int) = writeDisplaySetting({ copy(surroundMode = mode) }) {
+        SystemTelemetry.setSurroundSoundMode(this, mode)
+    }
+
+    override fun setHdmiCecEnabled(enabled: Boolean) = writeDisplaySetting({ copy(cecEnabled = enabled) }) {
+        SystemTelemetry.setHdmiCecEnabled(this, enabled)
+    }
+
+    override fun setUiSoundsEnabled(enabled: Boolean) = writeDisplaySetting({ copy(systemSoundsEnabled = enabled) }) {
+        SystemTelemetry.setSystemSoundsEnabled(this, enabled)
+    }
+
+    override fun setCaptionsEnabled(enabled: Boolean) = writeAccessibility({ copy(captionsEnabled = enabled) }) {
+        SystemTelemetry.setCaptionsEnabled(this, enabled)
+    }
+
+    override fun setHighContrastText(enabled: Boolean) = writeAccessibility({ copy(highContrastText = enabled) }) {
+        SystemTelemetry.setHighContrastText(this, enabled)
+    }
+
+    override fun selectFontScale(scale: Float) = writeAccessibility({ copy(fontScale = scale) }) {
+        SystemTelemetry.setFontScale(this, scale)
+    }
+
+    private fun writeAccessibility(change: AccessibilitySnapshot.() -> AccessibilitySnapshot, write: () -> Unit) {
+        uiState.update { it.copy(accessibility = it.accessibility.change()) }
+        lifecycleScope.launch(Dispatchers.IO) { write() }
+    }
+
+    override fun cycleLullaby() {
+        val next = Lullaby.nextStep(uiState.value.lullaby?.minutes ?: 0)
+        val running = Lullaby.set(this, next)
+        uiState.update { it.copy(lullaby = running) }
+    }
+
+    override fun startScreensaver() {
+        if (SystemPower.startScreensaver(this)) finish()
+    }
+
+    /** Shows [change] at once and writes the setting on Dispatchers.IO. */
+    private fun writeDisplaySetting(change: DisplaySnapshot.() -> DisplaySnapshot, write: () -> Unit) {
+        uiState.update { it.copy(display = it.display.change()) }
+        lifecycleScope.launch(Dispatchers.IO) { write() }
+    }
+
+    override fun open(destination: QuickSettingsDestination) {
+        val intent = when (destination) {
+            QuickSettingsDestination.NetworkSettings -> settingsIntent(Settings.ACTION_WIFI_SETTINGS)
+            QuickSettingsDestination.RemotesSettings -> settingsIntent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            QuickSettingsDestination.PairAccessory -> settingsIntent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                .putExtra(TvSettingsActivity.EXTRA_START_PAIRING, true)
+            QuickSettingsDestination.AccessibilitySettings -> settingsIntent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            QuickSettingsDestination.AllSettings -> settingsIntent(Settings.ACTION_SETTINGS)
+            QuickSettingsDestination.LauncherSettings ->
+                launcherSettingsIntent(uiState.value.launcherSettingsPackage ?: return)
+        }
+        runCatching { startActivity(intent) }
+        finish()
+    }
+
+    private fun settingsIntent(action: String): Intent =
+        Intent(this, TvSettingsActivity::class.java).setAction(action)
+
+    override fun sleep() {
+        // A lullaby belongs to this viewing: sleeping now ends it (and undoes any fade).
+        Lullaby.cancel(this, restoreVolume = true)
+        SystemPower.goToSleep(this)
+        finish()
+    }
+
+    override fun restart() {
+        Lullaby.cancel(this, restoreVolume = true)
+        SystemTelemetry.requestReboot(this, null)
+        finish()
+    }
+
+    override fun dismiss() {
+        finish()
+    }
+
+    // endregion
+}

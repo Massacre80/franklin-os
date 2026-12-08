@@ -17,14 +17,13 @@ object DebridFormatterWebPage {
             } else base
         }
         fun s(id: Int, fallback: String): String = context?.getString(id) ?: fallback
-        val appName = context?.getString(R.string.app_name) ?: "NuvioTV"
         return """
 <!DOCTYPE html>
 <html ${WebPageDirection.htmlAttributes(rawContext)}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<title>$appName - ${s(R.string.web_debrid_title, "Direct Debrid Settings").html()}</title>
+<title>${s(R.string.web_debrid_title, "Direct Debrid Settings").html()}</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
   * {
@@ -51,13 +50,6 @@ object DebridFormatterWebPage {
     padding: 3rem 0 2.5rem;
     border-bottom: 1px solid rgba(255, 255, 255, 0.05);
     margin-bottom: 2.5rem;
-  }
-  .header-logo {
-    height: 40px;
-    width: auto;
-    margin-bottom: 0.5rem;
-    filter: brightness(0) invert(1);
-    opacity: 0.9;
   }
   .header p {
     font-size: 0.875rem;
@@ -266,7 +258,6 @@ object DebridFormatterWebPage {
   @media (max-width: 480px) {
     .page { padding: 0 1rem 5rem; }
     .header { padding: 2rem 0 2rem; }
-    .header-logo { height: 32px; }
     .grid { grid-template-columns: 1fr; }
     .actions { flex-direction: column; }
     .tabs { grid-template-columns: 1fr; }
@@ -277,7 +268,6 @@ object DebridFormatterWebPage {
 <body>
 <div class="page">
   <div class="header">
-    <img src="/logo.png" alt="NuvioTV" class="header-logo">
     <p>${s(R.string.web_debrid_title, "Direct Debrid Settings").html()}</p>
   </div>
 

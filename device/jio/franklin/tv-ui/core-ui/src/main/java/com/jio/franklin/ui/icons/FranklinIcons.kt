@@ -5,6 +5,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardCapslock
@@ -40,9 +42,35 @@ import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.QueryStats
+import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
+ * Franklin system icon set. Launcher / Home surfaces use [FranklinHugeIcons] (Paper Hugeicons).
+ *
  * Official Android 17 Material Symbols Rounded (Expressive filled/rounded) UI icon set
  * shared across Franklin TV Settings, Quick Settings, Setup Wizard, Voice Overlay, and TV Keyboard.
  * R8 strips all unused glyphs at release build time.
@@ -87,4 +115,34 @@ object FranklinIcons {
     val Usb: ImageVector get() = Icons.Rounded.Usb
     val Account: ImageVector get() = Icons.Rounded.AccountCircle
     val Accessibility: ImageVector get() = Icons.Rounded.AccessibilityNew
+    val Home: ImageVector get() = Icons.Rounded.Home
+
+    /** Trailing mark of a row that leaves the current surface (opens another screen or app). */
+    val OpenExternal: ImageVector get() = Icons.AutoMirrored.Rounded.OpenInNew
+
+    // Privacy, permissions & special app access
+    val Camera: ImageVector get() = Icons.Rounded.PhotoCamera
+    val Location: ImageVector get() = Icons.Rounded.LocationOn
+    val Notifications: ImageVector get() = Icons.Rounded.Notifications
+    val Contacts: ImageVector get() = Icons.Rounded.Contacts
+    val Calendar: ImageVector get() = Icons.Rounded.CalendarMonth
+    val Phone: ImageVector get() = Icons.Rounded.Phone
+    val CallLog: ImageVector get() = Icons.Rounded.PhoneInTalk
+    val Sms: ImageVector get() = Icons.Rounded.Sms
+    val Photos: ImageVector get() = Icons.Rounded.Image
+    val Music: ImageVector get() = Icons.Rounded.MusicNote
+    val Folder: ImageVector get() = Icons.Rounded.Folder
+    val Activity: ImageVector get() = Icons.AutoMirrored.Rounded.DirectionsRun
+    val BodySensors: ImageVector get() = Icons.Rounded.MonitorHeart
+    val NearbyDevices: ImageVector get() = Icons.Rounded.Devices
+    val Overlay: ImageVector get() = Icons.Rounded.Layers
+    val EditSettings: ImageVector get() = Icons.Rounded.EditNote
+    val UsageStats: ImageVector get() = Icons.Rounded.QueryStats
+    val InstallApps: ImageVector get() = Icons.Rounded.InstallMobile
+    val DeviceAdmin: ImageVector get() = Icons.Rounded.AdminPanelSettings
+    val PictureInPicture: ImageVector get() = Icons.Rounded.PictureInPictureAlt
+    val Alarm: ImageVector get() = Icons.Rounded.Alarm
+    val Delete: ImageVector get() = Icons.Rounded.Delete
+    val Block: ImageVector get() = Icons.Rounded.Block
+    val Key: ImageVector get() = Icons.Rounded.Key
 }

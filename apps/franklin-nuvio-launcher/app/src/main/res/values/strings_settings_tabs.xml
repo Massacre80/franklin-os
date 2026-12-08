@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings: category tabs along the top -->
+    <string name="settings_tab_account">Account</string>
+    <string name="settings_tab_display">Display</string>
+    <string name="settings_tab_playback">Playback</string>
+    <string name="settings_tab_live_tv">Live TV</string>
+    <string name="settings_tab_sources">Sources</string>
+    <string name="settings_tab_system">System</string>
+
+    <!-- Settings: section tabs that have no title string of their own -->
+    <string name="settings_section_sync">Sync</string>
+    <string name="settings_section_pages">Pages</string>
+    <string name="settings_section_sports">Sports</string>
+    <string name="settings_section_calendar">Calendar</string>
+    <string name="settings_section_content_discovery">Content discovery</string>
+
+    <!-- Settings: which profile the settings belong to, e.g. "Settings for Abid" -->
+    <string name="settings_scope_profile">Settings for %1$s</string>
+
+    <!-- Settings › Sources › Integrations: group titles -->
+    <string name="settings_integrations_streaming">Streaming services</string>
+    <string name="settings_integrations_metadata">Metadata and ratings</string>
+
+    <!-- Settings › System › About -->
+    <string name="settings_about_version">Version</string>
+    <string name="settings_about_app_group">This app</string>
+    <string name="settings_about_legal_group">Legal</string>
+
+    <!-- Settings: ends moving a row in a reorderable list -->
+    <string name="settings_action_done">Done</string>
+
+    <!-- Settings › Display › Appearance: the theme colour row and its dialog -->
+    <string name="appearance_accent_colour">Accent colour</string>
+
+    <!-- Settings › Account › Account -->
+    <string name="settings_account_sync_group">Sync account</string>
+    <string name="settings_account_synced_data">Synced data</string>
+    <plurals name="settings_account_profiles_count">
+        <item quantity="one">%1$d profile</item>
+        <item quantity="other">%1$d profiles</item>
+    </plurals>
+    <string name="settings_account_column_profile">Profile</string>
+    <string name="settings_account_column_addons">Addons</string>
+    <string name="settings_account_column_plugins">Plugins</string>
+    <string name="settings_account_column_library">Library</string>
+    <string name="settings_account_column_progress">In progress</string>
+    <string name="settings_account_column_watched">Watched</string>
+</resources>

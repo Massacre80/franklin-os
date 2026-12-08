@@ -8,11 +8,12 @@ import org.junit.Test
 class SettingsCatalogTest {
 
     @Test
-    fun `primary profile in advanced debug build sees every category in group order`() {
+    fun `primary profile in advanced debug build sees every section in tab order`() {
         val categories = visibleSettingsCategories(
             isPrimaryProfile = true,
             isEssentialMode = false,
-            isDebugBuild = true
+            isDebugBuild = true,
+            isWatchPartyAvailable = true
         )
 
         assertEquals(
@@ -20,19 +21,19 @@ class SettingsCatalogTest {
                 SettingsCategory.ACCOUNT,
                 SettingsCategory.PROFILES,
                 SettingsCategory.SHARING,
+                SettingsCategory.WATCH_PARTY,
                 SettingsCategory.APPEARANCE,
                 SettingsCategory.LAYOUT,
                 SettingsCategory.SIDE_MENU,
-                SettingsCategory.CONTENT_DISCOVERY,
                 SettingsCategory.PLAYBACK,
-                SettingsCategory.REMOTE_BUTTONS,
                 SettingsCategory.LIVE_TV,
                 SettingsCategory.ON_DEMAND,
                 SettingsCategory.SPORTS,
                 SettingsCategory.CALENDAR,
-                SettingsCategory.VPN,
+                SettingsCategory.CONTENT_DISCOVERY,
                 SettingsCategory.INTEGRATION,
                 SettingsCategory.TRACKING,
+                SettingsCategory.REMOTE_BUTTONS,
                 SettingsCategory.ADVANCED,
                 SettingsCategory.ABOUT,
                 SettingsCategory.DEBUG
@@ -42,7 +43,35 @@ class SettingsCatalogTest {
     }
 
     @Test
-    fun `secondary profile does not see account or profiles`() {
+    fun `tabs are account, display, playback, live tv, sources and system`() {
+        val categories = visibleSettingsCategories(true, isEssentialMode = false, isDebugBuild = false)
+        assertEquals(
+            listOf(
+                SettingsTab.ACCOUNT,
+                SettingsTab.DISPLAY,
+                SettingsTab.PLAYBACK,
+                SettingsTab.LIVE_TV,
+                SettingsTab.SOURCES,
+                SettingsTab.SYSTEM
+            ),
+            categories.visibleTabs()
+        )
+        assertEquals(
+            listOf(SettingsCategory.APPEARANCE, SettingsCategory.LAYOUT, SettingsCategory.SIDE_MENU),
+            categories.sectionsOf(SettingsTab.DISPLAY)
+        )
+        assertEquals(
+            listOf(
+                SettingsCategory.CONTENT_DISCOVERY,
+                SettingsCategory.INTEGRATION,
+                SettingsCategory.TRACKING
+            ),
+            categories.sectionsOf(SettingsTab.SOURCES)
+        )
+    }
+
+    @Test
+    fun `secondary profile keeps the account tab for sync only`() {
         val categories = visibleSettingsCategories(
             isPrimaryProfile = false,
             isEssentialMode = false,
@@ -51,7 +80,8 @@ class SettingsCatalogTest {
 
         assertFalse(SettingsCategory.ACCOUNT in categories)
         assertFalse(SettingsCategory.PROFILES in categories)
-        assertEquals(SettingsCategory.SHARING, categories.first())
+        assertEquals(listOf(SettingsCategory.SHARING), categories.sectionsOf(SettingsTab.ACCOUNT))
+        assertEquals(SettingsTab.ACCOUNT, categories.visibleTabs().first())
     }
 
     @Test
@@ -61,14 +91,15 @@ class SettingsCatalogTest {
     }
 
     @Test
-    fun `experience never appears in the rail`() {
+    fun `experience and vpn never appear as sections`() {
         allCombinations().forEach { categories ->
             assertFalse(SettingsCategory.EXPERIENCE in categories)
+            assertFalse(SettingsCategory.VPN in categories)
         }
     }
 
     @Test
-    fun `about is the last regular category`() {
+    fun `about is the last regular section`() {
         allCombinations().forEach { categories ->
             val withoutDebug = categories - SettingsCategory.DEBUG
             assertEquals(SettingsCategory.ABOUT, withoutDebug.last())
@@ -76,47 +107,15 @@ class SettingsCatalogTest {
     }
 
     @Test
-    fun `each group is contiguous in every configuration`() {
+    fun `each tab's sections are contiguous in every configuration`() {
         allCombinations().forEach { categories ->
-            val groupRuns = categories.map { it.group }.fold(mutableListOf<SettingsRailGroup>()) { runs, group ->
-                if (runs.lastOrNull() != group) runs.add(group)
-                runs
+            val runs = categories.map { it.tab }.fold(mutableListOf<SettingsTab>()) { acc, tab ->
+                if (acc.lastOrNull() != tab) acc.add(tab)
+                acc
             }
-            assertEquals(groupRuns.distinct(), groupRuns)
+            assertEquals(runs.distinct(), runs)
+            assertEquals(categories.visibleTabs(), runs)
         }
-    }
-
-    @Test
-    fun `dividers are placed only where the group changes`() {
-        val categories = visibleSettingsCategories(
-            isPrimaryProfile = true,
-            isEssentialMode = false,
-            isDebugBuild = true
-        )
-        val dividerBefore = categories.indices.filter { categories.startsNewGroup(it) }.map { categories[it] }
-
-        assertEquals(
-            listOf(
-                SettingsCategory.APPEARANCE,
-                SettingsCategory.CONTENT_DISCOVERY,
-                SettingsCategory.LIVE_TV,
-                SettingsCategory.INTEGRATION,
-                SettingsCategory.ADVANCED
-            ),
-            dividerBefore
-        )
-        assertFalse(categories.startsNewGroup(0))
-    }
-
-    @Test
-    fun `secondary profile rail starts without a divider`() {
-        val categories = visibleSettingsCategories(
-            isPrimaryProfile = false,
-            isEssentialMode = true,
-            isDebugBuild = false
-        )
-        assertFalse(categories.startsNewGroup(0))
-        assertTrue(categories.startsNewGroup(categories.indexOf(SettingsCategory.CONTENT_DISCOVERY)))
     }
 
     @Test
@@ -128,8 +127,14 @@ class SettingsCatalogTest {
             assertFalse(SettingsCategory.WATCH_PARTY in unavailable)
         }
         assertEquals(
-            listOf(SettingsCategory.ACCOUNT, SettingsCategory.PROFILES, SettingsCategory.WATCH_PARTY),
-            visibleSettingsCategories(true, isEssentialMode = false, isDebugBuild = false, isWatchPartyAvailable = true).take(3)
+            listOf(
+                SettingsCategory.ACCOUNT,
+                SettingsCategory.PROFILES,
+                SettingsCategory.SHARING,
+                SettingsCategory.WATCH_PARTY
+            ),
+            visibleSettingsCategories(true, isEssentialMode = false, isDebugBuild = false, isWatchPartyAvailable = true)
+                .sectionsOf(SettingsTab.ACCOUNT)
         )
     }
 

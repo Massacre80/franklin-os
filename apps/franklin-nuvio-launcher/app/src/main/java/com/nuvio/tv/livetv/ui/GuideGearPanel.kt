@@ -214,19 +214,29 @@ internal fun GuideGearPanel(
     }
 }
 
-/** The ⚙ in the guide's top bar: OK opens the Guide display panel, Down goes back to the channels. */
+/**
+ * The guide's small icon actions (multiview, recordings, ⚙) at the end of the channel-category
+ * chips: same height, pill shape and focus fill (white) as the core-ui chips beside them.
+ * OK opens; Down goes back to the channels ([onDown]).
+ */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-internal fun GuideGearButton(modifier: Modifier = Modifier, onOpen: () -> Unit, onDown: () -> Unit) {
-    var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    val cell = liveCellColors(focused, Color.White.copy(alpha = 0.10f))
-    val shape = RoundedCornerShape(10.dp)
+private fun GuideChipIconButton(
+    label: String,
+    modifier: Modifier,
+    onOpen: () -> Unit,
+    onDown: () -> Unit,
+    icon: @Composable (tint: Color) -> Unit,
+) {
+    var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val colors = com.jio.franklin.ui.theme.FranklinTheme.colors
+    val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
-            .size(34.dp)
+            .size(GuideChipHeight)
             .clip(shape)
-            .background(cell.background)
-            .border(if (focused) 2.dp else 1.dp, if (focused) cell.border else GuideGlassEdge, shape)
+            .background(if (focused) colors.primary else colors.surfaceContainerHigh)
+            .semantics { contentDescription = label }
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
                 if (e.key == Key.DirectionDown) {
@@ -235,47 +245,37 @@ internal fun GuideGearButton(modifier: Modifier = Modifier, onOpen: () -> Unit, 
                 } else false
             }
             .combinedClickable(
-                interactionSource = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 indication = null,
                 onClick = onOpen
             ),
         contentAlignment = Alignment.Center
     ) {
+        icon(if (focused) colors.onPrimary else colors.onSurfaceVariant)
+    }
+}
+
+/** Height of the guide's channel-category chips (Paper Live TV: 28dp). */
+internal val GuideChipHeight = com.jio.franklin.ui.components.FranklinButtonSize.Compact.height
+
+/** The ⚙: OK opens the Guide display panel, Down goes back to the channels. */
+@Composable
+internal fun GuideGearButton(modifier: Modifier = Modifier, onOpen: () -> Unit, onDown: () -> Unit) {
+    GuideChipIconButton("Guide display", modifier, onOpen, onDown) { tint ->
         androidx.tv.material3.Icon(
             androidx.compose.material.icons.Icons.Default.Settings,
-            contentDescription = "Guide display",
-            tint = focusedTextColor(focused),
-            modifier = Modifier.size(18.dp)
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(15.dp)
         )
     }
 }
 
-/** Multiview uses the guide's existing TV focus treatment and Down-to-guide behavior. */
+/** Multiview. */
 @Composable
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 internal fun GuideMultiviewButton(modifier: Modifier = Modifier, onOpen: () -> Unit, onDown: () -> Unit) {
-    var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
-    val cell = liveCellColors(focused, Color.White.copy(alpha = 0.10f))
-    val shape = RoundedCornerShape(10.dp)
-    val tint = focusedTextColor(focused)
-    Box(
-        modifier.size(34.dp).clip(shape).background(cell.background)
-            .border(if (focused) 2.dp else 1.dp, if (focused) cell.border else GuideGlassEdge, shape)
-            .semantics { contentDescription = "Multiview" }
-            .onFocusChanged { focused = it.isFocused }
-            .onPreviewKeyEvent { event ->
-                if (event.key == Key.DirectionDown) {
-                    if (event.type == KeyEventType.KeyDown) onDown()
-                    true
-                } else false
-            }
-            .combinedClickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null, onClick = onOpen
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
+    GuideChipIconButton("Multiview", modifier, onOpen, onDown) { tint ->
+        androidx.compose.foundation.Canvas(Modifier.size(13.dp)) {
             val gap = 2.dp.toPx()
             val tile = (size.width - gap) / 2f
             for (row in 0..1) for (column in 0..1) {
@@ -287,14 +287,13 @@ internal fun GuideMultiviewButton(modifier: Modifier = Modifier, onOpen: () -> U
 }
 
 /**
- * Recordings, beside the guide's ⚙: what's recorded and set to record, and Schedule a
- * Recording. A red dot while something is recording.
+ * Recordings: what's recorded and set to record, and Schedule a Recording. A red dot while
+ * something is recording.
  */
 @Composable
 internal fun GuideRecordingsButton(modifier: Modifier = Modifier, onOpen: () -> Unit, onDown: () -> Unit) {
-    var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val recorder = androidx.compose.runtime.remember {
+    val recorder = remember {
         runCatching {
             dagger.hilt.android.EntryPointAccessors.fromApplication(
                 context.applicationContext, com.nuvio.tv.livetv.startup.LiveTvStartupEntryPoint::class.java
@@ -303,33 +302,12 @@ internal fun GuideRecordingsButton(modifier: Modifier = Modifier, onOpen: () -> 
     }
     val recordingNow = recorder?.recordings?.collectAsState()?.value.orEmpty()
         .any { it.status == com.nuvio.tv.livetv.record.RecordingStatus.RECORDING }
-    val cell = liveCellColors(focused, Color.White.copy(alpha = 0.10f))
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        modifier = modifier
-            .size(34.dp)
-            .clip(shape)
-            .background(cell.background)
-            .border(if (focused) 2.dp else 1.dp, if (focused) cell.border else GuideGlassEdge, shape)
-            .onFocusChanged { focused = it.isFocused }
-            .onPreviewKeyEvent { e ->
-                if (e.key == Key.DirectionDown) {
-                    if (e.type == KeyEventType.KeyDown) onDown()
-                    true
-                } else false
-            }
-            .combinedClickable(
-                interactionSource = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null,
-                onClick = onOpen
-            ),
-        contentAlignment = Alignment.Center
-    ) {
+    GuideChipIconButton("Recordings", modifier, onOpen, onDown) { tint ->
         androidx.tv.material3.Icon(
             androidx.compose.material.icons.Icons.Default.RadioButtonChecked,
-            contentDescription = "Recordings",
-            tint = if (recordingNow) LIVE_RED else focusedTextColor(focused),
-            modifier = Modifier.size(18.dp)
+            contentDescription = null,
+            tint = if (recordingNow) LIVE_RED else tint,
+            modifier = Modifier.size(15.dp)
         )
     }
 }

@@ -10,7 +10,6 @@ import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.qr.QrCodeGenerator
 import com.nuvio.tv.core.server.DeviceIpAddress
 import com.nuvio.tv.core.server.RepositoryConfigServer
-import com.nuvio.tv.core.util.readAppLogoBytes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,7 +38,6 @@ class PluginViewModel @Inject constructor(
         }
 
     private var repoServer: RepositoryConfigServer? = null
-    private val logoBytes: ByteArray? by lazy { context.readAppLogoBytes() }
 
     init {
         observePluginData()
@@ -288,8 +286,7 @@ class PluginViewModel @Inject constructor(
                     )
                 }
             },
-            onChangeProposed = { change -> handleRepoChangeProposed(change) },
-            logoProvider = { logoBytes }
+            onChangeProposed = { change -> handleRepoChangeProposed(change) }
         )
 
         val activeServer = repoServer

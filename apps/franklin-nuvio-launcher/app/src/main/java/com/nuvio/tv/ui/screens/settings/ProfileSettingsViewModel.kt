@@ -29,6 +29,12 @@ class ProfileSettingsViewModel @Inject constructor(
         .map { it == 1 }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
+    /** The profile whose settings are shown (Settings' "Settings for …" pill). */
+    val activeProfile: StateFlow<UserProfile?> =
+        combine(profileManager.profiles, profileManager.activeProfileId) { list, id ->
+            list.find { it.id == id }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     /** Profiles that use the main profile's add-ons can't change home row order (same rule as the Add-ons screen). */
     val isAddonManagementReadOnly: StateFlow<Boolean> =
         combine(profileManager.profiles, profileManager.activeProfileId) { list, id ->

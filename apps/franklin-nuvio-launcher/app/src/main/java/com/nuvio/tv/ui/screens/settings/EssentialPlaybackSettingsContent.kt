@@ -47,14 +47,9 @@ fun EssentialPlaybackSettingsContent(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = SettingsListBottomPadding),
+            verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
         ) {
-            item(key = "header") {
-                SettingsDetailHeader(
-                    title = stringResource(R.string.essential_playback_header_title),
-                    subtitle = stringResource(R.string.essential_playback_header_subtitle)
-                )
-            }
             item(key = "playback_basics") {
                 SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = stringResource(R.string.essential_playback_basics)) {
                     SettingsActionRow(

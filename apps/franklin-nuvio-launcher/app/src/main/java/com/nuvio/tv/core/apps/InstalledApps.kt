@@ -79,6 +79,8 @@ class InstalledAppsRepository @Inject constructor(
     private val images = LruCache<String, Bitmap>(48)
     // Side-menu logos (pinned apps and the app playing), by package.
     private val menuIcons = LruCache<String, MenuIcon>(16)
+    // Tile icons and tints (see tileVisual), by package and icon choice.
+    private val tileVisuals = LruCache<String, AppTileVisual>(48)
 
     // Everything here (the order, hidden apps, names, icon pack and icon picks) belongs to the Nuvio profile in use: the
     // first profile keeps the original file, each other profile has its own ("launcher_apps_p<id>") and starts with the
@@ -322,45 +324,65 @@ class InstalledAppsRepository @Inject constructor(
         val cacheKey = app.packageName + "|" + app.iconKey + "|" + tileShape.key
         images.get(cacheKey)?.let { return it }
         return withContext(Dispatchers.IO) {
-            val choice = savedIcons.value[app.packageName]
-            val pack = savedPack.value
-            // An image the user picked from a file manager.
-            IconChoice.fileName(choice)?.let { name ->
-                val custom = runCatching { BitmapFactory.decodeFile(File(customIconDir(), name).path) }.getOrNull()
-                if (custom != null) {
-                    val art = if (tileShape.usesIcon) AppTileArt.prepare(custom, tileShape.round) else custom
-                    images.put(cacheKey, art)
-                    return@withContext art
-                }
-            }
-            val fromPack = runCatching {
-                when {
-                    choice == IconChoice.SYSTEM -> null
-                    choice != null -> IconChoice.parse(choice)?.let { (packPackage, drawable) ->
-                        iconPackManager.loadSpecificIcon(packPackage, drawable)
-                    }
-                    pack != null -> iconPackManager.loadIconForApp(app.packageName, app.componentName, pack)
-                    else -> null
-                }?.asAndroidBitmap()
-            }.getOrNull()
-            if (fromPack != null) {
-                val art = if (tileShape.usesIcon) AppTileArt.prepare(fromPack, tileShape.round) else fromPack
+            chosenIcon(app)?.let { chosen ->
+                val art = if (tileShape.usesIcon) AppTileArt.prepare(chosen, tileShape.round) else chosen
                 images.put(cacheKey, art)
                 return@withContext art
             }
             runCatching {
                 val info = pm.getApplicationInfo(app.packageName, 0)
                 // Launcher: only the banner shape shows a TV app's banner; the square shapes use its icon.
-                val banner = app.isTvApp && !tileShape.usesIcon
-                val drawable = (if (banner) info.loadBanner(pm) else null) ?: info.loadIcon(pm)
+                // Android TV icon guidelines: the banner is the 16:9 logo (xhdpi 320x180), the launcher
+                // icon is 1:1. An app without a banner falls back to its icon, which keeps its own
+                // square shape (drawing it into a 320x180 bitmap stretched it); the tile then centres it.
+                // Some apps (the box's Settings) declare a square icon as android:banner: only a
+                // wide drawable is a real banner.
+                val tvBanner = (if (app.isTvApp && !tileShape.usesIcon) info.loadBanner(pm) else null)
+                    ?.takeIf { it.intrinsicHeight > 0 && it.intrinsicWidth >= it.intrinsicHeight * 1.4f }
+                val drawable = tvBanner ?: info.loadIcon(pm)
                 if (tileShape.usesIcon) {
                     // Filled to the whole shape, like Projectivy (see AppTileArt).
                     AppTileArt.fullBleed(drawable) ?: AppTileArt.prepare(drawable.toBitmap(192, 192), tileShape.round)
+                } else if (tvBanner != null) {
+                    tvBanner.toBitmap(320, 180)
                 } else {
-                    // Banners are wider than tall; keep their shape, size icons to the card.
-                    drawable.toBitmap(if (banner) 320 else 144, if (banner) 180 else 144)
+                    drawable.toBitmap(144, 144)
                 }
             }.getOrNull()?.also { images.put(cacheKey, it) }
+        }
+    }
+
+    /**
+     * The icon the user chose for [app]: an image file they picked, an icon from a pack, or the
+     * selected icon pack's icon. Null when the app shows its own icon. Call off the main thread.
+     */
+    private suspend fun chosenIcon(app: InstalledApp): Bitmap? {
+        val choice = savedIcons.value[app.packageName]
+        IconChoice.fileName(choice)?.let { name ->
+            runCatching { BitmapFactory.decodeFile(File(customIconDir(), name).path) }.getOrNull()?.let { return it }
+        }
+        return runCatching {
+            when {
+                choice == IconChoice.SYSTEM -> null
+                choice != null -> IconChoice.parse(choice)?.let { (packPackage, drawable) ->
+                    iconPackManager.loadSpecificIcon(packPackage, drawable)
+                }
+                else -> savedPack.value?.let { iconPackManager.loadIconForApp(app.packageName, app.componentName, it) }
+            }?.asAndroidBitmap()
+        }.getOrNull()
+    }
+
+    /**
+     * The icon drawn on an app tile (Home's pinned apps, the Apps page) and the tint behind it. One
+     * source for every tile, so a tile shows the same icon everywhere: the user's chosen icon
+     * (icon pack or picked image) when there is one, else the app's own launcher icon.
+     */
+    suspend fun tileVisual(app: InstalledApp): AppTileVisual {
+        val key = app.packageName + "|" + app.iconKey
+        tileVisuals.get(key)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            (chosenIcon(app)?.let { AppTileArt.visualOf(it) } ?: AppTileArt.loadForegroundAndTint(context, app.packageName))
+                .also { tileVisuals.put(key, it) }
         }
     }
 

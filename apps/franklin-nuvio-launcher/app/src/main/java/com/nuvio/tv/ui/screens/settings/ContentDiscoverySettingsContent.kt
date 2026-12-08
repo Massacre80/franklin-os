@@ -114,12 +114,8 @@ private fun ContentDiscoveryHub(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+        verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
     ) {
-        SettingsDetailHeader(
-            title = stringResource(R.string.settings_content_discovery),
-            subtitle = stringResource(R.string.settings_content_discovery_subtitle)
-        )
         SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
             if (showHomeRows) {
                 SettingsActionRow(

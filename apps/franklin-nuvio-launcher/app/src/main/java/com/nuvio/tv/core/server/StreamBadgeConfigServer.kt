@@ -9,7 +9,6 @@ import com.nuvio.tv.core.streams.StreamBadgeRules
 import com.nuvio.tv.core.streams.StreamBadgeRulesParser
 import com.nuvio.tv.core.streams.StreamBadgeSettings
 import fi.iki.elonen.NanoHTTPD
-import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
@@ -23,7 +22,6 @@ class StreamBadgeConfigServer(
     private val currentSettingsProvider: () -> StreamBadgeSettings,
     private val onSettingsChanged: (StreamBadgeSettings) -> Unit,
     private val context: Context? = null,
-    private val logoProvider: (() -> ByteArray?)? = null,
     port: Int = 8091
 ) : NanoHTTPD(port) {
     private val gson = Gson()
@@ -37,7 +35,6 @@ class StreamBadgeConfigServer(
     override fun serve(session: IHTTPSession): Response {
         return when {
             session.method == Method.GET && session.uri == "/" -> serveWebPage()
-            session.method == Method.GET && session.uri == "/logo.png" -> serveLogo()
             session.method == Method.GET && session.uri == "/api/settings" -> serveSettings()
             session.method == Method.POST && session.uri == "/api/settings" -> handleSettingsUpdate(session)
             session.method == Method.POST && session.uri == "/api/badges/import" -> handleBadgeImport(session)
@@ -53,20 +50,6 @@ class StreamBadgeConfigServer(
             "text/html; charset=utf-8",
             StreamBadgeWebPage.html(context)
         )
-
-    private fun serveLogo(): Response {
-        val bytes = logoProvider?.invoke()
-        return if (bytes != null) {
-            newFixedLengthResponse(
-                Response.Status.OK,
-                "image/png",
-                ByteArrayInputStream(bytes),
-                bytes.size.toLong()
-            )
-        } else {
-            newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
-        }
-    }
 
     private fun serveSettings(): Response {
         val settings = currentSettingsProvider()
@@ -229,7 +212,6 @@ class StreamBadgeConfigServer(
             currentSettingsProvider: () -> StreamBadgeSettings,
             onSettingsChanged: (StreamBadgeSettings) -> Unit,
             context: Context? = null,
-            logoProvider: (() -> ByteArray?)? = null,
             startPort: Int = 8091,
             maxAttempts: Int = 10
         ): StreamBadgeConfigServer? {
@@ -239,7 +221,6 @@ class StreamBadgeConfigServer(
                         currentSettingsProvider = currentSettingsProvider,
                         onSettingsChanged = onSettingsChanged,
                         context = context,
-                        logoProvider = logoProvider,
                         port = port
                     )
                     server.start(SOCKET_READ_TIMEOUT, false)

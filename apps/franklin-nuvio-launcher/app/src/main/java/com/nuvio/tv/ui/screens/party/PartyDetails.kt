@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -43,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -69,8 +73,7 @@ import com.nuvio.tv.ui.screens.settings.SettingsDialogActionButton
 import com.nuvio.tv.ui.screens.settings.SettingsDialogActionRow
 import com.nuvio.tv.ui.screens.settings.SettingsNote
 import com.nuvio.tv.ui.screens.settings.SettingsToggleRow
-import com.nuvio.tv.ui.screens.settings.settingsRowBorder
-import com.nuvio.tv.ui.screens.settings.settingsRowColors
+import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.ui.screens.settings.settingsRowShape
 import com.nuvio.tv.ui.theme.NuvioTheme
 
@@ -164,7 +167,7 @@ internal fun MembersSection(
                 Text(
                     text = stringResource(R.string.party_open_seat),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = NuvioTheme.colors.TextSecondary,
+                    color = partyRowColor(NuvioTheme.colors.TextSecondary),
                 )
             }
         }
@@ -219,7 +222,7 @@ private fun MemberRow(
                     modifier = Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
-                    color = NuvioTheme.colors.TextPrimary,
+                    color = partyRowColor(NuvioTheme.colors.TextPrimary),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -228,7 +231,7 @@ private fun MemberRow(
                         text = stringResource(R.string.party_host),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = NuvioTheme.colors.Secondary,
+                        color = partyRowColor(NuvioTheme.colors.Secondary),
                     )
                 }
             }
@@ -249,7 +252,7 @@ private fun MemberRow(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.bodySmall,
-                    color = NuvioTheme.colors.TextTertiary,
+                    color = partyRowColor(NuvioTheme.colors.TextTertiary),
                     maxLines = 1,
                 )
             }
@@ -258,7 +261,7 @@ private fun MemberRow(
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = stringResource(R.string.party_remove),
-                tint = NuvioTheme.colors.TextTertiary,
+                tint = partyRowColor(NuvioTheme.colors.TextTertiary),
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -277,27 +280,49 @@ private fun MemberRow(
     }
 }
 
+/** Whether the [PartyRow] around some content has focus (its text then turns onPrimary). */
+private val LocalPartyRowFocused = staticCompositionLocalOf { false }
+
+/** [color], or the content colour of a focused (white) row. */
+@Composable
+private fun partyRowColor(color: Color): Color =
+    if (LocalPartyRowFocused.current) FranklinTheme.colors.onPrimary else color
+
+/** A clickable row of the party lists: a settings row with Franklin's white focus fill. */
 @Composable
 private fun PartyRow(
     onClick: () -> Unit,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val colors = FranklinTheme.colors
+    var focused by remember { mutableStateOf(false) }
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        colors = settingsRowColors(),
-        border = settingsRowBorder(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused },
+        colors = CardDefaults.colors(
+            containerColor = colors.surfaceContainerLow,
+            contentColor = colors.onSurface,
+            focusedContainerColor = colors.primary,
+            focusedContentColor = colors.onPrimary,
+            pressedContainerColor = colors.primary,
+            pressedContentColor = colors.onPrimary,
+        ),
+        border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
         shape = CardDefaults.shape(settingsRowShape()),
         scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = NuvioTheme.spacing.sm),
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content,
-        )
+        CompositionLocalProvider(LocalPartyRowFocused provides focused) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = content,
+            )
+        }
     }
 }
 
@@ -339,7 +364,6 @@ internal fun HostSettings(
             subtitle = stringResource(R.string.party_share_description),
             checked = party.sharing,
             onToggle = { onSharingChange(!party.sharing) },
-            expandSubtitleOnFocus = true,
         )
         if (party.sharing && sharingNote != null) SettingsNote(sharingNote)
     }

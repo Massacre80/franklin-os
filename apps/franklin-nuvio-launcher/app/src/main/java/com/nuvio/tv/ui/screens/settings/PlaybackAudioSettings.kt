@@ -22,8 +22,6 @@ internal fun PlaybackAudioSection(
     val enabled = settings.playerPreference != PlayerPreference.EXTERNAL
     val isExoEngine = settings.usesExoPlayerEngine
 
-    SettingsNote(text = stringResource(R.string.audio_passthrough_info))
-
     SettingsActionRow(
         title = stringResource(R.string.audio_preferred_lang),
         subtitle = null,
@@ -66,8 +64,11 @@ internal fun PlaybackAudioSection(
 
     if (!isExoEngine) return
 
-    SettingsSectionLabel(text = stringResource(R.string.audio_advanced_section))
-    SettingsNote(text = stringResource(R.string.audio_advanced_warning), tone = SettingsNoteTone.Warning)
+    SettingsSectionLabel(
+        text = stringResource(R.string.audio_advanced_section),
+        description = stringResource(R.string.audio_advanced_warning),
+        tone = SettingsNoteTone.Warning
+    )
 
     SettingsActionRow(
         title = stringResource(R.string.audio_decoder_priority),

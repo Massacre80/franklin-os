@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.androidx.baselineprofile)
     alias(libs.plugins.hilt)
@@ -136,7 +135,7 @@ val hasValidNdk = resolvedSdkDir != null && File(resolvedSdkDir, "ndk/29.0.14206
 
 android {
     namespace = "com.nuvio.tv"
-    compileSdk = 36
+    compileSdk = 37
     if (hasValidNdk) {
         ndkVersion = "29.0.14206865"
     }
@@ -149,7 +148,7 @@ android {
         testInstrumentationRunner = providers.gradleProperty("nuvioTestInstrumentationRunner")
             .orElse("androidx.test.runner.AndroidJUnitRunner")
             .get()
-        minSdk = 24
+        minSdk = 35
         targetSdk = 36
         versionCode = 1084
         versionName = "1.2.0-beta.5"
@@ -344,13 +343,13 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
         isCoreLibraryDesugaringEnabled = true
     }
     kotlin {
         compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
         }
     }
     buildFeatures {
@@ -361,8 +360,10 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("src/main/jniLibs")
-            jniLibs.srcDir(layout.buildDirectory.dir("generated/usenet/jniLibs"))
-            jniLibs.srcDir(layout.buildDirectory.dir("generated/dvr/jniLibs"))
+            // AGP 9 rejects Providers here; these are fixed paths whose producing tasks
+            // (native/usenet, native/dvr) are wired to the build explicitly.
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/usenet/jniLibs").get().asFile)
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/dvr/jniLibs").get().asFile)
             assets.srcDir(rootProject.file("native/dvr/licenses"))
             assets.srcDir(rootProject.file("native/usenet/licenses"))
         }
@@ -450,12 +451,31 @@ if (livetvIsTestBuild) {
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         val isPlaystore = variant.productFlavors.any { it.second == "playstore" }
-        variant.applicationId.set(if (isPlaystore) "com.nuvio.appdebug" else "com.franklin.tv")
+        // FRANKLIN_DEV_APP_ID=true (local.properties, this machine only): debug installs as
+        // com.franklin.tv.dev next to a ROM's platform-signed com.franklin.tv, for Live Edit and
+        // quick installs that can't clash with (or wipe) the system copy.
+        val devAppId = localProperties.getProperty("FRANKLIN_DEV_APP_ID")?.toBoolean() == true
+        variant.applicationId.set(
+            when {
+                isPlaystore -> "com.nuvio.appdebug"
+                devAppId -> "com.franklin.tv.dev"
+                else -> "com.franklin.tv"
+            }
+        )
     }
     onVariants(selector().withBuildType("release")) { variant ->
         val isPlaystore = variant.productFlavors.any { it.second == "playstore" }
         val testBuild = (findProperty("livetvTestBuild") as String?)?.toBoolean() == true
         if (!isPlaystore) variant.applicationId.set(if (testBuild) "com.franklin.tv.test" else "com.franklin.tv")
+    }
+    // The baseline profile plugin's own build types (non-minified for profile collection, minified for
+    // macrobenchmarks) inherit "com.franklin.tv", the ROM's platform-signed system app. Give them their own
+    // ids so a profile run can never install over (or uninstall) the box's launcher or its dev install.
+    onVariants(selector().withBuildType("nonMinifiedRelease")) { variant ->
+        if (variant.productFlavors.none { it.second == "playstore" }) variant.applicationId.set("com.franklin.tv.bp")
+    }
+    onVariants(selector().withBuildType("benchmarkRelease")) { variant ->
+        if (variant.productFlavors.none { it.second == "playstore" }) variant.applicationId.set("com.franklin.tv.bench")
     }
     // Only the full flavor ships the in-app updater.
     onVariants(selector().withFlavor("distribution" to "full")) { variant ->
@@ -509,9 +529,10 @@ baselineProfile {
     saveInSrc = true
     mergeIntoMain = true
     baselineProfileOutputDir = "generated/baselineProfiles"
-    filter {
-        include("com.nuvio.tv.**")
-    }
+    // No package filter: keep every rule the generator records for code in this APK. The cold start
+    // spends ~270 ms building the Supabase client (Ktor + kotlin-reflect metadata parsing, measured
+    // on the box), and a filter limited to the app's own and Compose packages dropped exactly those
+    // library methods, leaving them to the interpreter and JIT on every launch.
 }
 
 sentry {
@@ -566,6 +587,8 @@ val downloadAudioSyncRuntime by tasks.registering {
 }
 
 dependencies {
+    // Franklin design system (tv-ui/core-ui in the ROM tree): theme, tokens, components.
+    implementation(project(":franklin-core-ui"))
     implementation(project(":vpn-android"))
     implementation(project(":vpn-core"))
     implementation(files(sherpaOnnxAar).builtBy(downloadAudioSyncRuntime))
@@ -748,19 +771,21 @@ dependencies {
     testImplementation(kotlin("test-junit"))
     testImplementation("org.json:json:20240303")
     testImplementation(kotlin("test"))
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.coroutines.get()}")
     testImplementation("io.mockk:mockk:1.13.12")
     testImplementation("com.squareup.okhttp3:mockwebserver:5.3.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
-extra["usenetSdkDirectory"] = android.sdkDirectory.absolutePath
+// AGP 9 new DSL: the SDK location comes from androidComponents.sdkComponents.
+val androidSdkDirectory = androidComponents.sdkComponents.sdkDirectory.get().asFile.absolutePath
+extra["usenetSdkDirectory"] = androidSdkDirectory
 extra["usenetNdkVersion"] = android.ndkVersion
 apply(from = rootProject.file("native/usenet/android.gradle.kts"))
 
 if (hasValidNdk) {
-    extra["dvrSdk"] = android.sdkDirectory.absolutePath
+    extra["dvrSdk"] = androidSdkDirectory
     extra["dvrNdk"] = android.ndkVersion
     extra["dvrMpvVersion"] = dvrMpvVersion
     apply(from = rootProject.file("native/dvr/android.gradle.kts"))

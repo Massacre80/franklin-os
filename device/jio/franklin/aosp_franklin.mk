@@ -9,7 +9,9 @@ $(call inherit-product-if-exists, frameworks/base/data/sounds/AudioTv.mk)
 
 # Official MindTheGapps Android TV Minimal (Android 17 cinnamonbun, 32-bit ARM).
 # GMS_VARIANT := minimal explicitly EXCLUDES TVLauncher & TVRecommendations (zero Google TV ads).
-# SetupWraithPrebuilt replaces TvProvision; FranklinRemoteSetup hands off cleanly to SetupWraithPrebuilt.
+# FranklinRemoteSetup is the setup wizard. SetupWraithPrebuilt stays installed only for its add-account
+# screen (QR / phone / computer sign-in); its setup and Home entries are disabled via sysconfig
+# component-override (FranklinRemoteSetup/franklin-setupwraith-overrides.xml).
 GMS_VARIANT := minimal
 PRODUCT_GMS_CLIENTID_BASE := android-google
 $(call inherit-product, vendor/gapps_tv/arm/arm-vendor.mk)

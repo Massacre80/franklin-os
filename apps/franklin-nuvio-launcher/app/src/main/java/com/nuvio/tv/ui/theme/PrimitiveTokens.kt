@@ -51,17 +51,5 @@ object NuvioPrimitives {
     val imdb = Color(0xFFF5C518)
     val mdblist = Color(0xFF7DD3FC)
 
-    // Franklin Monochrome Graphite M3E Design System
-    val graphiteSurface = Color(0xFF191A1E)
-    val graphiteContainerLow = Color(0xFF202127)
-    val graphiteContainer = Color(0xFF272930)
-    val graphiteContainerHigh = Color(0xFF31343D)
-    val graphiteContainerHighest = Color(0xFF3B3F4A)
-    val graphitePrimary = Color(0xFFF5F6FA)
-    val graphiteOnPrimary = Color(0xFF191A1E)
-    val graphiteVariant = Color(0xFF9A9DA8)
-    val graphiteMuted = Color(0xFF656875)
-    val graphiteLiveRed = Color(0xFFEF4444)
-    val graphitePillSurface = Color(0xE0202127)
-    val graphiteSolidOverlay = Color(0xE6191A1E)
+    // Franklin graphite colours live in the shared design system: com.jio.franklin.ui.theme (tv-ui/core-ui).
 }

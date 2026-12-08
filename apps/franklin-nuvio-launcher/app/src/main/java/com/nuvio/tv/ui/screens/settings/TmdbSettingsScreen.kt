@@ -57,7 +57,7 @@ fun TmdbSettingsContent(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
     ) {
         SettingsDetailHeader(
             title = stringResource(R.string.tmdb_title),
@@ -74,8 +74,8 @@ fun TmdbSettingsContent(
             LazyColumn(
                 state = tmdbListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+                verticalArrangement = Arrangement.spacedBy(2.dp) // one connected group, like every settings group
             ) {
                 item(key = "tmdb_enabled") {
                     SettingsToggleRow(

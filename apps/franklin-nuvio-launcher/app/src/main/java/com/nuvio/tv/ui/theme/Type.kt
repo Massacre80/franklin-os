@@ -19,12 +19,8 @@ val DMSansFamily = FontFamily(
     Font(R.font.dm_sans_variable, FontWeight.Bold)
 )
 
-val InterFamily = FontFamily(
-    Font(R.font.inter_regular, FontWeight.Normal),
-    Font(R.font.inter_medium, FontWeight.Medium),
-    Font(R.font.inter_semibold, FontWeight.SemiBold),
-    Font(R.font.inter_bold, FontWeight.Bold)
-)
+/** Inter from the Franklin design system (tv-ui/core-ui); the font files ship once, from there. */
+val InterFamily = com.jio.franklin.ui.theme.InterFontFamily
 
 val OpenSansFamily = FontFamily(
     Font(R.font.opensans_variable, FontWeight.Normal),
@@ -33,12 +29,8 @@ val OpenSansFamily = FontFamily(
     Font(R.font.opensans_variable, FontWeight.Bold)
 )
 
-val JetBrainsMonoFamily = FontFamily(
-    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
-    Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
-    Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
-    Font(R.font.jetbrains_mono_semibold, FontWeight.Bold)
-)
+/** JetBrains Mono from the Franklin design system (tv-ui/core-ui). */
+val JetBrainsMonoFamily = com.jio.franklin.ui.theme.JetBrainsMonoFontFamily
 
 fun getFontFamily(appFont: AppFont): FontFamily = when (appFont) {
     AppFont.INTER -> InterFamily

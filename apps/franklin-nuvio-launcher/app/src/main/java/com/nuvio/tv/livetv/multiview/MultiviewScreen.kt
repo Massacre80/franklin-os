@@ -160,7 +160,8 @@ fun MultiviewScreen(
                     (viewModel.allowedChannels.value.any { it == channel } || sportsRef[0]?.mayPlay(channel) == true)
             },
             autoReconnect = { viewModel.autoReconnect.value },
-            findBackup = { paneId, failed, tried -> backupRef[0]?.invoke(paneId, failed, tried) })
+            findBackup = { paneId, failed, tried -> backupRef[0]?.invoke(paneId, failed, tried) },
+            decoderPriority = viewModel.playback.decoderPriority)
     }
     val state by session.state.collectAsStateWithLifecycle()
     val soundPaused = state.isForeground && state.panes.any { it.channelKey != null } && !state.hasAudioFocus

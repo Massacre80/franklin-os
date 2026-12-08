@@ -110,7 +110,8 @@ object StartPage {
             "SPORTS" -> Screen.Sports.route.takeIf { sportsOn }
             "CALENDAR" -> Screen.Calendar.route.takeIf { com.nuvio.tv.livetv.calendar.SideMenuPages.CALENDAR !in off }
             "LIBRARY" -> Screen.Library.route.takeIf { com.nuvio.tv.livetv.calendar.SideMenuPages.LIBRARY !in off }
-            "SEARCH" -> Screen.Search.route.takeIf { com.nuvio.tv.livetv.calendar.SideMenuPages.SEARCH !in off }
+            // Search is always in the top bar.
+            "SEARCH" -> Screen.Search.route
             else -> null
         }
     }

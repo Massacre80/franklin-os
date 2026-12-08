@@ -11,7 +11,6 @@ import com.nuvio.tv.core.usenet.UsenetSourceConfiguration
 import com.nuvio.tv.core.usenet.messageRes
 import com.nuvio.tv.core.usenet.replaceOrAdd
 import fi.iki.elonen.NanoHTTPD
-import java.io.ByteArrayInputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlinx.serialization.Serializable
@@ -37,18 +36,16 @@ class UsenetSourcesConfigServer(
     private val setup: UsenetPhoneSetup,
     private val page: () -> String,
     private val text: (Int) -> String,
-    private val logo: () -> ByteArray? = { null },
     port: Int = 8100
 ) : NanoHTTPD(port) {
     val token: String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     override fun serve(session: IHTTPSession): Response {
-        // The page and logo hold no data; the page reads the token from the QR code's link.
+        // The page holds no data; the page reads the token from the QR code's link.
         if (session.method == Method.GET && session.uri == "/") {
             return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", page())
         }
-        if (session.method == Method.GET && session.uri == "/logo.png") return serveLogo()
         // Read the whole body before any answer: an unread body would corrupt the next request on this connection.
         val body = read(session) ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Request too large")
             .apply { closeConnection(true) }
@@ -67,11 +64,6 @@ class UsenetSourcesConfigServer(
             session.method == Method.POST && session.uri == "/api/indexers/test" -> testIndexer(body)
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
         }
-    }
-
-    private fun serveLogo(): Response {
-        val bytes = logo() ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
-        return newFixedLengthResponse(Response.Status.OK, "image/png", ByteArrayInputStream(bytes), bytes.size.toLong())
     }
 
     private fun serveSources(): Response {
@@ -205,13 +197,12 @@ class UsenetSourcesConfigServer(
             setup: UsenetPhoneSetup,
             page: () -> String,
             text: (Int) -> String,
-            logo: () -> ByteArray? = { null },
             startPort: Int = 8100,
             maxAttempts: Int = 10
         ): UsenetSourcesConfigServer? {
             for (port in startPort until startPort + maxAttempts) {
                 try {
-                    return UsenetSourcesConfigServer(setup, page, text, logo, port).apply { start(SOCKET_READ_TIMEOUT, false) }
+                    return UsenetSourcesConfigServer(setup, page, text, port).apply { start(SOCKET_READ_TIMEOUT, false) }
                 } catch (_: Exception) {
                     // Port in use, try the next one.
                 }

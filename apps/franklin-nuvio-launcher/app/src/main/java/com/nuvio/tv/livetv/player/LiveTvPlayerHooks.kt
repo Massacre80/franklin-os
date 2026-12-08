@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -38,6 +39,8 @@ class LiveTvPlayerHooks @Inject constructor(
     private val channelStore: com.nuvio.tv.livetv.data.LiveTvChannelStore,
     private val profileManager: ProfileManager,
     private val watchStats: WatchStatsRepository,
+    /** The app's Playback settings: Live TV uses the same decoder choice as movies and shows. */
+    private val playerSettings: com.nuvio.tv.data.local.PlayerSettingsDataStore,
 ) {
     /** A Live TV screen that can switch to a backup channel and carry on a stalled replay. */
     interface Owner {
@@ -175,6 +178,15 @@ class LiveTvPlayerHooks @Inject constructor(
                 }
         }
         scope.launch { prefs.userState.collect { playback.channelAudio = it.channelAudio; playback.channelCaptions = it.channelCaptions } }
+        // Playback settings > decoder priority ("Prefer app decoder"…): Live TV used to always
+        // put the device's decoders first, so a channel's EAC3 sound went to a decoder that only
+        // gives silence on boxes without a Dolby licence, whatever was picked there.
+        scope.launch {
+            playerSettings.playerSettings
+                .map { it.decoderPriority }
+                .distinctUntilChanged()
+                .collect { playback.decoderPriority = it }
+        }
         scope.launch {
             prefs.settings.collect {
                 playback.autoReconnect = it.autoReconnect

@@ -1,197 +1,145 @@
 package com.nuvio.tv.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowRgb565
 import coil3.request.crossfade
+import com.jio.franklin.ui.components.FranklinPosterAspect
+import com.jio.franklin.ui.components.FranklinPosterCard
+import com.jio.franklin.ui.components.FranklinTileChip
+import com.jio.franklin.ui.icons.FranklinIcons
+import com.jio.franklin.ui.theme.FranklinLayout
+import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.R
 import com.nuvio.tv.data.remote.supabase.ProfileBackgroundCatalogItem
-import com.nuvio.tv.ui.theme.NuvioTheme
 
+/** Columns of the background picker (Paper `Profiles · Edit (background)`). */
+private const val BackgroundColumns = 3
+
+/**
+ * Profile backgrounds as 16:9 media tiles: the plain page ("Normal"), the custom image set on the
+ * web (when there is one), then the catalog. The one in use carries a check chip; focus is the
+ * media tile's own (2dp primary border). [entryFocusRequester] lands on the tile in use.
+ */
 @Composable
 fun ProfileBackgroundPicker(
     backgrounds: List<ProfileBackgroundCatalogItem>,
     selectedBackgroundId: String?,
     customBackgroundUrl: String?,
     selectedBackgroundUrl: String?,
-    standardBackgroundColor: Color,
     onStandardBackgroundSelected: () -> Unit,
     onBackgroundSelected: (ProfileBackgroundCatalogItem) -> Unit,
     onCustomBackgroundSelected: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    entryFocusRequester: FocusRequester? = null
 ) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+    val customUrl = customBackgroundUrl?.takeIf { it.isNotBlank() }
+    val standardSelected = selectedBackgroundId == null && selectedBackgroundUrl == null
+    val customSelected = customUrl != null && selectedBackgroundId == null && customUrl == selectedBackgroundUrl
+    val selectedCatalogId = selectedBackgroundId.takeIf { selectedBackgroundUrl == null }
+    val entryKey = when {
+        customSelected -> "custom"
+        selectedCatalogId != null && backgrounds.any { it.id == selectedCatalogId } -> "catalog:$selectedCatalogId"
+        else -> "standard"
+    }
+    fun Modifier.entry(key: String) =
+        if (entryFocusRequester != null && key == entryKey) focusRequester(entryFocusRequester) else this
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(BackgroundColumns),
+        modifier = modifier
+            .fillMaxWidth()
+            .focusRestorer(),
+        contentPadding = PaddingValues(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(FranklinLayout.TileGap),
+        verticalArrangement = Arrangement.spacedBy(FranklinLayout.TileGap)
     ) {
-        ProfileBackgroundItem(
-            label = stringResource(R.string.profile_background_normal),
-            isSelected = selectedBackgroundId == null && selectedBackgroundUrl == null,
-            onClick = onStandardBackgroundSelected
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                lerp(NuvioTheme.colors.BackgroundElevated, standardBackgroundColor, 0.3f),
-                                lerp(NuvioTheme.colors.Background, standardBackgroundColor, 0.14f),
-                                NuvioTheme.colors.Background
-                            )
-                        )
-                    )
-            )
-        }
-        customBackgroundUrl?.takeIf { it.isNotBlank() }?.let { imageUrl ->
-            ProfileBackgroundItem(
-                label = stringResource(R.string.profile_background_custom),
-                isSelected = selectedBackgroundId == null && imageUrl == selectedBackgroundUrl,
-                onClick = onCustomBackgroundSelected
+        item(key = "standard") {
+            BackgroundTile(
+                label = stringResource(R.string.profile_background_normal),
+                selected = standardSelected,
+                onClick = onStandardBackgroundSelected,
+                modifier = Modifier.entry("standard")
             ) {
-                CustomProfileBackgroundImage(
-                    imageUrl = imageUrl,
-                    contentDescription = stringResource(R.string.profile_background_custom),
-                    modifier = Modifier.fillMaxSize()
-                )
+                Box(modifier = Modifier.fillMaxSize().background(FranklinTheme.colors.surface))
+            }
+        }
+        if (customUrl != null) {
+            item(key = "custom") {
+                BackgroundTile(
+                    label = stringResource(R.string.profile_background_custom),
+                    selected = customSelected,
+                    onClick = onCustomBackgroundSelected,
+                    modifier = Modifier.entry("custom")
+                ) {
+                    CustomProfileBackgroundImage(
+                        imageUrl = customUrl,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
         backgrounds.forEach { background ->
-            ProfileBackgroundItem(
-                label = background.displayName,
-                isSelected = selectedBackgroundUrl == null && background.id == selectedBackgroundId,
-                onClick = { onBackgroundSelected(background) }
-            ) {
-                ProfileBackgroundImage(
-                    background = background,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize()
-                )
+            item(key = "catalog:${background.id}") {
+                BackgroundTile(
+                    label = background.displayName,
+                    selected = background.id == selectedCatalogId,
+                    onClick = { onBackgroundSelected(background) },
+                    modifier = Modifier.entry("catalog:${background.id}")
+                ) {
+                    ProfileBackgroundImage(
+                        background = background,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ProfileBackgroundItem(
+private fun BackgroundTile(
     label: String,
-    isSelected: Boolean,
+    selected: Boolean,
     onClick: () -> Unit,
-    content: @Composable () -> Unit
+    modifier: Modifier = Modifier,
+    image: @Composable BoxScope.() -> Unit
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.04f else 1f,
-        animationSpec = tween(150),
-        label = "profileBackgroundScale"
+    FranklinPosterCard(
+        title = label,
+        onClick = onClick,
+        aspectRatio = FranklinPosterAspect.Landscape,
+        modifier = modifier.semantics { this.selected = selected },
+        badge = if (selected) {
+            { FranklinTileChip(text = stringResource(R.string.cd_selected), icon = FranklinIcons.Check) }
+        } else {
+            null
+        },
+        image = image
     )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isSelected) 3.dp else if (isFocused) 2.dp else 1.dp,
-        animationSpec = tween(120),
-        label = "profileBackgroundBorder"
-    )
-    val labelColor by animateColorAsState(
-        targetValue = if (isSelected || isFocused) Color.White else NuvioTheme.colors.TextSecondary,
-        animationSpec = tween(120),
-        label = "profileBackgroundLabel"
-    )
-    val shape = RoundedCornerShape(12.dp)
-
-    Column(
-        modifier = Modifier
-            .width(152.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .onFocusChanged { isFocused = it.isFocused }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .semantics {
-                role = Role.Button
-                selected = isSelected
-            },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(86.dp)
-                .clip(shape)
-                .background(NuvioTheme.colors.BackgroundCard)
-                .border(
-                    border = if (isSelected || isFocused) {
-                        NuvioTheme.focusRing.border(borderWidth)
-                    } else {
-                        BorderStroke(borderWidth, NuvioTheme.colors.Border)
-                    },
-                    shape = shape
-                )
-        ) {
-            content()
-        }
-
-        Text(
-            text = label,
-            color = labelColor,
-            fontSize = 13.sp,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
 }
 
 @Composable

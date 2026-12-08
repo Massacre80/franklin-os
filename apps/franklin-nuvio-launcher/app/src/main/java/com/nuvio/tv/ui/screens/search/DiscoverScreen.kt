@@ -38,7 +38,6 @@ import kotlin.math.roundToInt
 @Composable
 fun DiscoverScreen(
     viewModel: SearchViewModel = hiltViewModel(),
-    showBuiltInHeader: Boolean = true,
     onNavigateToDetail: (String, String, String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -49,17 +48,6 @@ fun DiscoverScreen(
     var discoverFocusedItemIndex by rememberSaveable { mutableStateOf(0) }
     var restoreDiscoverFocus by rememberSaveable { mutableStateOf(false) }
     var pendingDiscoverRestoreOnResume by rememberSaveable { mutableStateOf(false) }
-
-    val posterCardStyle = remember(uiState.posterCardWidthDp, uiState.posterCardCornerRadiusDp) {
-        val computedHeightDp = (uiState.posterCardWidthDp * 1.5f).roundToInt()
-        PosterCardStyle(
-            width = uiState.posterCardWidthDp.dp,
-            height = computedHeightDp.dp,
-            cornerRadius = uiState.posterCardCornerRadiusDp.dp,
-            focusedBorderWidth = PosterCardDefaults.Style.focusedBorderWidth,
-            focusedScale = PosterCardDefaults.Style.focusedScale
-        )
-    }
 
     LaunchedEffect(uiState.discoverLocation) {
         if (uiState.discoverLocation != DiscoverLocation.OFF) {
@@ -80,12 +68,14 @@ fun DiscoverScreen(
     }
 
     val topBarHasFocus = com.nuvio.tv.LocalTopBarHasFocus.current
+    // Under the Franklin top bar the page has no title of its own; content starts on the safe line.
+    val builtInHeader = !com.nuvio.tv.LocalFranklinTopBarShown.current
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(NuvioTheme.colors.Background)
-            .padding(top = if (showBuiltInHeader) 0.dp else 56.dp)
+            .padding(top = if (builtInHeader) 0.dp else com.nuvio.tv.LocalLauncherScreenPadding.current.calculateTopPadding())
     ) {
         if (uiState.discoverLocation == DiscoverLocation.OFF) {
             EmptyScreenState(
@@ -96,11 +86,10 @@ fun DiscoverScreen(
         } else {
             DiscoverSection(
                 uiState = uiState,
-                posterCardStyle = posterCardStyle,
                 watchedMovieIds = watchedMovieIds,
                 watchedSeriesIds = watchedSeriesIds,
                 focusResults = false,
-                showBuiltInHeader = showBuiltInHeader,
+                showBuiltInHeader = builtInHeader,
                 firstItemFocusRequester = discoverFirstItemFocusRequester,
                 focusedItemIndex = discoverFocusedItemIndex,
                 shouldRestoreFocusedItem = restoreDiscoverFocus && !topBarHasFocus,
@@ -132,7 +121,7 @@ fun DiscoverScreen(
                 onItemLongPress = { item, addonBaseUrl ->
                     viewModel.posterOptions.show(item, addonBaseUrl)
                 },
-                modifier = Modifier.padding(top = NuvioTheme.spacing.lg)
+                modifier = if (builtInHeader) Modifier.padding(top = NuvioTheme.spacing.lg) else Modifier
             )
         }
 

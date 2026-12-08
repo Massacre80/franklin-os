@@ -1,7 +1,11 @@
+import org.gradle.kotlin.dsl.support.serviceOf
 import groovy.json.JsonSlurper
 import java.security.MessageDigest
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+
+// Gradle 9 removed Project.exec; ExecOperations is the supported way to run processes.
+val execOps = serviceOf<org.gradle.process.ExecOperations>()
 
 // Applied by app/build.gradle.kts. Only source builds require Go, NDK and CMake.
 // A PIE executable is named lib*.so solely so PackageManager installs it in the
@@ -93,16 +97,16 @@ val buildTasks = abis.map { (abi, target) ->
             val cmake = File(cmakeBin, "cmake$suffix")
             check(cmake.exists()) { "Install Android SDK CMake 3.22.1 to build Usenet" }
             check(ndk.exists()) { "Install Android NDK $ndkVersion to build Usenet" }
-            project.exec {
+            execOps.exec {
                 commandLine(cmake, "-S", File(requireNotNull(engineSourceRoot), "third_party/rapidyenc-native"), "-B", nativeBuild.get().asFile,
                     "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=${File(cmakeBin, "ninja$suffix")}",
                     "-DCMAKE_TOOLCHAIN_FILE=${File(ndk, "build/cmake/android.toolchain.cmake")}",
                     "-DANDROID_ABI=$abi", "-DANDROID_PLATFORM=android-24", "-DANDROID_STL=c++_static",
                     "-DCMAKE_BUILD_TYPE=Release", "-DDISABLE_SHARED=ON", "-DDISABLE_TOOL=ON", "-DDISABLE_CRC=ON")
             }
-            project.exec { commandLine(cmake, "--build", nativeBuild.get().asFile, "--target", "rapidyenc_static", "-j", "4") }
+            execOps.exec { commandLine(cmake, "--build", nativeBuild.get().asFile, "--target", "rapidyenc_static", "-j", "4") }
             File(nativeBuild.get().asFile, "rapidyenc_static/librapidyenc.a").copyTo(File(requireNotNull(engineSourceRoot), "third_party/rapidyenc/librapidyenc_android_${target.first}.a"), overwrite = true)
-            project.exec {
+            execOps.exec {
                 workingDir(requireNotNull(engineSourceRoot))
                 environment("GOOS", "android"); environment("GOARCH", target.first); environment("CGO_ENABLED", "1")
                 if (target.first == "arm") environment("GOARM", "7")

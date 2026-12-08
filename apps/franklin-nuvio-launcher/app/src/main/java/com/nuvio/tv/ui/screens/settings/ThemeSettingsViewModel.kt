@@ -5,15 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.data.local.ThemeDataStore
 import com.nuvio.tv.data.repository.MemberAccessRepository
 import com.nuvio.tv.domain.model.AppFont
-import com.nuvio.tv.domain.model.AppIconOption
 import com.nuvio.tv.domain.model.AppTheme
 import com.nuvio.tv.domain.model.CosmeticEntitlements
 import com.nuvio.tv.domain.model.CustomThemeColors
-import com.nuvio.tv.domain.model.SettingsUiStyle
 import com.nuvio.tv.domain.model.availableAppThemes
 import com.nuvio.tv.domain.model.resolveAppTheme
 import com.nuvio.tv.domain.model.resolveCustomThemeColors
-import com.nuvio.tv.launcher.AppIconManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,9 +31,7 @@ data class ThemeSettingsUiState(
     val selectedFont: AppFont = AppFont.INTER,
     val availableFonts: List<AppFont> = AppFont.entries.toList(),
     val amoledMode: Boolean = false,
-    val amoledSurfacesMode: Boolean = false,
-    val settingsUiStyle: SettingsUiStyle = SettingsUiStyle.CLASSIC,
-    val availableSettingsUiStyles: List<SettingsUiStyle> = SettingsUiStyle.entries.toList()
+    val amoledSurfacesMode: Boolean = false
 )
 
 sealed class ThemeSettingsEvent {
@@ -45,28 +40,16 @@ sealed class ThemeSettingsEvent {
     data class SelectFont(val font: AppFont) : ThemeSettingsEvent()
     data class ToggleAmoledMode(val enabled: Boolean) : ThemeSettingsEvent()
     data class ToggleAmoledSurfacesMode(val enabled: Boolean) : ThemeSettingsEvent()
-    data class SelectSettingsUiStyle(val style: SettingsUiStyle) : ThemeSettingsEvent()
-    data object DismissAppIconFailure : ThemeSettingsEvent()
 }
 
 @HiltViewModel
 class ThemeSettingsViewModel @Inject constructor(
     private val themeDataStore: ThemeDataStore,
-    private val memberAccessRepository: MemberAccessRepository,
-    private val appIconManager: AppIconManager
+    private val memberAccessRepository: MemberAccessRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ThemeSettingsUiState())
     val uiState: StateFlow<ThemeSettingsUiState> = _uiState.asStateFlow()
-    val appIconState = appIconManager.state
-
-    private var restoreStyleFocus = false
-
-    fun consumeStyleFocusRestore(): Boolean {
-        val pending = restoreStyleFocus
-        restoreStyleFocus = false
-        return pending
-    }
 
     init {
         viewModelScope.launch {
@@ -124,15 +107,6 @@ class ThemeSettingsViewModel @Inject constructor(
                     }
                 }
         }
-        viewModelScope.launch {
-            themeDataStore.settingsUiStyle
-                .distinctUntilChanged()
-                .collectLatest { style ->
-                    _uiState.update { state ->
-                        if (state.settingsUiStyle == style) state else state.copy(settingsUiStyle = style)
-                    }
-                }
-        }
     }
 
     private fun currentTheme(): AppTheme {
@@ -146,15 +120,8 @@ class ThemeSettingsViewModel @Inject constructor(
             is ThemeSettingsEvent.SelectFont -> selectFont(event.font)
             is ThemeSettingsEvent.ToggleAmoledMode -> setAmoledMode(event.enabled)
             is ThemeSettingsEvent.ToggleAmoledSurfacesMode -> setAmoledSurfacesMode(event.enabled)
-            is ThemeSettingsEvent.SelectSettingsUiStyle -> selectSettingsUiStyle(event.style)
-            ThemeSettingsEvent.DismissAppIconFailure -> appIconManager.clearFailure()
         }
     }
-
-    fun selectAppIcon(option: AppIconOption): Boolean = appIconManager.select(option)
-
-    /** Live TV fork: "+ IPTV" on the app icon on or off. */
-    fun setIptvBranding(enabled: Boolean): Boolean = appIconManager.setIptvBranding(enabled)
 
     private fun selectTheme(theme: AppTheme) {
         if (currentTheme() == theme) return
@@ -190,14 +157,6 @@ class ThemeSettingsViewModel @Inject constructor(
         if (_uiState.value.amoledSurfacesMode == enabled) return
         viewModelScope.launch {
             themeDataStore.setAmoledSurfacesMode(enabled)
-        }
-    }
-
-    private fun selectSettingsUiStyle(style: SettingsUiStyle) {
-        if (_uiState.value.settingsUiStyle == style) return
-        restoreStyleFocus = true
-        viewModelScope.launch {
-            themeDataStore.setSettingsUiStyle(style)
         }
     }
 }

@@ -62,10 +62,11 @@ internal fun MediaServerSettingsContent(
     var signIn by remember { mutableStateOf<ServerSignInRequest?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)) {
         SettingsDetailHeader(
             title = connection.name,
-            subtitle = "${connection.statusText(providerName, uiState.failures[connection.id])} · ${connection.address}"
+            subtitle = "${connection.statusText(providerName, uiState.failures[connection.id])} · ${connection.address}",
+            onBack = onBack
         )
         SettingsGroupCard(
             modifier = Modifier
@@ -77,8 +78,8 @@ internal fun MediaServerSettingsContent(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(2.dp) // one connected group, like every settings group
                 ) {
                     item(key = "server_enabled") {
                         SettingsToggleRow(
@@ -112,17 +113,12 @@ internal fun MediaServerSettingsContent(
                         }
                     }
                     item(key = "server_libraries_label") {
-                        Column(verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)) {
-                            ServerSectionLabel(stringResource(R.string.servers_libraries))
-                            Text(
-                                text = stringResource(
-                                    if (connection.libraries.isEmpty()) R.string.servers_no_libraries else R.string.servers_libraries_description
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NuvioTheme.colors.TextSecondary,
-                                modifier = Modifier.padding(horizontal = NuvioTheme.spacing.sm)
+                        SettingsSectionLabel(
+                            text = stringResource(R.string.servers_libraries),
+                            description = stringResource(
+                                if (connection.libraries.isEmpty()) R.string.servers_no_libraries else R.string.servers_libraries_description
                             )
-                        }
+                        )
                     }
                     items(connection.libraries, key = { "library_${it.id}" }) { library ->
                         SettingsToggleRow(

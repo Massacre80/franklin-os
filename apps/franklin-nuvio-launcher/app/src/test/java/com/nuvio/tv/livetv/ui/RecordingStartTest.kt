@@ -2,7 +2,6 @@ package com.nuvio.tv.livetv.ui
 
 import androidx.lifecycle.ViewModelStore
 import com.nuvio.tv.MainDispatcherRule
-import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.livetv.data.LiveTvChannelStore
 import com.nuvio.tv.livetv.data.LiveTvPreferences
 import com.nuvio.tv.livetv.data.LiveTvRepository
@@ -187,10 +186,6 @@ class RecordingStartTest {
             every { repository.guideGeneration } returns MutableStateFlow(0)
             every { repository.autoMatches } returns MutableStateFlow(emptyMap())
             val channels = mockk<LiveTvChannelStore> { every { displayChannels } returns MutableStateFlow(emptyList()) }
-            val layout = mockk<LayoutPreferenceDataStore> {
-                every { modernSidebarEnabled } returns MutableStateFlow(false)
-                every { modernSidebarBlurEnabled } returns MutableStateFlow(false)
-            }
             val scheduler = mockk<LiveTvRecordingScheduler>(relaxed = true)
             every { scheduler.schedules } returns MutableStateFlow(emptyList())
             every { scheduler.series } returns MutableStateFlow(emptyList())
@@ -210,7 +205,7 @@ class RecordingStartTest {
                 every { matches } returns MutableStateFlow(emptyMap())
             }
             viewModel = LiveTvViewModel(repository, prefs, playback, LiveTvSession(repository, prefs), channels, mockk(relaxed = true),
-                mockk(relaxed = true), layout, mockk(relaxed = true), recorder, scheduler, mockk(relaxed = true), sports, mockk(relaxed = true))
+                mockk(relaxed = true), mockk(relaxed = true), recorder, scheduler, mockk(relaxed = true), sports, mockk(relaxed = true))
             store.put("recording", viewModel)
         }
     }

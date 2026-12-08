@@ -11,6 +11,7 @@ import com.nuvio.tv.livetv.model.LiveChannel
 import com.nuvio.tv.livetv.model.LiveTvSettings
 import com.nuvio.tv.livetv.model.LiveUserState
 import com.nuvio.tv.livetv.player.LiveTvPlaybackController
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
@@ -217,6 +218,8 @@ class SportsKnownChannelsTest {
         every { preferences.userState } returns MutableStateFlow(LiveUserState())
         every { preferences.sportsSettingsJson } returns MutableStateFlow(settings.toJson())
         every { preferences.sportsMineJson } returns followsJson
+        every { preferences.sportsShowInSidebar } returns MutableStateFlow<Boolean?>(null)
+        coEvery { preferences.sportsShowInSidebarNow() } returns true
         val channels = mockk<LiveTvChannelStore>()
         every { channels.displayChannels } returns MutableStateFlow(listOf(channel))
         repository = SportsRepository(

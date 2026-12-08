@@ -4,7 +4,6 @@ import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import fi.iki.elonen.NanoHTTPD
-import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
 
 class AddonConfigServer(
@@ -16,7 +15,6 @@ class AddonConfigServer(
     private val tmdbSearchProvider: ((TmdbSourceSearchRequest) -> List<TmdbSourceSearchResultInfo>)? = null,
     private val traktMetadataProvider: ((TraktSourceMetadataRequest) -> TraktSourceMetadataInfo?)? = null,
     private val traktSearchProvider: ((TraktSourceSearchRequest) -> List<TraktSourceSearchResultInfo>)? = null,
-    private val logoProvider: (() -> ByteArray?)? = null,
     port: Int = 8080
 ) : NanoHTTPD(port) {
 
@@ -37,7 +35,6 @@ class AddonConfigServer(
 
         return when {
             method == Method.GET && uri == "/" -> serveWebPage()
-            method == Method.GET && uri == "/logo.png" -> serveLogo()
             method == Method.GET && uri == "/api/state" -> servePageState()
             method == Method.GET && uri == "/api/addons" -> serveAddonList()
             method == Method.POST && uri == "/api/addons" -> handleAddonUpdate(session)
@@ -57,20 +54,6 @@ class AddonConfigServer(
             "text/html; charset=utf-8",
             AddonWebPage.getHtml(context, webConfigMode)
         )
-    }
-
-    private fun serveLogo(): Response {
-        val bytes = logoProvider?.invoke()
-        return if (bytes != null) {
-            newFixedLengthResponse(
-                Response.Status.OK,
-                "image/png",
-                ByteArrayInputStream(bytes),
-                bytes.size.toLong()
-            )
-        } else {
-            newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
-        }
     }
 
     private fun serveCollections(): Response {
@@ -232,7 +215,6 @@ class AddonConfigServer(
             tmdbSearchProvider: ((TmdbSourceSearchRequest) -> List<TmdbSourceSearchResultInfo>)? = null,
             traktMetadataProvider: ((TraktSourceMetadataRequest) -> TraktSourceMetadataInfo?)? = null,
             traktSearchProvider: ((TraktSourceSearchRequest) -> List<TraktSourceSearchResultInfo>)? = null,
-            logoProvider: (() -> ByteArray?)? = null,
             startPort: Int = 8080,
             maxAttempts: Int = 10
         ): AddonConfigServer? {
@@ -247,7 +229,6 @@ class AddonConfigServer(
                         tmdbSearchProvider = tmdbSearchProvider,
                         traktMetadataProvider = traktMetadataProvider,
                         traktSearchProvider = traktSearchProvider,
-                        logoProvider = logoProvider,
                         port = port
                     )
                     server.start(SOCKET_READ_TIMEOUT, false)

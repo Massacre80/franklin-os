@@ -24,7 +24,6 @@ object BackupPhoneServer {
         val languageTag: String,
         val isRtl: Boolean,
         val title: String,
-        val brandName: String,
         val connectedTo: String,
         val saveHeading: String,
         val saveText: String,
@@ -49,7 +48,6 @@ object BackupPhoneServer {
                     languageTag = languageTag,
                     isRtl = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL,
                     title = resources.getString(R.string.iptv_backup_phone_title),
-                    brandName = resources.getString(R.string.iptv_phone_brand_name),
                     connectedTo = resources.getString(R.string.iptv_phone_connected_to, tvName),
                     saveHeading = resources.getString(R.string.iptv_backup_phone_save_heading),
                     saveText = resources.getString(R.string.iptv_backup_phone_save_text),
@@ -81,7 +79,6 @@ object BackupPhoneServer {
     fun start(
         texts: Texts,
         accent: String,
-        logo: () -> ByteArray?,
         backup: () -> Pair<String, ByteArray>?,
         onRestore: (LiveTvBackupFile.Backup) -> String,
     ): Handle? {
@@ -91,7 +88,7 @@ object BackupPhoneServer {
         Thread {
             while (!server.isClosed) {
                 val client = try { server.accept() } catch (e: Exception) { break }
-                Thread { serve(client, token, texts, accent, logo, backup, onRestore) }.apply { isDaemon = true; start() }
+                Thread { serve(client, token, texts, accent, backup, onRestore) }.apply { isDaemon = true; start() }
             }
         }.apply { isDaemon = true; name = "backup-phone"; start() }
         return Handle("http://$ip:${server.localPort}/$token", server)
@@ -134,7 +131,6 @@ object BackupPhoneServer {
         token: String,
         texts: Texts,
         accent: String,
-        logo: () -> ByteArray?,
         backup: () -> Pair<String, ByteArray>?,
         onRestore: (LiveTvBackupFile.Backup) -> String,
     ) {
@@ -164,7 +160,6 @@ object BackupPhoneServer {
                 when {
                     method == "GET" && path == token ->
                         send("200 OK", "text/html; charset=utf-8", page(token, texts, accent).toByteArray(Charsets.UTF_8))
-                    method == "GET" && path == "$token/logo.png" -> logo()?.let { send("200 OK", "image/png", it) } ?: notFound()
                     method == "GET" && path == "$token/backup" -> {
                         val (name, bytes) = backup() ?: return@use notFound()
                         // The name in plain ASCII and in full (RFC 5987), so every phone keeps ".nptv".
@@ -230,7 +225,6 @@ object BackupPhoneServer {
 body{margin:0;background:#0E0E12;color:#F2F2F5;font-family:-apple-system,Roboto,"Segoe UI",sans-serif}
 main{max-width:480px;margin:0 auto;padding:28px 20px 32px;display:flex;flex-direction:column;gap:20px}
 .top{display:flex;flex-direction:column;align-items:center;gap:14px}
-.logo{width:220px;height:auto}
 .chip{display:flex;align-items:center;gap:8px;background:#17171D;border:1px solid #26262F;border-radius:999px;padding:6px 12px;font-size:13px;color:#C9C9D3}
 .dot{width:8px;height:8px;border-radius:50%;background:#3DDC97}
 .card{background:#15151B;border:1px solid #24242D;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px}
@@ -246,7 +240,6 @@ h2{margin:0;font-size:19px}
 .note{margin:0;font-size:12px;color:#8E8E9B;text-align:center;line-height:1.5}
 </style></head><body><main>
 <div class="top">
-<img class="logo" src="/${esc(token)}/logo.png" alt="${esc(texts.brandName)}" onerror="this.hidden=true">
 <div class="chip"><span class="dot"></span><span>${esc(texts.connectedTo)}</span></div>
 </div>
 <div class="card"><h2>${esc(texts.saveHeading)}</h2><p class="sub">${esc(texts.saveText)}</p>

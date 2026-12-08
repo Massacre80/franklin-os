@@ -199,40 +199,10 @@ private object HomeRowFocus {
     @Volatile var homeShownAt = 0L
 }
 
-/**
- * Picking Home in Nuvio's side menu asks the Live TV row (when it's on top) to take the
- * highlight, instead of Nuvio jumping to Continue watching.
- */
+/** Remote activity seen by the Home Live TV row. */
 object LiveTvHomeFocus {
-    val requests = kotlinx.coroutines.flow.MutableStateFlow(0)
-    @Volatile var pending = false
-    fun request() {
-        pending = true
-        requests.value++
-    }
-
     /** When the remote was last used (set by the app's key handling). */
     @Volatile var lastKeyAt = 0L
-
-    /** Whether the Live TV row has the highlight right now, and when it last lost it. */
-    @Volatile var rowHasFocus = false
-    @Volatile var lostAt = 0L
-    @Volatile private var restoreAfterMenu = false
-
-    /** The side menu opened: remember whether it was opened from the Live TV row. */
-    fun menuOpened() {
-        restoreAfterMenu = rowHasFocus || android.os.SystemClock.uptimeMillis() - lostAt < 700
-    }
-
-    /**
-     * The side menu closed over Home: Nuvio puts the highlight back on its own rows, which
-     * don't include the Live TV row. Only if the menu was opened from the Live TV row does the
-     * highlight go back to it; otherwise Nuvio's own choice (the row you were on) stands.
-     */
-    fun menuClosed() {
-        if (restoreAfterMenu) { LiveTvHomeReveal.open.value = true; request() }
-        restoreAfterMenu = false
-    }
 }
 
 @Composable
@@ -287,16 +257,6 @@ private fun LiveTvHomeRowContent(
         runCatching { listState.scrollToItem(0) }
         runCatching { firstCard.requestFocus() }
     }
-    // Home chosen from Nuvio's side menu: the row takes the highlight (after Nuvio's own).
-    val focusRequests by LiveTvHomeFocus.requests.collectAsStateWithLifecycle()
-    androidx.compose.runtime.LaunchedEffect(focusRequests) {
-        if (!LiveTvHomeFocus.pending) return@LaunchedEffect
-        LiveTvHomeFocus.pending = false
-        // Back from the menu: the card you were on (Nuvio restores its own rows first).
-        kotlinx.coroutines.delay(250)
-        val target = lastFocusedKey?.let { cardFocus[it] }
-        runCatching { (target ?: firstCard).requestFocus() }.onFailure { runCatching { firstCard.requestFocus() } }
-    }
     val alpha by androidx.compose.animation.core.animateFloatAsState(
         1f, label = "liveRowAlpha"
     )
@@ -323,12 +283,10 @@ private fun LiveTvHomeRowContent(
                 }
                 .onFocusChanged {
                     if (rowHasFocus && !it.hasFocus) {
-                        LiveTvHomeFocus.lostAt = android.os.SystemClock.uptimeMillis()
                         // Highlight gone back into your rows (or anywhere else): tuck the row away.
                         LiveTvHomeReveal.open.value = false
                     }
                     rowHasFocus = it.hasFocus
-                    LiveTvHomeFocus.rowHasFocus = it.hasFocus
                 }
                 .graphicsLayer { this.alpha = alpha }
                 .padding(vertical = 6.dp)

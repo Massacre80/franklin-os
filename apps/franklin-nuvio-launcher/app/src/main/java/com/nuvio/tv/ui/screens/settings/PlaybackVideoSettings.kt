@@ -250,12 +250,12 @@ private fun AfrCapabilityWarningCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(SettingsSecondaryCardRadius))
+            .clip(com.jio.franklin.ui.theme.FranklinShapes.Card)
             .background(NuvioTheme.colors.BackgroundCard)
             .border(
                 width = NuvioTheme.spacing.hairline,
                 color = warningTone.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(SettingsSecondaryCardRadius)
+                shape = com.jio.franklin.ui.theme.FranklinShapes.Card
             )
             .padding(14.dp)
     ) {

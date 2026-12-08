@@ -80,8 +80,8 @@ fun DebugSettingsContent(
         LazyColumn(
             state = debugListState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = NuvioTheme.spacing.md, bottom = NuvioTheme.spacing.xxl),
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+            contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+            verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
         ) {
             // ── Popup / Dialog Testing ──
             item(key = "debug_popup_header") {

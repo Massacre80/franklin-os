@@ -378,15 +378,11 @@ fun OnDemandHomeScreen(
     }
     val requestTrailerForItem: (MetaPreview) -> Unit = { item -> if (trailersActive) viewModel.requestTrailer(item.id) }
 
-    // Back opens the menu, like on every other menu page. Added here because otherwise Back
-    // went to the page underneath (Home) on this one. The layouts' own Back handling (scroll a
-    // row back to its start, close a full screen trailer) and any open dialog still come first,
-    // and with the menu open Back is left to the app (exit).
-    val openSidebar = com.nuvio.tv.LocalOpenSidebar.current
-    val sidebarOpen = com.nuvio.tv.LocalSidebarExpanded.current
+    // Back from the page goes up to the launcher's top bar (MainActivity's LauncherScaffold); the
+    // layouts' own Back handling (scroll a row back to its start, close a full screen trailer)
+    // and any open dialog come first.
     val topFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val topContentFocus = com.nuvio.tv.LocalContentFocusRequester.current
-    androidx.activity.compose.BackHandler(enabled = !sidebarOpen) { openSidebar() }
     // In a folder's page: Back returns to Tidy View (See all over it handles its own Back).
     androidx.activity.compose.BackHandler(enabled = inFolder && seeAllUid == null) { folderId = null }
 
@@ -584,7 +580,7 @@ fun OnDemandHomeScreen(
                 .padding(top = 24.dp, end = 32.dp)
                 // Down from these buttons: into the titles. In the Grid layout there's nothing
                 // directly below them for Down to find, so it went nowhere (you had to go out to
-                // the menu and back); then it goes to where the page's highlight was.
+                // the top bar and back); then it goes to where the page's highlight was.
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionDown) return@onPreviewKeyEvent false
                     if (topFocusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)) true

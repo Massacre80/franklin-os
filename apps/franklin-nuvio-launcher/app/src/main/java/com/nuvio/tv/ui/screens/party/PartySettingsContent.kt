@@ -35,10 +35,6 @@ fun PartySettingsContent(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
     ) {
-        SettingsDetailHeader(
-            title = stringResource(R.string.party_title),
-            subtitle = stringResource(R.string.party_settings_description),
-        )
         SettingsGroupCard {
             if (party != null) {
                 SettingsActionRow(

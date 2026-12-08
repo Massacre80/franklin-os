@@ -68,7 +68,7 @@ fun CalendarScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(NuvioTheme.colors.Background)
-            .padding(top = if (showBuiltInHeader) NuvioTheme.spacing.xl else 74.dp)
+            .padding(top = com.nuvio.tv.LocalLauncherScreenPadding.current.calculateTopPadding())
     ) {
         CalendarHeader(
             showBuiltInHeader = showBuiltInHeader,
@@ -120,7 +120,7 @@ private fun CalendarHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = NuvioTheme.spacing.xxxl),
+            .padding(horizontal = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(

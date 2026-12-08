@@ -1,60 +1,60 @@
 package com.nuvio.tv.livetv.player
 
-import android.graphics.Bitmap
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.view.PixelCopy
-import android.view.SurfaceView
-import androidx.media3.common.Player
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import java.lang.ref.WeakReference
-import java.util.WeakHashMap
-import kotlin.coroutines.resume
+import androidx.media3.common.C
+import androidx.media3.exoplayer.ExoPlayer
 
 /**
- * Which screen each player is drawing on, so the picture can be looked at after it moves
- * (from the Sports window to full screen, say). On some TV chips the picture freezes there
- * after one frame while the sound goes on; a tiny copy of the screen taken a second apart
- * shows whether it's still moving.
+ * Whether the picture is still moving, told from the player itself: how many frames the video
+ * decoder has put out, and the time of the last frame handed to the screen. On some TV chips
+ * the picture freezes after one frame when the video moves to another screen (the Sports window
+ * to full screen) while the sound goes on; then no new frame comes out although the playing
+ * position keeps going.
+ *
+ * This used to compare tiny copies of the screen (PixelCopy of the video's SurfaceView). Reading
+ * back hardware video buffers that way aborts the app on Mali GPUs when the system draws with
+ * Vulkan (VK_ERROR_DEVICE_LOST in the copy), so nothing is read back from the screen any more.
  */
-internal object LivePictureCheck {
-    private val views = WeakHashMap<Player, WeakReference<SurfaceView>>()
-    private val main by lazy { Handler(Looper.getMainLooper()) }
+internal class LivePictureCheck {
+    /** Presentation time of the last frame handed to the screen (playback thread writes it). */
+    @Volatile private var lastFrameUs: Long = C.TIME_UNSET
+    @Volatile private var framesOut: Long = 0L
 
-    @Synchronized fun attach(player: Player, view: SurfaceView) { views[player] = WeakReference(view) }
-
-    @Synchronized fun detach(player: Player, view: SurfaceView) {
-        if (views[player]?.get() === view) views.remove(player)
+    /** From the player's VideoFrameMetadataListener: a frame is about to be shown. */
+    fun onFrame(presentationTimeUs: Long) {
+        lastFrameUs = presentationTimeUs
+        framesOut++
     }
 
-    @Synchronized private fun viewOf(player: Player): SurfaceView? = views[player]?.get()
+    /** One look at the player: frames out so far and where it's playing. */
+    class Sample internal constructor(
+        val rendered: Int,
+        val framesOut: Long,
+        val lastFrameUs: Long,
+        val positionMs: Long,
+    )
 
-    /** A tiny copy of what [player] is showing, or null if it can't be looked at. */
-    suspend fun sample(player: Player): IntArray? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
-        val view = viewOf(player) ?: return null
-        if (!view.isAttachedToWindow || view.width < 2 || view.height < 2) return null
-        if (!view.holder.surface.isValid) return null
-        val bmp = runCatching { Bitmap.createBitmap(SAMPLE_W, SAMPLE_H, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
-        // Not recycled by hand: a copy still on its way after a timeout writes into it.
-        val result = withTimeoutOrNull(SAMPLE_TIMEOUT_MS) {
-            suspendCancellableCoroutine<Int> { cont ->
-                runCatching {
-                    PixelCopy.request(view, bmp, { r -> if (cont.isActive) cont.resume(r) }, main)
-                }.onFailure { if (cont.isActive) cont.resume(PixelCopy.ERROR_UNKNOWN) }
-            }
-        }
-        if (result != PixelCopy.SUCCESS) return null
-        val pixels = IntArray(SAMPLE_W * SAMPLE_H).also { bmp.getPixels(it, 0, SAMPLE_W, 0, 0, SAMPLE_W, SAMPLE_H) }
-        // One colour all over (all black, as some boxes return for protected or tunnelled
-        // video): says nothing about whether the picture moves.
-        val first = pixels[0]
-        return pixels.takeIf { p -> p.any { it != first } }
+    fun sample(player: ExoPlayer): Sample = Sample(
+        rendered = player.videoDecoderCounters?.let { c -> c.ensureUpdated(); c.renderedOutputBufferCount } ?: -1,
+        framesOut = framesOut,
+        lastFrameUs = lastFrameUs,
+        positionMs = player.currentPosition,
+    )
+
+    /**
+     * Still between two looks: the playing position went on (so it isn't paused or waiting for
+     * data), but no new frame came out, by the decoder's count or by the frames handed to the
+     * screen.
+     */
+    fun still(before: Sample, now: Sample): Boolean {
+        if (now.positionMs - before.positionMs < MIN_ADVANCE_MS) return false
+        val noRendered = now.rendered >= 0 && before.rendered >= 0 && now.rendered == before.rendered
+        val noFrames = now.framesOut == before.framesOut ||
+            (now.lastFrameUs != C.TIME_UNSET && now.lastFrameUs == before.lastFrameUs)
+        return noRendered || noFrames
     }
 
-    private const val SAMPLE_W = 48
-    private const val SAMPLE_H = 27
-    private const val SAMPLE_TIMEOUT_MS = 500L
+    private companion object {
+        /** How far the position must go on between two looks (they're about a second apart). */
+        const val MIN_ADVANCE_MS = 300L
+    }
 }

@@ -64,3 +64,13 @@ BOARD_WPA_SUPPLICANT_PRIVATE_LIB_SOONG := //hardware/realtek/wlan:lib_driver_cmd
 
 ## SELinux: franklin vendor additions (te_macros: rw_dir_file used by g12 sepolicy)
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
+
+## Apps render through Skia Vulkan (HWUI), like SurfaceFlinger's RenderEngine already does.
+## Sets ro.hwui.use_vulkan=true in vendor/build.prop (build/make/core/sysprop_config.mk).
+## Measured on the box with debug.hwui.renderer=skiavk: Home scroll jank 85% -> 58%
+## (p50 73 -> 57 ms), Discover grid 55% -> 41% (p50 61 -> 48 ms); Home, Quick Settings,
+## scrims and posters checked visually.
+## Known driver limit (Mali-G31 r47p0): PixelCopy readback of a hardware video surface aborts the app
+## (VK_ERROR_DEVICE_LOST in Readback::copySurfaceInto). Our apps must not read back video frames;
+## the launcher's Live TV freeze check uses player frame counters instead (2026-12-08).
+TARGET_USES_VULKAN := true

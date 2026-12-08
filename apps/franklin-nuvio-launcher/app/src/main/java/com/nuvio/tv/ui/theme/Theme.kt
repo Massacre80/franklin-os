@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.theme
 
+import com.jio.franklin.ui.theme.DefaultFranklinColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
@@ -11,7 +12,6 @@ import androidx.tv.material3.darkColorScheme
 import com.nuvio.tv.domain.model.AppFont
 import com.nuvio.tv.domain.model.AppTheme
 import com.nuvio.tv.domain.model.CustomThemeColors
-import com.nuvio.tv.domain.model.SettingsUiStyle
 
 data class NuvioExtendedColors(
     val backgroundElevated: Color,
@@ -29,10 +29,10 @@ val LocalNuvioColors = staticCompositionLocalOf {
 
 val LocalNuvioExtendedColors = staticCompositionLocalOf {
     NuvioExtendedColors(
-        backgroundElevated = NuvioPrimitives.graphiteContainerLow,
-        backgroundCard = NuvioPrimitives.graphiteContainer,
-        textSecondary = NuvioPrimitives.graphiteVariant,
-        textTertiary = NuvioPrimitives.graphiteMuted,
+        backgroundElevated = DefaultFranklinColors.surfaceContainerLow,
+        backgroundCard = DefaultFranklinColors.surfaceContainer,
+        textSecondary = DefaultFranklinColors.onSurfaceVariant,
+        textTertiary = DefaultFranklinColors.onSurfaceMuted,
         focusRing = ThemeColors.White.focusRing,
         focusBackground = ThemeColors.White.focusBackground,
         rating = Color(0xFFFFD700)
@@ -45,8 +45,6 @@ val LocalAppTheme = staticCompositionLocalOf { AppTheme.WHITE }
 
 val LocalThemePalette = staticCompositionLocalOf { ThemeColors.White }
 
-val LocalSettingsUiStyle = staticCompositionLocalOf { SettingsUiStyle.CLASSIC }
-
 val LocalNuvioFocusRingStyle = staticCompositionLocalOf {
     createFocusRingStyle(ThemeColors.White)
 }
@@ -58,7 +56,6 @@ fun NuvioTheme(
     appFont: AppFont = AppFont.INTER,
     amoledMode: Boolean = false,
     amoledSurfacesMode: Boolean = false,
-    settingsUiStyle: SettingsUiStyle = SettingsUiStyle.CLASSIC,
     customThemeColors: CustomThemeColors = CustomThemeColors.Default,
     content: @Composable () -> Unit
 ) {
@@ -99,12 +96,14 @@ fun NuvioTheme(
     )
 
     CompositionLocalProvider(
+        // The Franklin design system (tv-ui/core-ui) that every Franklin component reads.
+        com.jio.franklin.ui.theme.LocalFranklinColors provides DefaultFranklinColors,
+        com.jio.franklin.ui.theme.LocalFranklinTypography provides com.jio.franklin.ui.theme.DefaultFranklinTypography,
         LocalNuvioColors provides colorScheme,
         LocalNuvioExtendedColors provides extendedColors,
         LocalNuvioTextStyles provides textStyles,
         LocalAppTheme provides appTheme,
         LocalThemePalette provides palette,
-        LocalSettingsUiStyle provides settingsUiStyle,
         LocalNuvioFocusRingStyle provides focusRingStyle,
         androidx.tv.material3.LocalTextStyle provides typography.bodyMedium,
         androidx.compose.material3.LocalTextStyle provides typography.bodyMedium
@@ -183,9 +182,4 @@ object NuvioTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalAppTheme.current
-
-    val settingsUiStyle: SettingsUiStyle
-        @Composable
-        @ReadOnlyComposable
-        get() = LocalSettingsUiStyle.current
 }

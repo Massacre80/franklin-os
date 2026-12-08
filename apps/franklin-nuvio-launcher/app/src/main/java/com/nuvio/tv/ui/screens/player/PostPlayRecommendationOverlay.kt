@@ -216,6 +216,9 @@ fun PostPlayRecommendationOverlay(
         }
     }
 
+    // A trailer playing in the recommendation: Back stops it (the player's own Back handles the
+    // rest). The remote's Back reaches back callbacks, not this overlay's key handler.
+    androidx.activity.compose.BackHandler(enabled = state.isVisible && state.isTrailerPlaying) { onStopTrailer() }
     AnimatedVisibility(
         visible = state.isVisible,
         enter = fadeIn(animationSpec = tween(360)),

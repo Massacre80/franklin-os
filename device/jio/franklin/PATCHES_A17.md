@@ -316,3 +316,45 @@ boot DTB dts, A17 SF dump). Stock power HAL = power.aidl-service.droidlogic +
 powerhint.json (Phase 3 port target). Stock fstab: /data plaintext, zram 640 MB,
 /mnt/vendor/tee ext4 (TA storage — needed for Widevine L1 phase).
 HARDWARE.md v2 (device/jio/franklin/ + Mac jistb/) = full hardware source of truth.
+
+## 2026-12-08 — Dolby AC-3/E-AC-3: no vendor decoders (silent DD+ audio)
+Symptom: DD+ (E-AC-3) streams play with no sound. AAC streams and UI sounds are fine.
+The player's "prefer device decoder" picked `c2.amlogic.audio.decoder.eac3`. With the app's
+FFmpeg decoder, the same stream has sound (user-verified).
+Cause: those components need Dolby's licensed decoder library. Both the stock firmware and the
+LOS g12 blobs ship only the passthrough helper `/odm/lib/libHwAudio_dcvdec.so` (19–21 KB: ddp header
+parsing and `dpt_process`, no PCM decode). No MS12 library exists. The S905X2 has no audio decode
+hardware: Dolby decode is always CPU code in the licensed library. The stock Jio `media_codecs.xml`
+comments out `OMX.amlogic.audio.decoder.ac3/eac3` for this reason. g12-common (written for
+licensed boxes) advertises them, so on our PCM-only TV they produced silence.
+Fix: `configs/media/media_codecs_amlogic_audio.xml` is the g12 list without the ddp include,
+copied over the g12-common file. The copy must stay above the g12-common inherit-product line in
+device.mk, because for a duplicate destination the first PRODUCT_COPY_FILES entry wins. Placed below it,
+the g12 copy won, which the built `vendor/etc` file showed. DTS-HD and the Amlogic ffmpeg component are unchanged, as on stock.
+Apps now fall back to their own Dolby decoder (Media3 FFmpeg in the launcher), or to encoded
+passthrough when a sink supports E-AC-3.
+
+## 2026-12-08 — Vulkan HWUI kept; known limit with video readback
+The launcher crashed twice during Live TV: a RenderThread abort, `VK_ERROR_DEVICE_LOST` in
+`Readback::copySurfaceInto`, from `PixelCopy.request(SurfaceView)` on the playing video
+(LivePictureCheck). With `debug.hwui.renderer=skiagl` the same playback ran without crashing. Decision
+(user): keep `TARGET_USES_VULKAN` for its measured launcher gains, and remove video-frame readback from
+our apps (the freeze check now uses ExoPlayer frame counters). Third-party apps that PixelCopy a
+video surface could still hit this driver fault.
+
+## 2026-12-08 — Google sign-in with phone or computer (SetupWraith add-account screen)
+Requirement: every "add Google account" must offer sign-in from any phone or computer (QR), as on
+other Android TVs. Mechanism, from the APK manifests: Play services sends
+`com.google.android.gms.auth.addaccount.PRE_ADD_ACCOUNT`. SetupWraith's
+`com.google.android.tvsetup.app.AddAccountActivity` (QR / Android / iOS sign-in) handles it. Play services'
+own `PreAddAccountActivity` is only the priority -1 fallback (remote typing). FranklinRemoteSetup used to
+`overrides: ["SetupWraithPrebuilt"]`, so on the box only the fallback resolved (verified with query-activities).
+Change: the override is removed, so SetupWraith is installed again. Its setup entry points `.MainActivity`
+(HOME + SETUP_WIZARD, priority 4) and `.RecoveryActivity` (HOME) are disabled from first boot with a
+product sysconfig `component-override` (`FranklinRemoteSetup/franklin-setupwraith-overrides.xml`),
+applied by PackageManager at scan (ScanPackageUtils.configurePackageComponents), the same mechanism as
+device/google/atv/atv-component-overrides.xml. FranklinRemoteSetup stays the only setup wizard.
+To verify on a fresh first boot: our setup runs; SetupWraith never starts setup or takes Home;
+PRE_ADD_ACCOUNT resolves to AddAccountActivity; the QR sign-in works; and what SetupWraith's
+BootCompletedReceiver does.
+

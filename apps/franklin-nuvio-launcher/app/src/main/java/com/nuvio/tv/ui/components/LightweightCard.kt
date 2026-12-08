@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import androidx.compose.ui.graphics.nativePaint
 import android.os.Build
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.core.CubicBezierEasing
@@ -238,7 +239,7 @@ private class CardGlowNode(
     }
 
     private fun applyShadowLayer() {
-        val frameworkPaint = paint.asFrameworkPaint()
+        val frameworkPaint = paint.nativePaint
         frameworkPaint.color = color.copy(alpha = 0f).toArgb()
         frameworkPaint.setShadowLayer(glowBlurRadiusPx, 0f, 0f, color.toArgb())
     }

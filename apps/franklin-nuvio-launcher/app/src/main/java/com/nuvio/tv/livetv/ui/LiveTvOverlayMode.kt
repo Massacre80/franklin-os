@@ -366,6 +366,17 @@ private fun OverlayModeContent(
             if (okPending) { okPending = false; openRecordMenu() }
         }
     }
+    // Back, a level at a time (the remote's Back reaches back callbacks, not the key handler
+    // below): dates → shows → channels, groups → channels, then the overlay closes.
+    androidx.activity.compose.BackHandler {
+        activity++
+        when (level) {
+            OverlayLevel.CHANNELS -> onClose()
+            OverlayLevel.GROUPS -> { applyPendingGroup(); headingAt = null; level = OverlayLevel.CHANNELS }
+            OverlayLevel.SCHEDULE -> level = OverlayLevel.CHANNELS
+            OverlayLevel.DATES -> level = OverlayLevel.SCHEDULE
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -536,7 +547,7 @@ private fun OverlayModeContent(
             )
             Spacer(Modifier.height(14.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                MenuItem("Find & stream in Nuvio", Modifier.focusRequester(first)) {
+                MenuItem("Find & stream in your add-ons", Modifier.focusRequester(first)) {
                     futurePrompt = null
                     onFindInNuvio(p, ch)
                 }
@@ -1215,6 +1226,8 @@ private fun BackupFlyoutContent(
         delay(900)
         restingIndex = index
     }
+    // Back closes the flyout (the remote's Back reaches back callbacks, not the key handler).
+    androidx.activity.compose.BackHandler { onClose() }
     Column(
         modifier = modifier
             .width(340.dp)

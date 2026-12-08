@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon: 108dp layers, glyph kept to 48dp inside the 72dp safe zone. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/launcher_icon_background" />
+    <foreground>
+        <inset android:drawable="@drawable/ic_home_glyph" android:inset="30dp" />
+    </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/ic_home_glyph" android:inset="30dp" />
+    </monochrome>
+</adaptive-icon>

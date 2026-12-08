@@ -411,7 +411,8 @@ fun AdvancedSettingsContent(
     LazyColumn(
         state = networkListState,
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = SettingsListBottomPadding),
+        verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)
     ) {
         item(key = "header") {
             Row(
@@ -419,11 +420,7 @@ fun AdvancedSettingsContent(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                SettingsDetailHeader(
-                    modifier = Modifier.weight(1f),
-                    title = stringResource(R.string.settings_advanced),
-                    subtitle = stringResource(R.string.settings_advanced_subtitle)
-                )
+                Spacer(modifier = Modifier.weight(1f))
                 AnimatedVisibility(
                     visible = testState != NetworkTestState.Idle,
                     enter = fadeIn(),
@@ -552,6 +549,17 @@ fun AdvancedSettingsContent(
                         scope.launch {
                             profileManager.setConfirmExitEnabled(!confirmExitEnabled)
                         }
+                    }
+                )
+                // Ends the app and opens it again from a fresh task (as Home when it's the TV's
+                // Home app), without going through the system's fallback Home.
+                SettingsActionRow(
+                    title = stringResource(R.string.advanced_restart_launcher),
+                    subtitle = stringResource(R.string.advanced_restart_launcher_subtitle),
+                    onClick = {
+                        val isHome = context.getSystemService(android.app.role.RoleManager::class.java)
+                            ?.isRoleHeld(android.app.role.RoleManager.ROLE_HOME) == true
+                        com.nuvio.tv.core.runtime.RestartActivity.restart(context, isHome)
                     }
                 )
             }

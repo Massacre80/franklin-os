@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -164,6 +165,60 @@ internal fun HomeViewModel.observeTmdbSettingsPipeline() {
     }
 }
 
+/** A manifest that was never fetched: no version, no catalogs, no resources (see AddonRepositoryImpl). */
+private fun Addon.isUnfetchedPlaceholder(): Boolean =
+    version.isEmpty() && catalogs.isEmpty() && resources.isEmpty()
+
+/** Something on Home is missing because of the network: placeholder addons, failed rows, or no rows. */
+internal fun HomeViewModel.needsHomeRecovery(): Boolean =
+    addonsCache.any { it.isUnfetchedPlaceholder() } ||
+        failedCatalogKeys.isNotEmpty() ||
+        !hasAnyCatalogRows()
+
+/**
+ * Shared by the Retry button and network recovery.
+ * 1. Re-fetch addon manifests that never loaded (offline start). When they arrive,
+ *    observeInstalledAddonsPipeline sees the new addon list and loads their catalogs itself.
+ * 2. Reload catalogs from the addons already known, unless every addon is still a placeholder
+ *    (that load would only flash "no catalog addons" before step 1 delivers the real ones).
+ * Network recovery only runs when needsHomeRecovery(); the Retry button always reloads.
+ */
+internal fun HomeViewModel.recoverHomeContent(reason: String, requestedByUser: Boolean) {
+    viewModelScope.launch {
+        val addonsRetried = runCatching { addonRepository.retryUnavailableAddons() }.getOrDefault(false)
+        val allPlaceholders = addonsCache.isNotEmpty() && addonsCache.all { it.isUnfetchedPlaceholder() }
+        val failedRows = failedCatalogKeys.size
+        val noRows = !hasAnyCatalogRows()
+        Log.i(
+            HomeViewModel.TAG,
+            "Home recovery ($reason): addonsRetried=$addonsRetried allPlaceholders=$allPlaceholders failedRows=$failedRows noRows=$noRows"
+        )
+        if (addonsRetried && allPlaceholders) return@launch
+        if (requestedByUser || failedRows > 0 || noRows) {
+            loadAllCatalogsPipeline(addonsCache, forceReload = true)
+        }
+    }
+}
+
+/**
+ * Nuvio is HOME, so it usually starts at boot before Wi-Fi/Ethernet is up, and a connection can
+ * drop and return later. On every network recovery, retry what is missing; DNS and captive-portal
+ * validation can lag the callback, so check again a few times while anything is still missing.
+ */
+internal fun HomeViewModel.observeNetworkRecoveryForHome() {
+    viewModelScope.launch {
+        networkRecovery.generation
+            .drop(1) // current value = state at subscription, not a recovery
+            .collectLatest {
+                for (waitMs in longArrayOf(1_500L, 5_000L, 15_000L)) {
+                    delay(waitMs)
+                    if (!needsHomeRecovery()) break
+                    recoverHomeContent(reason = "network", requestedByUser = false)
+                }
+            }
+    }
+}
+
 @OptIn(FlowPreview::class)
 internal fun HomeViewModel.observeInstalledAddonsPipeline() {
     viewModelScope.launch {
@@ -236,6 +291,7 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
     tmdbEnrichFocusJob?.cancel()
     pendingTmdbEnrichItemId = null
     clearEnrichmentFailures()
+    failedCatalogKeys.clear()
     lastHeroEnrichmentSignature = null
     lastHeroEnrichedItems = emptyList()
     heroItemOrder = emptyList()
@@ -500,6 +556,7 @@ internal fun HomeViewModel.loadCatalogPipeline(
                         if (!isRefresh || !mergeRefreshedCatalogRow(key, result.data, requestedByUser, forceReplace)) {
                             replaceCatalogRow(key, result.data)
                         }
+                        failedCatalogKeys.remove(key)
                         // Trigger MDBList batch for newly loaded catalog data.
                         onCatalogRowItemsChanged(key)
                         // Remove placeholder descriptor now that real data is available
@@ -537,6 +594,7 @@ internal fun HomeViewModel.loadCatalogPipeline(
                             type = catalog.apiType,
                             catalogId = catalog.id
                         )
+                        failedCatalogKeys.add(errorKey)
                         // Remove placeholder on error so it doesn't show forever
                         synchronized(catalogStateLock) {
                             placeholderDescriptors.removeAll { it.catalogKey == errorKey }

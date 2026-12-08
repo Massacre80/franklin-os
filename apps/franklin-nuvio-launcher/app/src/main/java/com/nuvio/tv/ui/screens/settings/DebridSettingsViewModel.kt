@@ -15,7 +15,6 @@ import com.nuvio.tv.core.qr.QrCodeGenerator
 import com.nuvio.tv.core.server.DebridFormatterConfigServer
 import com.nuvio.tv.core.server.DebridFormatterSettings
 import com.nuvio.tv.core.server.DeviceIpAddress
-import com.nuvio.tv.core.util.readAppLogoBytes
 import com.nuvio.tv.data.local.DebridSettingsDataStore
 import com.nuvio.tv.data.remote.dto.PremiumizeDeviceTokenDto
 import com.nuvio.tv.data.remote.dto.TorboxDeviceTokenDto
@@ -51,7 +50,6 @@ class DebridSettingsViewModel @Inject constructor(
     private val premiumizeApi: PremiumizeApi
 ) : ViewModel() {
     private var formatterServer: DebridFormatterConfigServer? = null
-    private val logoBytes: ByteArray? by lazy { context.readAppLogoBytes() }
 
     private val _uiState = MutableStateFlow(DebridSettingsUiState())
     val uiState: StateFlow<DebridSettingsUiState> = _uiState.asStateFlow()
@@ -117,8 +115,7 @@ class DebridSettingsViewModel @Inject constructor(
                     dataStore.setStreamPreferences(settings.streamPreferences)
                 }
             },
-            context = context,
-            logoProvider = { logoBytes }
+            context = context
         )
         val server = formatterServer
         if (server == null) {

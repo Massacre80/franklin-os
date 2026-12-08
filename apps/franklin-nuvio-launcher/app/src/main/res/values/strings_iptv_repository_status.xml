@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="iptv_repository_status_updating_playlist">Updating playlist \"%1$s\"…</string>
+    <string name="iptv_repository_status_updating_addon_progress">Updating playlist \"%1$s\"… %2$,d channels</string>
+    <string name="iptv_repository_status_groups_progress">%1$d of %2$d groups</string>
+    <string name="iptv_repository_status_addon_partial">Part of \"%1$s\" took too long and was left out. Update the playlist to try again.</string>
     <string name="iptv_repository_status_reading_channels">Reading channels…</string>
     <string name="iptv_repository_status_downloading_guide">Downloading guide \"%1$s\"…</string>
     <string name="iptv_repository_status_downloading_guide_label">Downloading guide \"%1$s\"</string>

@@ -31,6 +31,8 @@ class InstalledAppsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     suspend fun image(app: InstalledApp, shape: AppTileShape = AppTileShapeStore.shape.value): Bitmap? = repository.image(app, shape)
+    /** The icon and tint for [app]'s tile: the same on Home and the Apps page. */
+    suspend fun tileVisual(app: InstalledApp): AppTileVisual = repository.tileVisual(app)
     fun launch(app: InstalledApp) = repository.launch(app)
     /** Moves [app] within the Home row: hidden apps are stepped over. */
     fun move(app: InstalledApp, delta: Int) = repository.move(apps.value, app, delta, skipHidden = true)

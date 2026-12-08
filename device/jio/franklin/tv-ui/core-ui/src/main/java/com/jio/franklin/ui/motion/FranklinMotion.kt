@@ -2,6 +2,8 @@ package com.jio.franklin.ui.motion
 
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
@@ -12,8 +14,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
@@ -79,6 +86,75 @@ object FranklinMotion {
         return enter togetherWith exit
     }
 
+    // region Tween tokens (M3 Expressive easing and duration scale; same values as the launcher)
+    //
+    // For things that must never overshoot: sheets and overlays sliding in from an edge, pages
+    // stepping inside a sheet, fades and loading pulses. Springs above stay for focus and scale.
+    // Every tween here follows the system animator duration scale (Compose reads
+    // ANIMATOR_DURATION_SCALE), so "Remove animations" makes them instant.
+
+    /** M3 easing curves. */
+    object Easing {
+        /** Most on-screen movement and fades (also the launcher's "emphasized"). */
+        val Standard: androidx.compose.animation.core.Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+        /** Something arriving on screen: fast start, long gentle settle. */
+        val EmphasizedDecelerate: androidx.compose.animation.core.Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+
+        /** Something leaving the screen along the way it came: slow start, quick exit. */
+        val EmphasizedAccelerate: androidx.compose.animation.core.Easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+
+        /** Fades that go out of view. */
+        val StandardAccelerate: androidx.compose.animation.core.Easing = CubicBezierEasing(0.3f, 0f, 1f, 1f)
+
+        /** Symmetric in-out, for looping pulses. */
+        val Pulse: androidx.compose.animation.core.Easing = CubicBezierEasing(0.37f, 0f, 0.63f, 1f)
+    }
+
+    /** M3 duration tokens, in milliseconds. */
+    object Duration {
+        /** Small fades: content leaving during a page step. */
+        const val Short3: Int = 150
+
+        /** Exits of large surfaces (a sheet leaving) and short fades in. */
+        const val Short4: Int = 200
+
+        /** Page steps inside a surface; rows fading in. */
+        const val Medium2: Int = 300
+
+        /** Large surfaces arriving from a screen edge (the launcher's overlay duration). */
+        const val Medium4: Int = 400
+
+        /** One half-cycle of a loading pulse (the launcher's shimmer duration is a full 1200). */
+        const val Pulse: Int = 900
+    }
+
+    /** A tween with the given duration and easing; no overshoot. */
+    fun <T> tween(durationMillis: Int, easing: androidx.compose.animation.core.Easing, delayMillis: Int = 0): TweenSpec<T> =
+        androidx.compose.animation.core.tween(durationMillis = durationMillis, delayMillis = delayMillis, easing = easing)
+
+    /** Large surface (sheet, panel) arriving from a screen edge. */
+    fun <T> surfaceEnter(): TweenSpec<T> = tween(Duration.Medium4, Easing.EmphasizedDecelerate)
+
+    /** The same surface leaving along the same path. */
+    fun <T> surfaceExit(): TweenSpec<T> = tween(Duration.Short4, Easing.EmphasizedAccelerate)
+
+    /**
+     * Horizontal shared-axis step between pages of one surface (M3): the old page fades out
+     * quickly while drifting away, the new one drifts in by [distancePx] and fades in after it.
+     * No overshoot. [forward] slides towards the start (deeper); back slides towards the end.
+     */
+    fun sharedAxisX(forward: Boolean, distancePx: Int): ContentTransform {
+        val dir = if (forward) 1 else -1
+        val enter = fadeIn(animationSpec = tween(Duration.Medium2 - Duration.Short3 / 2, Easing.Standard, delayMillis = Duration.Short3 / 2)) +
+            slideInHorizontally(animationSpec = tween(Duration.Medium2, Easing.EmphasizedDecelerate)) { distancePx * dir }
+        val exit = fadeOut(animationSpec = tween(Duration.Short3 / 2 + 15, Easing.StandardAccelerate)) +
+            slideOutHorizontally(animationSpec = tween(Duration.Medium2, Easing.EmphasizedAccelerate)) { -distancePx * dir / 2 }
+        return enter togetherWith exit
+    }
+
+    // endregion
+
     /**
      * Subtle vertical pane transition for Settings detail panes.
      */
@@ -132,4 +208,19 @@ fun Modifier.franklinStaggerEntrance(
         alpha = alphaAnim.value
         translationY = offsetAnim.value
     }
+}
+
+/**
+ * False while the system says not to animate (developer option "Animator duration scale" off,
+ * or "Remove animations"). Follows the setting live. Use it to hold looping animations still:
+ * one-shot tweens already finish at once by themselves.
+ */
+@Composable
+fun rememberMotionEnabled(): Boolean {
+    val enabled by produceState(initialValue = true) {
+        // The window's scale is snapshot state that Compose keeps in step with the setting.
+        val scale = coroutineContext[MotionDurationScale] ?: return@produceState
+        snapshotFlow { scale.scaleFactor > 0f }.collect { value = it }
+    }
+    return enabled
 }

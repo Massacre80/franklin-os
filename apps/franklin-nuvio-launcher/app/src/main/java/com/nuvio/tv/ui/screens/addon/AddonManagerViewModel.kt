@@ -44,7 +44,6 @@ import com.nuvio.tv.core.tmdb.TmdbCollectionSourceResolver
 import com.nuvio.tv.core.trakt.TraktPublicListSourceResolver
 import com.nuvio.tv.core.usenet.UsenetSourceConfiguration
 import com.nuvio.tv.core.usenet.UsenetSourceSettings
-import com.nuvio.tv.core.util.readAppLogoBytes
 import com.nuvio.tv.data.local.CollectionsDataStore
 import com.nuvio.tv.data.repository.TrackingAddonConsentController
 import com.nuvio.tv.data.repository.isTrackingAddon
@@ -121,7 +120,6 @@ class AddonManagerViewModel @Inject constructor(
     }
 
     private var server: AddonConfigServer? = null
-    private val logoBytes: ByteArray? by lazy { context.readAppLogoBytes() }
     private var homeCatalogOrderKeys: List<String> = emptyList()
     private var disabledHomeCatalogKeys: Set<String> = emptySet()
     private var followAddonsOrderEnabled: Boolean = false
@@ -416,8 +414,7 @@ class AddonManagerViewModel @Inject constructor(
             tmdbMetadataProvider = { request -> fetchTmdbSourceMetadata(request) },
             tmdbSearchProvider = { request -> searchTmdbSources(request) },
             traktMetadataProvider = { request -> fetchTraktSourceMetadata(request) },
-            traktSearchProvider = { request -> searchTraktSources(request) },
-            logoProvider = { logoBytes }
+            traktSearchProvider = { request -> searchTraktSources(request) }
         )
 
         val activeServer = server

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Copyright (C) 2012 The Android Open Source Project
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+-->
+
+<!--
+    franklin (JHSD200): Amlogic vendor audio decoders, without Dolby AC-3/E-AC-3.
+
+    Replaces device/amlogic/g12-common/configs/media/media_codecs_amlogic_audio.xml,
+    which also includes media_codecs_amlogic_audio_ddp.xml
+    (c2.amlogic.audio.decoder.ac3 / .eac3). Those components need Dolby's licensed
+    decoder library. This box ships only the passthrough helper
+    (/odm/lib/libHwAudio_dcvdec.so, stock and LOS alike: ddp header parsing / dpt_process,
+    no PCM decode). On a PCM-only HDMI sink they output silence. The stock Jio
+    firmware disables them the same way: its media_codecs.xml comments out
+    OMX.amlogic.audio.decoder.ac3/eac3 and keeps only DTS-HD.
+
+    Not advertising them lets each app use its own Dolby decoder (e.g. Media3
+    FFmpeg) or encoded passthrough (AudioTrack E-AC-3) when the sink supports it.
+-->
+<Included>
+	<Include href="media_codecs_amlogic_audio_dtshd.xml"/>
+	<Include href="media_codecs_amlogic_audio_ffmpeg.xml"/>
+</Included>

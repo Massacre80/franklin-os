@@ -35,9 +35,9 @@ class FranklinHomeBringIntoViewTest {
 
     @Test
     fun `hero height adapts to viewport and stays within content bounds`() {
-        assertEquals(313.2f, franklinHomeHeroHeight(540).value, 0.1f)
-        assertEquals(280f, franklinHomeHeroHeight(360).value, 0.1f)
-        assertEquals(338f, franklinHomeHeroHeight(900).value, 0.1f)
+        assertEquals(334.8f, franklinHomeHeroHeight(540).value, 0.1f)
+        assertEquals(300f, franklinHomeHeroHeight(360).value, 0.1f)
+        assertEquals(400f, franklinHomeHeroHeight(900).value, 0.1f)
     }
 
     @Test

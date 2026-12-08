@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.jio.franklin.ui.theme.FranklinTheme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -74,7 +75,7 @@ fun WatchNextHomeRow(
                 fontFamily = InterFamily,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = NuvioPrimitives.graphitePrimary,
+                color = FranklinTheme.colors.onSurface,
                 style = TextStyle(textMotion = TextMotion.Animated)
             )
             Text(
@@ -82,10 +83,10 @@ fun WatchNextHomeRow(
                 fontFamily = JetBrainsMonoFamily,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
-                color = NuvioPrimitives.graphiteMuted,
+                color = FranklinTheme.colors.onSurfaceMuted,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(NuvioPrimitives.graphiteContainer)
+                    .background(FranklinTheme.colors.surfaceContainer)
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             )
         }
@@ -121,8 +122,8 @@ private fun WatchNextCard(
             .onFocusChanged { focused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(shape = cardShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = NuvioPrimitives.graphiteContainer,
-            focusedContainerColor = NuvioPrimitives.graphiteContainerHigh
+            containerColor = FranklinTheme.colors.surfaceContainer,
+            focusedContainerColor = FranklinTheme.colors.surfaceContainerHigh
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
@@ -130,7 +131,7 @@ private fun WatchNextCard(
                 shape = cardShape
             ),
             focusedBorder = Border(
-                border = BorderStroke(1.dp, NuvioPrimitives.graphitePrimary),
+                border = BorderStroke(1.dp, FranklinTheme.colors.primary),
                 shape = cardShape
             )
         ),
@@ -152,9 +153,9 @@ private fun WatchNextCard(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to Color(0x55191A1E),
-                            0.45f to Color(0x18191A1E),
-                            1f to Color(0xE8191A1E)
+                            0f to FranklinTheme.colors.surface.copy(alpha = 0.33f),
+                            0.45f to FranklinTheme.colors.surface.copy(alpha = 0.09f),
+                            1f to FranklinTheme.colors.surface.copy(alpha = 0.91f)
                         )
                     )
             )
@@ -165,7 +166,7 @@ private fun WatchNextCard(
                     .align(Alignment.TopStart)
                     .padding(10.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xCC191A1E))
+                    .background(FranklinTheme.colors.surface.copy(alpha = 0.8f))
                     .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
@@ -173,7 +174,7 @@ private fun WatchNextCard(
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
-                    color = NuvioPrimitives.graphitePrimary,
+                    color = FranklinTheme.colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -191,7 +192,7 @@ private fun WatchNextCard(
                     fontFamily = InterFamily,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = NuvioPrimitives.graphitePrimary,
+                    color = FranklinTheme.colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(textMotion = TextMotion.Animated)
@@ -202,7 +203,7 @@ private fun WatchNextCard(
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Normal,
-                        color = NuvioPrimitives.graphiteVariant,
+                        color = FranklinTheme.colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -222,8 +223,8 @@ private fun WatchNextCard(
                                 .height(3.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(
-                                    if (focused) NuvioPrimitives.graphitePrimary
-                                    else NuvioPrimitives.graphiteVariant
+                                    if (focused) FranklinTheme.colors.primary
+                                    else FranklinTheme.colors.onSurfaceVariant
                                 )
                         )
                     }

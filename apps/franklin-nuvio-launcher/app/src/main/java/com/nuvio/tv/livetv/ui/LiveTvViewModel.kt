@@ -46,9 +46,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Matches Nuvio's side-menu setting: classic drawer, modern floating panel, or modern with blur. */
-enum class LiveMenuStyle { CLASSIC, MODERN, MODERN_BLUR }
-
 /**
  * Counts each time the app is opened (MainActivity created fresh). Android TV usually keeps the
  * app running in the background after Back or Home, so "once per app launch" has to mean once
@@ -124,7 +121,6 @@ class LiveTvViewModel @Inject constructor(
     private val channelStore: com.nuvio.tv.livetv.data.LiveTvChannelStore,
     private val posterResolver: com.nuvio.tv.livetv.data.LiveTvPosterResolver,
     private val matcher247: com.nuvio.tv.livetv.data.LiveTv247Matcher,
-    layoutPrefs: com.nuvio.tv.data.local.LayoutPreferenceDataStore,
     driveSync: com.nuvio.tv.livetv.sync.LiveTvDriveSync,
     val recorder: com.nuvio.tv.livetv.record.LiveTvRecorder,
     val scheduler: com.nuvio.tv.livetv.record.LiveTvRecordingScheduler,
@@ -139,23 +135,6 @@ class LiveTvViewModel @Inject constructor(
     }
 
 
-    /** Nuvio's side-menu appearance (Layout settings), so Live TV panels can match it. */
-    val menuStyle: StateFlow<LiveMenuStyle> = combine(
-        layoutPrefs.modernSidebarEnabled,
-        layoutPrefs.modernSidebarBlurEnabled
-    ) { modern, blur ->
-        when {
-            !modern -> LiveMenuStyle.CLASSIC
-            blur && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S -> LiveMenuStyle.MODERN_BLUR
-            else -> LiveMenuStyle.MODERN
-        }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, LiveMenuStyle.CLASSIC)
-
-    /** True once the side-menu look has really been read (until then [menuStyle] is only a placeholder). */
-    val menuStyleLoaded: StateFlow<Boolean> = combine(
-        layoutPrefs.modernSidebarEnabled,
-        layoutPrefs.modernSidebarBlurEnabled
-    ) { _, _ -> true }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
 
     /**
@@ -267,6 +246,11 @@ class LiveTvViewModel @Inject constructor(
 
     private val hasSources: StateFlow<Boolean> = prefs.playlists.map { it.isNotEmpty() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    /** Any channel read from the playlists at all (hidden ones too): false until a new playlist's first channels are in. */
+    val hasAnyChannels: StateFlow<Boolean> = repository.channels.map { it.isNotEmpty() }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.channels.value.isNotEmpty())
 
     /**
      * Channels with the user's renames and renumbering applied. Worked out once for the whole
@@ -478,6 +462,9 @@ class LiveTvViewModel @Inject constructor(
         searchQuery.value = q
         session.currentGroupId.value = ChannelGroup.SEARCH
     }
+
+    /** The guide is showing search results (set right away, before [uiState] catches up). */
+    fun isSearching(): Boolean = session.currentGroupId.value == ChannelGroup.SEARCH
 
     /** Back from search results: the group you were in before searching (or the first group). */
     fun leaveSearch() {
@@ -1649,21 +1636,10 @@ class LiveTvViewModel @Inject constructor(
 
     fun renameGroup(groupId: String, name: String?) = viewModelScope.launch { prefs.setGroupName(groupId, name) }
 
-    /** Playlist id -> name, for the playlist headings in the group list. */
+    /** Playlist id -> name (the playlist shown in the guide's info panel). */
     val playlistNames: StateFlow<Map<String, String>> = prefs.playlists
         .map { list -> list.associate { it.id to it.name } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
-
-    /** Add-on channel lists (id → whether guide matching by name is on), for their heading's menu. */
-    val addonPlaylists: StateFlow<Map<String, Boolean>> = prefs.playlists
-        .map { list -> list.filter { it.isAddon }.associate { it.id to it.guideNameMatch } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
-
-    fun setGuideNameMatch(playlistId: String, on: Boolean) = viewModelScope.launch { repository.setGuideNameMatch(playlistId, on) }
-
-    fun updatePlaylistNow(playlistId: String) = repository.updatePlaylistNow(playlistId)
-
-    fun renamePlaylist(playlistId: String, name: String) = viewModelScope.launch { repository.renamePlaylist(playlistId, name) }
 
     /** Playlists folded away in the group list (saved, so they stay folded next time). */
     val collapsedPlaylists = session.collapsedPlaylists
@@ -1745,13 +1721,6 @@ class LiveTvViewModel @Inject constructor(
                         ?.let { com.nuvio.tv.livetv.model.placedChannel(it, k, userState.value) }
                 } else null
         }
-
-    /**
-     * The channel as the current group shows it, for on-screen labels: with "Number channels
-     * 1, 2, 3… in each group" on, its number in that group (as in the guide), not the playlist's.
-     */
-    fun shownChannel(key: String?): LiveChannel? =
-        key?.let { k -> uiState.value.channels.firstOrNull { it.key == k } } ?: channelByKey(key)
 
     // ------------------------------------------------------------ recording
 

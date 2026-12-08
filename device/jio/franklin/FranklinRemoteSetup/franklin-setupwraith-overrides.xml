@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-License-Identifier: Apache-2.0
+
+     franklin: Google's TV setup app (com.google.android.tungsten.setupwraith) ships only for
+     its add-account screen. tvsetup.app.AddAccountActivity answers Play services'
+     com.google.android.gms.auth.addaccount.PRE_ADD_ACCOUNT, so every "Add Google account"
+     shows Google's TV sign-in with the QR / phone / computer option. Without it, Play
+     services falls back to its priority -1 PreAddAccountActivity (remote typing only).
+
+     FranklinRemoteSetup stays the setup wizard. SetupWraith's own setup and Home entry
+     points are disabled from first boot with the platform's component-override (applied by
+     PackageManager at package scan, ScanPackageUtils.configurePackageComponents), the same
+     mechanism as device/google/atv/atv-component-overrides.xml.
+-->
+<config>
+    <component-override package="com.google.android.tungsten.setupwraith">
+        <!-- MAIN + HOME + SETUP_WIZARD (priority 4): Google TV first-run setup -->
+        <component class=".MainActivity" enabled="false" />
+        <!-- MAIN + HOME: setup recovery entry -->
+        <component class=".RecoveryActivity" enabled="false" />
+    </component-override>
+</config>

@@ -5,34 +5,30 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LiveTvQuickFiltersTest {
-    @Test
-    fun exposesPaperCategoriesOnlyWhenTheirRealGroupsExist() {
-        val groups = listOf(
-            ChannelGroup(ChannelGroup.ALL, "All channels", count = 20, special = true),
-            ChannelGroup(ChannelGroup.FAVORITES, "Favorites", count = 5, special = true),
-            ChannelGroup("sport", "Sports · Live", count = 12),
-            ChannelGroup("news", "World News", count = 4),
-            ChannelGroup("kids", "Kids Cartoons", count = 5),
-            ChannelGroup("drama", "Drama", count = 8)
-        )
+    private val groups = listOf(
+        ChannelGroup(ChannelGroup.SEARCH, "Search", 0, special = true),
+        ChannelGroup(ChannelGroup.FAVORITES, "Favorites", count = 5, special = true),
+        ChannelGroup(ChannelGroup.RECENT, "Recently watched", count = 3, special = true),
+        ChannelGroup(ChannelGroup.ALL, "All channels", count = 20, special = true),
+        ChannelGroup("sport", "Sports · Live", count = 12),
+        ChannelGroup("news", "World News", count = 4)
+    )
 
-        assertEquals(
-            listOf("Favorites", "Sports", "News", "Kids", "All"),
-            liveTvQuickFilters(groups).map { it.label }
-        )
-        assertEquals(
-            listOf(ChannelGroup.FAVORITES, "sport", "news", "kids", ChannelGroup.ALL),
-            liveTvQuickFilters(groups).map { it.group.id }
-        )
+    @Test
+    fun chipsAreFavoritesAndAll() {
+        assertEquals(listOf("Favorites", "All"), liveTvQuickFilters(groups).map { it.label })
+        assertEquals(listOf(ChannelGroup.FAVORITES, ChannelGroup.ALL), liveTvQuickFilters(groups).map { it.group.id })
     }
 
     @Test
-    fun keepsAllAndFavoritesWithoutInventingMissingCategories() {
-        val groups = listOf(
-            ChannelGroup(ChannelGroup.ALL, "All channels", count = 20, special = true),
-            ChannelGroup(ChannelGroup.FAVORITES, "Favorites", count = 0, special = true)
-        )
+    fun dropdownHasEveryOtherGroupButNotSearch() {
+        assertEquals(listOf(ChannelGroup.RECENT, "sport", "news"), liveTvPickerGroups(groups).map { it.id })
+    }
 
-        assertEquals(listOf("Favorites", "All"), liveTvQuickFilters(groups).map { it.label })
+    @Test
+    fun hiddenSpecialGroupsAreNotInvented() {
+        val noSpecials = groups.filter { !it.special }
+        assertEquals(emptyList<String>(), liveTvQuickFilters(noSpecials).map { it.label })
+        assertEquals(listOf("sport", "news"), liveTvPickerGroups(noSpecials).map { it.id })
     }
 }

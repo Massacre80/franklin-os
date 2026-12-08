@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.theme
 
+import com.jio.franklin.ui.theme.DefaultFranklinColors
 import androidx.compose.ui.graphics.Color
 import com.nuvio.tv.domain.model.AppTheme
 import com.nuvio.tv.domain.model.CustomThemeColors
@@ -83,23 +84,23 @@ object ThemeColors {
 
     // Default Franklin Monochrome Graphite M3E Theme
     val White = ThemeColorPalette(
-        secondary = NuvioPrimitives.graphitePrimary,
-        secondaryVariant = NuvioPrimitives.graphiteVariant,
-        onSecondary = NuvioPrimitives.graphiteOnPrimary,
-        onSecondaryVariant = NuvioPrimitives.graphiteOnPrimary,
-        focusRing = NuvioPrimitives.graphitePrimary,
-        focusBackground = NuvioPrimitives.graphiteContainerHigh,
-        background = NuvioPrimitives.graphiteSurface,
-        backgroundElevated = NuvioPrimitives.graphiteContainerLow,
-        backgroundCard = NuvioPrimitives.graphiteContainer,
-        surface = NuvioPrimitives.graphiteContainerLow,
-        surfaceVariant = NuvioPrimitives.graphiteContainerHigh,
-        panel = NuvioPrimitives.graphiteContainerLow,
-        overlay = NuvioPrimitives.graphiteSolidOverlay,
-        field = NuvioPrimitives.graphiteContainer,
-        menu = NuvioPrimitives.graphiteContainerLow,
-        modal = NuvioPrimitives.graphiteContainer,
-        playerOverlay = Color(0xCC191A1E)
+        secondary = DefaultFranklinColors.primary,
+        secondaryVariant = DefaultFranklinColors.onSurfaceVariant,
+        onSecondary = DefaultFranklinColors.onPrimary,
+        onSecondaryVariant = DefaultFranklinColors.onPrimary,
+        focusRing = DefaultFranklinColors.primary,
+        focusBackground = DefaultFranklinColors.surfaceContainerHigh,
+        background = DefaultFranklinColors.surface,
+        backgroundElevated = DefaultFranklinColors.surfaceContainerLow,
+        backgroundCard = DefaultFranklinColors.surfaceContainer,
+        surface = DefaultFranklinColors.surfaceContainerLow,
+        surfaceVariant = DefaultFranklinColors.surfaceContainerHigh,
+        panel = DefaultFranklinColors.surfaceContainerLow,
+        overlay = DefaultFranklinColors.surface.copy(alpha = 0.9f),
+        field = DefaultFranklinColors.surfaceContainer,
+        menu = DefaultFranklinColors.surfaceContainerLow,
+        modal = DefaultFranklinColors.surfaceContainer,
+        playerOverlay = DefaultFranklinColors.surface.copy(alpha = 0.8f)
     )
 
     fun getColorPalette(

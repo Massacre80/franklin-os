@@ -1,3 +1,7 @@
+import org.gradle.kotlin.dsl.support.serviceOf
+
+// Gradle 9 removed Project.exec; ExecOperations is the supported way to run processes.
+val execOps = serviceOf<org.gradle.process.ExecOperations>()
 // Build the isolated Comskip executable against the FFmpeg already packaged by the player.
 val mpv = configurations.detachedConfiguration(dependencies.create(
     "io.github.abdallahmehiz:mpv-android-lib-android:${extra["dvrMpvVersion"]}@aar"
@@ -27,13 +31,13 @@ val builds = listOf("armeabi-v7a").map { abi ->
         inputs.file(toolchain)
         outputs.file(output)
         doLast {
-            project.exec {
+            execOps.exec {
                 commandLine(cmakeExe, "-S", source, "-B", build.get().asFile, "-G", "Ninja",
                     "-DCMAKE_MAKE_PROGRAM=$ninjaExe", "-DCMAKE_TOOLCHAIN_FILE=$toolchain",
                     "-DANDROID_ABI=$abi", "-DANDROID_PLATFORM=android-24", "-DANDROID_STL=c++_static",
                     "-DCMAKE_BUILD_TYPE=Release", "-DMPV_LIBS=${extracted.get().dir("jni").asFile}")
             }
-            project.exec { commandLine(cmakeExe, "--build", build.get().asFile, "--target", "dvr", "-j", "2") }
+            execOps.exec { commandLine(cmakeExe, "--build", build.get().asFile, "--target", "dvr", "-j", "2") }
             val destination = output.get().asFile
             destination.parentFile.mkdirs()
             File(build.get().asFile, destination.name).copyTo(destination, overwrite = true)

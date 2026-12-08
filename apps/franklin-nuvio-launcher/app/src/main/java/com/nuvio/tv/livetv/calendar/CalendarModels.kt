@@ -71,13 +71,13 @@ data class CalendarFollow(
 data class CalendarFollowing(val follow: CalendarFollow, val reasons: Set<CalendarReason>) {
     val bell: Boolean get() = CalendarReason.BELL in reasons
 
-    /** Why it's followed, for its card ("WATCHING"); null for a bell (the card shows the bell). */
+    /** Why it's followed, for its card ("Watching"); null for a bell (the card shows the bell). */
     val why: String?
         get() = when {
             bell -> null
-            CalendarReason.WATCHING in reasons -> "WATCHING"
-            CalendarReason.LIBRARY in reasons -> "LIBRARY"
-            CalendarReason.LISTS in reasons -> "YOUR LISTS"
+            CalendarReason.WATCHING in reasons -> "Watching"
+            CalendarReason.LIBRARY in reasons -> "Library"
+            CalendarReason.LISTS in reasons -> "Your lists"
             else -> null
         }
 }
@@ -318,9 +318,9 @@ data class CalendarShowInfo(
 )
 
 /** The side menu's pages that can be moved or taken off (Settings → Menu & Features). */
+/** The pages of the launcher's top bar (Settings → Menu & Features), in their saved order. */
 object SideMenuPages {
     const val HOME = "home"
-    const val SEARCH = "search"
     const val LIBRARY = "library"
     const val CALENDAR = "calendar"
     const val LIVE_TV = "livetv"
@@ -330,13 +330,8 @@ object SideMenuPages {
     const val DISCOVER = "discover"
     const val DOWNLOADS = "downloads"
 
-    val DEFAULT_ORDER = listOf(HOME, DISCOVER, SEARCH, LIBRARY, CALENDAR, LIVE_TV, SPORTS, ON_DEMAND, RECORDINGS, DOWNLOADS)
-
-    val NAMES = mapOf(
-        HOME to "Home", SEARCH to "Search", LIBRARY to "Library", CALENDAR to "Calendar", LIVE_TV to "Live TV",
-        SPORTS to "Sports", ON_DEMAND to "On Demand", DISCOVER to "Discover", RECORDINGS to "Recordings",
-        DOWNLOADS to "Downloads"
-    )
+    // Search is the bar's search button, not a page tab (an old saved order's "search" is dropped).
+    val DEFAULT_ORDER = listOf(HOME, DISCOVER, LIBRARY, CALENDAR, LIVE_TV, SPORTS, ON_DEMAND, RECORDINGS, DOWNLOADS)
 
     /** The order as saved, with any page it doesn't mention in its usual place. */
     fun order(saved: String): List<String> {
@@ -354,9 +349,6 @@ object SideMenuPages {
     }
 
     fun hidden(saved: String): Set<String> = saved.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-
-    /** Live TV's own pages (a thin line goes above the first of them). */
-    val LIVE_FAMILY = setOf(LIVE_TV, SPORTS, ON_DEMAND, RECORDINGS)
 }
 
 /** The time TVmaze gives for [this] (its first airing), used to find it in the guide. */

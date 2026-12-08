@@ -3,6 +3,18 @@
 package com.nuvio.tv.livetv.sports
 
 import com.nuvio.tv.R
+import androidx.tv.material3.Text
+import com.jio.franklin.ui.components.FranklinButtonGroup
+import com.jio.franklin.ui.components.FranklinButtonSize
+import com.jio.franklin.ui.components.FranklinConnectedButton
+import com.jio.franklin.ui.components.FranklinDropdownOption
+import com.jio.franklin.ui.components.FranklinEmptyState
+import com.jio.franklin.ui.components.FranklinFilterDropdown
+import com.jio.franklin.ui.components.FranklinIconButton
+import com.jio.franklin.ui.icons.FranklinHugeIcons
+import com.jio.franklin.ui.icons.FranklinIcons
+import com.jio.franklin.ui.theme.FranklinShapes
+import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.remote.RemoteAction
 import com.nuvio.tv.remote.RemoteScreen
 import com.nuvio.tv.remote.host.RemoteActionHost
@@ -77,16 +89,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.outlined.Event
-import androidx.compose.material.icons.outlined.EmojiEvents
-import androidx.compose.material.icons.outlined.SettingsInputAntenna
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -139,15 +141,13 @@ import java.util.Locale
 
 /** Asks the Sports page to do something when it opens (from Settings, a reminder…). */
 object SportsLaunch {
-    @Volatile private var openPicker = false
     @Volatile private var openEvent: String? = null
 
-    fun openPicker() { openPicker = true }
-    @Volatile private var openArrange = false
-    /** Open Follow Teams & Leagues straight on Arrange My Sports (from Sports settings). */
-    fun openArrange() { openArrange = true; openPicker = true }
-    fun takeOpenArrange(): Boolean = openArrange.also { openArrange = false }
-    fun takeOpenPicker(): Boolean = openPicker.also { openPicker = false }
+    /**
+     * Set by the Sports page before it opens Settings: Settings › Live TV › Sports opens on Teams
+     * and leagues. Settings clears it once that page is showing.
+     */
+    val openFollowSettings = kotlinx.coroutines.flow.MutableStateFlow(false)
     /** Where a game was opened from (a page's route and its name), for Back on the game page. */
     data class Origin(val route: String, val label: String)
     /** An [Origin] route meaning "Live TV, full screen" (a game opened from the player's Games list). */
@@ -222,6 +222,10 @@ private const val CHIP_NETWORKS = "networks"
 /** Width of the game list next to the video window. */
 private val LIST_WIDTH = 470.dp
 
+/** Page margins: the launcher's screen margins, the header under the launcher's top bar. */
+internal val SPORTS_MARGIN = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal
+internal val SPORTS_TOP = 18.dp
+
 /**
  * The Sports page. With the video window on (the default): the games on the left and a video
  * window on the right, where games play while you browse. With it off: the same cards, two to a
@@ -242,7 +246,9 @@ fun SportsScreen(
     /** Back on a game opened from another page (the Calendar): that page's route. */
     onReturnTo: (route: String) -> Unit = {},
     viewModel: SportsViewModel = hiltViewModel(),
-    onOpenMultiview: (String?) -> Unit = {}
+    onOpenMultiview: (String?) -> Unit = {},
+    /** Settings › Live TV › Sports, where teams and leagues are followed. */
+    onOpenSettings: () -> Unit = {}
 ) {
     val events by viewModel.events.collectAsStateWithLifecycle()
     val known by viewModel.known.collectAsStateWithLifecycle()
@@ -285,7 +291,6 @@ fun SportsScreen(
     var fromLabel by rememberSaveable { mutableStateOf<String?>(null) }
     // Set when Back took you back there: next time Sports opens, it opens on the hub.
     var leftForOrigin by rememberSaveable { mutableStateOf(false) }
-    var picker by rememberSaveable { mutableStateOf(false) }
     // A game asked for (Calendar, a reminder, a launcher card) opens straight away, before the
     // first frame (the hub used to flash first and grab the highlight).
     remember {
@@ -326,7 +331,7 @@ fun SportsScreen(
     val sportsPageChip = remember { FocusRequester() }
     var topBarFocused by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val openSidebar = com.nuvio.tv.LocalOpenSidebar.current
+    val focusLauncherBar = com.nuvio.tv.LocalFocusTopBar.current
 
     // ---- the video window: the shared player, shown where the page puts its slot
     val videoOn = settings.videoWindow && hasChannels
@@ -405,7 +410,6 @@ fun SportsScreen(
     LaunchedEffect(Unit) {
         // Back from watching a game: the highlight goes back on it.
         SportsLaunch.takeFocusEvent()?.let { if (openId == null) { returnTo = it; rowsReturning = true } }
-        if (SportsLaunch.takeOpenPicker() || viewModel.isFirstVisit()) picker = true
     }
 
     // A game asked for (Hold OK, or Watch) before any channel was found: it's looked for right now
@@ -479,8 +483,8 @@ fun SportsScreen(
         pendingPlay = null
     }
 
-    // Back up to the top bar (Left: its first button, My Sports, so one more Left opens Nuvio's
-    // menu; Back: the button of the page you're on, so one more Back opens the menu).
+    // Back up to the page's top bar (Left: its first button, My Sports; Back: the button of the
+    // page you're on, so one more Back goes up to the launcher's top bar).
     fun hubToTop(toPage: Boolean = false) {
         scope.launch {
             // Only lists that have been on screen: scrolling one that never was (All Events while
@@ -490,13 +494,10 @@ fun SportsScreen(
             repeat(2) { androidx.compose.runtime.withFrameNanos { } }
             val done = (toPage && runCatching { sportsPageChip.requestFocus() }.isSuccess) ||
                 runCatching { sportsFirstChip.requestFocus() }.isSuccess
-            if (!done) openSidebar()
+            if (!done) focusLauncherBar()
         }
     }
-    // Hold Back: full screen on what's playing in the window (like Live TV's guide). Nothing
-    // playing: Back works as usual.
-    val hostActivity = androidx.compose.ui.platform.LocalContext.current as? com.nuvio.tv.MainActivity
-    var backStartedHere by remember { mutableStateOf(false) }
+    // Full screen on what's playing in the window (the remote's full-screen action).
     fun backToFullscreen() {
         val key = playingKey ?: return
         SportsLaunch.openedFromSports(playingEventId(key, events, matches, System.currentTimeMillis()))
@@ -505,7 +506,7 @@ fun SportsScreen(
     val remoteContext = androidx.compose.ui.platform.LocalContext.current
     RemoteActionHost(
         screen = RemoteScreen.SPORTS,
-        enabled = hasFocusedGame && !picker && fixFor == null && tableReq == null &&
+        enabled = hasFocusedGame && fixFor == null && tableReq == null &&
             openId == null && !topBarFocused
     ) { action ->
         fun unavailable() = LiveTvNotice.show(remoteContext.getString(com.nuvio.tv.R.string.remote_action_unavailable))
@@ -551,37 +552,19 @@ fun SportsScreen(
             .fillMaxSize()
             .guideBackdrop(backdrop)
             .onGloballyPositioned { root = it.boundsInRoot() }
-            .onPreviewKeyEvent { e ->
-                if (e.key != Key.Back) return@onPreviewKeyEvent false
-                val native = e.nativeKeyEvent
-                val canGo = videoOn && playingKey != null && playingNow
-                when {
-                    e.type == KeyEventType.KeyDown && native.repeatCount == 0 && !native.isLongPress -> { backStartedHere = true; false }
-                    // Remotes that repeat a held button: go while it's still held.
-                    e.type == KeyEventType.KeyDown -> {
-                        if (!backStartedHere || !canGo) return@onPreviewKeyEvent false
-                        backStartedHere = false
-                        // The rest of this press is swallowed (letting go isn't also a Back).
-                        hostActivity?.longPressBackHeld?.value = true
-                        backToFullscreen()
-                        true
-                    }
-                    // Remotes that don't repeat: held half a second or more, judged on release.
-                    e.type == KeyEventType.KeyUp -> {
-                        val started = backStartedHere
-                        backStartedHere = false
-                        if (started && canGo && native.eventTime - native.downTime >= 500) { backToFullscreen(); true } else false
-                    }
-                    else -> false
-                }
-            }
     ) {
         // The same soft glow in the theme colour as the top of the guide.
         ThemeGlow(backdrop, Modifier.fillMaxWidth().height(SPORTS_GLOW_HEIGHT))
+        // The page's backdrop and glow go all the way up behind the launcher's top bar (as in the
+        // guide and the Calendar); only the content starts below it. The page used to start
+        // below the bar, which left the strip behind the bar in the window's plain black.
+        val topBand = if (com.nuvio.tv.LocalFranklinTopBarShown.current) {
+            com.jio.franklin.ui.theme.FranklinLayout.ContentTop - com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginTop
+        } else 0.dp
+        Box(Modifier.fillMaxSize().padding(top = topBand)) {
         val opened = openId?.let { id -> known.firstOrNull { it.id == id } ?: viewModel.eventById(id) }
         if (openId != null && opened == null && known.isNotEmpty()) { openId = null; fromRoute = null; fromLabel = null }
         when {
-            picker -> SportsPicker(viewModel = viewModel, onClose = { picker = false; returnTo = null; rowsReturning = false; viewModel.repo.markSetUp() })
             tableReq != null -> {
                 BackHandler { tableReq = null }
                 TablesPage(
@@ -653,8 +636,7 @@ fun SportsScreen(
                 }
             )
             // Left at the start of a row stays put (Back is the way up to the top), so paging back
-            // through past games doesn't throw you up to the top bar or open the menu. From the top
-            // bar, Left still opens Nuvio's menu.
+            // through past games doesn't throw you up to the page's top bar.
             else -> Box(
                 Modifier.fillMaxSize().onKeyEvent { e ->
                     if (e.key != Key.DirectionLeft || e.type != KeyEventType.KeyDown || topBarFocused) {
@@ -707,10 +689,11 @@ fun SportsScreen(
                 // Opened here: Back comes back here.
                 onOpen = { ev -> fromRoute = null; fromLabel = null; openId = ev.id },
                 onQuickWatch = ::quickWatch,
-                onPick = { picker = true },
+                onPick = { SportsLaunch.openFollowSettings.value = true; onOpenSettings() },
                 onOpenMultiview = { onOpenMultiview(viewModel.prepareMultiview()) },
                 onWatchChannel = { ch -> SportsLaunch.openedFromSports(); viewModel.watchChannel(ch); onOpenLive() }
             ) }
+        }
         }
         // The picture, on top of the page where its slot is (one view for every page, so it
         // never restarts), then the rounded corners and the "nothing playing" note over it.
@@ -875,11 +858,11 @@ private fun SportsHub(
     onOpenMultiview: () -> Unit,
     onWatchChannel: (LiveChannel) -> Unit
 ) {
-    // Back opens the side menu first, like the guide and On Demand (it used to go straight to
-    // Home). With the menu open, Back is left to the app. A game page, Pick Your Teams and the
-    // pop-ups handle Back themselves first.
-    val openSidebar = com.nuvio.tv.LocalOpenSidebar.current
-    val sidebarOpen = com.nuvio.tv.LocalSidebarExpanded.current
+    // Back goes up to the page's own top bar, then the launcher's (like the guide and On
+    // Demand). With the launcher's bar focused, Back is left to the app. A game page, Pick Your
+    // Teams and the pop-ups handle Back themselves first.
+    val focusLauncherBar = com.nuvio.tv.LocalFocusTopBar.current
+    val launcherBarFocused = com.nuvio.tv.LocalTopBarHasFocus.current
 
     // ---- what this day holds
     // A league from the top bar: that league's whole week (yesterday to a week ahead), by date.
@@ -890,52 +873,24 @@ private fun SportsHub(
     // now), My Sports' big card.
     var contentJump by remember { mutableIntStateOf(0) }
     val pickChip: (String) -> Unit = { c -> onChip(c); contentJump++ }
-    val dayTabReqs = remember { HashMap<Int, FocusRequester>() }
-    // The day tabs' row: kept so the day you're on is on screen whenever the row isn't in use
-    // (Up from the buttons below goes to it; a day scrolled off the row can't be reached).
-    val tabsState = rememberLazyListState(initialFirstVisibleItemIndex = SportsRepository.DAYS_BACK - 1)
-    val tabsScope = androidx.compose.runtime.rememberCoroutineScope()
-    fun showPickedDay() {
-        val i = (day + SportsRepository.DAYS_BACK - 1).coerceAtLeast(0)
-        tabsScope.launch { runCatching { tabsState.animateScrollToItem(i) } }
-    }
-    LaunchedEffect(day) { showPickedDay() }
-    fun dayTabReq(offset: Int) = dayTabReqs.getOrPut(offset) { FocusRequester() }
-    // Day tabs that are on the row right now (a requester must be attached before focus goes to it).
-    val composedDays = remember { HashSet<Int>() }
     val effectiveChip = when {
-        // League buttons and Live were folded into My Teams' rows and All Events: saved ones go home.
-        pinnedChip != null || chip == CHIP_LIVE -> if (follows.isEmpty) CHIP_ALL else CHIP_MINE
-        sportChip != null && followedSports.none { CHIP_SPORT + it.name == sportChip } -> if (follows.isEmpty) CHIP_ALL else CHIP_MINE
-        // Old saved filters (a sport's name on its own, from before): My Teams.
-        chip != null && Sport.entries.any { it.name == chip } -> if (follows.isEmpty) CHIP_ALL else CHIP_MINE
-        else -> chip ?: if (follows.isEmpty) CHIP_ALL else CHIP_MINE
+        // League buttons were folded into My Sports' rows and All Events: saved ones go home.
+        pinnedChip != null -> CHIP_MINE
+        sportChip != null && followedSports.none { CHIP_SPORT + it.name == sportChip } -> CHIP_MINE
+        // Old saved filters (a sport's name on its own, from before): My Sports.
+        chip != null && Sport.entries.any { it.name == chip } -> CHIP_MINE
+        else -> chip ?: CHIP_MINE
     }
+    // Live: All Events for today, only the games on now.
+    val livePage = effectiveChip == CHIP_LIVE
     // Which leagues are kept fresh follows what the page shows: every league, or just yours.
     LaunchedEffect(effectiveChip) { viewModel.repo.setViewScope(effectiveChip != CHIP_MINE) }
     val rowsSport: Sport? = effectiveChip.takeIf { it.startsWith(CHIP_SPORT) }?.let { c -> followedSports.firstOrNull { CHIP_SPORT + it.name == c } }
     val rowsPage = effectiveChip == CHIP_MINE || rowsSport != null
     // On every Sports page, the first Back takes the highlight up to the top (the page's own
-    // button in the top bar); the next opens the menu.
-    val topBarState = rememberLazyListState()
-    val topBarScope = androidx.compose.runtime.rememberCoroutineScope()
-    BackHandler(enabled = !sidebarOpen) {
-        if (topBarFocused) { openSidebar(); return@BackHandler }
-        topBarScope.launch {
-            // The page's button scrolled off the bar's end (a sport far along): bring it back first.
-            val key: Any = effectiveChip
-            val index = when (effectiveChip) {
-                CHIP_MINE -> 0
-                CHIP_ALL -> 1
-                CHIP_TABLES -> 3
-                CHIP_NETWORKS -> 4
-                else -> followedSports.indexOfFirst { CHIP_SPORT + it.name == effectiveChip }.takeIf { it >= 0 && followedSports.size > 1 }?.plus(7)
-            }
-            if (index != null && topBarState.layoutInfo.visibleItemsInfo.none { it.key == key }) {
-                runCatching { topBarState.scrollToItem(index) }
-            }
-            onBackToTop()
-        }
+    // button in the top bar); the next goes up to the launcher's top bar.
+    BackHandler(enabled = !launcherBarFocused) {
+        if (topBarFocused) focusLauncherBar() else onBackToTop()
     }
     val leagueView = effectiveChip.takeIf { it.startsWith(CHIP_LEAGUE) }?.removePrefix(CHIP_LEAGUE)
     // Days before yesterday: their games are fetched when you open one.
@@ -943,7 +898,7 @@ private fun SportsHub(
     // All Events only: narrow the day to one sport (the sport row under the days; kept by the screen above).
     // The day's games, sections and My Teams' rows: built by the view model in the background
     // (they used to be worked out here while the screen drew, every 15 seconds and every score).
-    val pageQuery = SportsPageQuery(day, effectiveChip, allSportPick, rowsSport, leaguePick)
+    val pageQuery = SportsPageQuery(if (livePage) 0 else day, if (livePage) CHIP_ALL else effectiveChip, allSportPick, rowsSport, leaguePick)
     androidx.compose.runtime.SideEffect { viewModel.setPageQuery(pageQuery) }
     val latestPage by viewModel.pageData.collectAsStateWithLifecycle()
     val pageData = sportsPageFor(pageQuery, latestPage)
@@ -956,9 +911,12 @@ private fun SportsHub(
     val leagueChoices = latestPage?.takeIf { it.query.copy(leaguePick = leaguePick) == pageQuery }?.sportLeagues.orEmpty()
     val allSports = sportChoices?.allSports.orEmpty()
     val allSport = allSportPick?.takeIf { p -> allSports.any { it.name == p } }
-    val sections = pageData?.sections ?: remember {
+    val allSections = pageData?.sections ?: remember {
         DaySections(emptyList(), emptyList(), emptyList(), emptyList(), 0)
     }
+    val sections = if (livePage) remember(allSections) {
+        DaySections(emptyList(), allSections.live, emptyList(), emptyList(), allSections.liveCount)
+    } else allSections
     val columns = if (videoOn) 1 else 2
 
     // All Events: a bar above the games says how many leagues show (and how many you've hidden);
@@ -1035,116 +993,115 @@ private fun SportsHub(
             LiveText(it, color = NuvioTheme.colors.Error, size = 10.sp, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 8.dp))
         }
     }
-    // The days (or the league's name): under the top bar on All Events and league pages.
-    val dayBar: @Composable (Modifier) -> Unit = { dm ->
-        val lv = leagueView?.let { SportsCatalog.league(it) }
-        if (lv != null) {
-            LiveText("${lv.name} · the next 7 days", color = SportsLook.Dim, size = 12.sp, weight = FontWeight.Bold, modifier = dm.padding(start = 4.dp, top = SportsSpace.RowPad, bottom = SportsSpace.RowPad))
-        } else {
-            // A week back to a week ahead; opens on Yesterday and Today, and scrolls.
-            val dayFmt = remember { SimpleDateFormat("EEE d", Locale.getDefault()) }
-            LazyRow(
-                dm
-                    .onFocusChanged { if (!it.hasFocus) showPickedDay() }
-                    .keepFocusWhileHeld(vertical = false)
-                    // Coming in from above or below lands on the day you're on, not whichever tab
-                    // happens to sit closest (that was two days ahead of Today).
-                    .focusProperties { enter = { if (day in composedDays) dayTabReq(day) else FocusRequester.Default } }
-                    .focusGroup(),
-                state = tabsState,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(end = 12.dp, top = SportsSpace.RowPad, bottom = SportsSpace.RowPad)
-            ) {
-                items((-SportsRepository.DAYS_BACK..SportsRepository.DAYS_AHEAD).toList(), key = { it }) { offset ->
-                    val label = when (offset) {
-                        -1 -> "Yesterday"
-                        0 -> "Today"
-                        1 -> "Tomorrow"
-                        else -> dayFmt.format(Date(viewModel.repo.dayStart(offset) + 12 * 3_600_000L))
-                    }
-                    DisposableEffect(offset) { composedDays += offset; onDispose { composedDays -= offset } }
-                    DayTab(label, selected = day == offset, modifier = Modifier.focusRequester(dayTabReq(offset)), onClick = { onDay(offset); focusedOnce = true })
-                }
-            }
-        }
-    }
-    val sportBar: @Composable () -> Unit = {
-        if (effectiveChip == CHIP_ALL && leagueView == null && allSports.isNotEmpty()) {
-            Spacer(Modifier.height(SportsSpace.RowGap))
-            LazyRow(
-                Modifier.fillMaxWidth().keepFocusWhileHeld(vertical = false),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = SportsSpace.RowPad)
-            ) {
-                item(key = "sport_all") { FilterIcon("▦", "All", allSport == null, withLabel = true) { onAllSportPick(null); contentJump++ } }
-                items(allSports, key = { "sport_" + it.name }) { sp ->
-                    FilterIcon(sp.icon, sp.label, allSport == sp.name, withLabel = true) { onAllSportPick(sp.name); contentJump++ }
-                }
-            }
-        }
-        // A sport picked: its leagues (the ones with games this day first). OK on one: only its
-        // games; on a day it has none, its next match day.
-        if (effectiveChip == CHIP_ALL && leagueView == null && allSport != null && leagueChoices.size > 1) {
-            val picked = leaguePick?.takeIf { p -> leagueChoices.any { it.id == p } }
-            Spacer(Modifier.height(SportsSpace.RowGap))
-            LazyRow(
-                Modifier.fillMaxWidth().keepFocusWhileHeld(vertical = false),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = SportsSpace.RowPad)
-            ) {
-                item(key = "league_all") { LeagueChip(null, "All", picked == null) { onLeaguePick(null); contentJump++ } }
-                items(leagueChoices, key = { "league_" + it.id }) { l ->
-                    LeagueChip(l, l.name, picked == l.id) { onLeaguePick(l.id); contentJump++ }
-                }
-            }
-        }
-    }
-    // Narrower pills on standard 960dp TV layouts, so the pages and your sports fit beside the
-    // round buttons and the clock.
-    val compactHeader = LocalConfiguration.current.screenWidthDp < 1080
-    val labelPadding = if (compactHeader) 7.dp else 12.dp
+    // Nothing followed: My Sports is an empty page whose one button opens the setup in Settings.
+    val showEmptyMine = effectiveChip == CHIP_MINE && follows.isEmpty
+    val emptyAction = remember { FocusRequester() }
+    // The page's header (Paper "Sports · 02"): the pages as one connected group on the left; the
+    // day and sport filters, hide scores, Multiview and Sports settings on the right.
     val filters: @Composable (Modifier) -> Unit = { m ->
-        // Switching pages swaps one top bar for another while it has the highlight, and the old
-        // one never hears it lost it: without this, Back thought the highlight was still up here
-        // and went straight to the menu.
+        // Switching pages swaps one header for another while it has the highlight, and the old
+        // one never hears it lost it: without this, Back thought the highlight was still up here.
         DisposableEffect(Unit) { onDispose { onTopBarFocus(false) } }
-        // The button of the page you're on (Back brings the highlight up to it).
-        fun on(c: String): Modifier = if (effectiveChip == c) Modifier.focusRequester(pageChip) else Modifier
-        val gap = if (compactHeader) 5.dp else 7.dp
-        // Pages (with their names) and your sports on the left; the round buttons on the right,
-        // each showing its name only while it has the highlight.
-        Row(m.keepFocusWhileHeld(vertical = false).onFocusChanged { onTopBarFocus(it.hasFocus) }, verticalAlignment = Alignment.CenterVertically) {
-            LazyRow(Modifier.weight(1f), state = topBarState, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically, contentPadding = PaddingValues(horizontal = 4.dp, vertical = SportsSpace.RowPad)) {
-                item(key = CHIP_MINE) { FilterIcon("", "My Sports", effectiveChip == CHIP_MINE, Modifier.focusRequester(firstChip).then(on(CHIP_MINE)), withLabel = true, labelPadding = labelPadding, vector = Icons.Outlined.StarOutline) { pickChip(CHIP_MINE) } }
-                // Everything on, day by day (live games first), with how many are on now.
-                item(key = CHIP_ALL) {
-                    FilterIcon(
-                        "", "All Events", effectiveChip == CHIP_ALL, on(CHIP_ALL), withLabel = true, labelPadding = labelPadding,
-                        vector = Icons.Outlined.Event, badge = sections.liveCount
-                    ) { pickChip(CHIP_ALL) }
-                }
-                // Your leagues' tables.
-                item(key = CHIP_TABLES) { FilterIcon("", "Tables", effectiveChip == CHIP_TABLES, on(CHIP_TABLES), withLabel = true, labelPadding = labelPadding, vector = Icons.Outlined.EmojiEvents) { pickChip(CHIP_TABLES) } }
-                // Each league's own channel (NFL Network, NBA TV…).
-                item(key = CHIP_NETWORKS) { FilterIcon("", "League Networks", effectiveChip == CHIP_NETWORKS, on(CHIP_NETWORKS), withLabel = true, labelPadding = labelPadding, vector = Icons.Outlined.SettingsInputAntenna) { pickChip(CHIP_NETWORKS) } }
-                // Sports you follow: My Teams for that sport only.
-                if (followedSports.size > 1) {
-                    item(key = "sep1") { ChipGap() }
-                    items(followedSports, key = { CHIP_SPORT + it.name }) { s -> FilterIcon(s.icon, s.label, effectiveChip == CHIP_SPORT + s.name, on(CHIP_SPORT + s.name)) { pickChip(CHIP_SPORT + s.name) } }
+        val contentFocus = com.nuvio.tv.LocalContentFocusRequester.current
+        var openMenu by remember { mutableStateOf<String?>(null) }
+        Row(m.onFocusChanged { onTopBarFocus(it.hasFocus) }, verticalAlignment = Alignment.CenterVertically) {
+            val tabs = listOf(
+                CHIP_MINE to stringResource(R.string.sports_tab_mine),
+                CHIP_LIVE to stringResource(R.string.sports_tab_live),
+                CHIP_ALL to stringResource(R.string.sports_tab_all),
+                CHIP_TABLES to stringResource(R.string.sports_tab_tables),
+                CHIP_NETWORKS to stringResource(R.string.sports_tab_networks)
+            )
+            FranklinButtonGroup {
+                tabs.forEachIndexed { i, (c, label) ->
+                    val on = effectiveChip == c || (c == CHIP_MINE && rowsSport != null)
+                    // Down from the launcher's top bar lands on the page you're on (or the empty
+                    // page's button); Back from the page comes up to it.
+                    val here = if (on) Modifier.focusRequester(pageChip).then(
+                        if (showEmptyMine) Modifier else Modifier.focusRequester(contentFocus)
+                    ) else Modifier
+                    FranklinConnectedButton(
+                        text = label,
+                        position = FranklinShapes.groupPosition(i, tabs.size),
+                        selected = on,
+                        trailingText = if (c == CHIP_LIVE && allSections.liveCount > 0) allSections.liveCount.toString() else null,
+                        size = FranklinButtonSize.Compact,
+                        onClick = { pickChip(c) },
+                        modifier = (if (c == CHIP_MINE) Modifier.focusRequester(firstChip) else Modifier).then(here)
+                    )
                 }
             }
-            Spacer(Modifier.width(gap))
-            Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-                SportsScoresToggle(settings.hideScores, labelPadding = labelPadding) {
-                    viewModel.repo.updateSettings { it.copy(hideScores = !it.hideScores) }
+            Spacer(Modifier.weight(1f).widthIn(min = 12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (effectiveChip == CHIP_ALL) {
+                    val dayFmt = remember { SimpleDateFormat("EEE d", Locale.getDefault()) }
+                    val days = (-SportsRepository.DAYS_BACK..SportsRepository.DAYS_AHEAD).map { offset ->
+                        FranklinDropdownOption(
+                            when (offset) {
+                                -1 -> stringResource(R.string.sports_day_yesterday)
+                                0 -> stringResource(R.string.sports_day_today)
+                                1 -> stringResource(R.string.sports_day_tomorrow)
+                                else -> dayFmt.format(Date(viewModel.repo.dayStart(offset) + 12 * 3_600_000L))
+                            },
+                            offset.toString()
+                        )
+                    }
+                    FranklinFilterDropdown(
+                        label = stringResource(R.string.sports_filter_day),
+                        value = days.firstOrNull { it.value == day.toString() }?.label.orEmpty(),
+                        options = days,
+                        selectedValue = day.toString(),
+                        expanded = openMenu == "day",
+                        onExpandedChange = { openMenu = if (it) "day" else null },
+                        onSelect = { o -> openMenu = null; onDay(o.value.toInt()); focusedOnce = true }
+                    )
                 }
-                FilterIcon("", "Multiview", false, labelPadding = labelPadding, vector = Icons.Outlined.GridView, labelOnFocus = true, onClick = onOpenMultiview)
-                if (rowsPage) {
-                    FilterIcon("", "Follow Teams & Leagues", false, labelPadding = labelPadding, vector = Icons.Outlined.Edit, labelOnFocus = true, onClick = onPick)
+                if ((effectiveChip == CHIP_ALL || livePage) && allSports.isNotEmpty()) {
+                    val all = stringResource(R.string.sports_filter_all)
+                    val options = listOf(FranklinDropdownOption(all, "")) + allSports.map { FranklinDropdownOption(it.label, it.name) }
+                    FranklinFilterDropdown(
+                        label = stringResource(R.string.sports_filter_sport),
+                        value = allSports.firstOrNull { it.name == allSport }?.label ?: all,
+                        options = options,
+                        selectedValue = allSport.orEmpty(),
+                        expanded = openMenu == "sport",
+                        onExpandedChange = { openMenu = if (it) "sport" else null },
+                        onSelect = { o -> openMenu = null; onAllSportPick(o.value.ifEmpty { null }); contentJump++ }
+                    )
+                    if (allSport != null && leagueChoices.size > 1) {
+                        val leagues = listOf(FranklinDropdownOption(all, "")) + leagueChoices.map { FranklinDropdownOption(it.name, it.id) }
+                        val picked = leaguePick?.takeIf { p -> leagueChoices.any { it.id == p } }
+                        FranklinFilterDropdown(
+                            label = stringResource(R.string.sports_filter_league),
+                            value = leagueChoices.firstOrNull { it.id == picked }?.short ?: all,
+                            options = leagues,
+                            selectedValue = picked.orEmpty(),
+                            expanded = openMenu == "league",
+                            onExpandedChange = { openMenu = if (it) "league" else null },
+                            onSelect = { o -> openMenu = null; onLeaguePick(o.value.ifEmpty { null }); contentJump++ }
+                        )
+                    }
                 }
+                if (rowsPage && followedSports.size > 1) {
+                    val all = stringResource(R.string.sports_filter_all)
+                    FranklinFilterDropdown(
+                        label = stringResource(R.string.sports_filter_sport),
+                        value = rowsSport?.label ?: all,
+                        options = listOf(FranklinDropdownOption(all, CHIP_MINE)) +
+                            followedSports.map { FranklinDropdownOption(it.label, CHIP_SPORT + it.name) },
+                        selectedValue = rowsSport?.let { CHIP_SPORT + it.name } ?: CHIP_MINE,
+                        expanded = openMenu == "mine",
+                        onExpandedChange = { openMenu = if (it) "mine" else null },
+                        onSelect = { o -> openMenu = null; pickChip(o.value) }
+                    )
+                }
+                FranklinIconButton(
+                    icon = if (settings.hideScores) FranklinIcons.EyeOff else FranklinIcons.Eye,
+                    contentDescription = stringResource(if (settings.hideScores) R.string.sports_hub_show_scores else R.string.sports_hub_hide_scores),
+                    onClick = { viewModel.repo.updateSettings { it.copy(hideScores = !it.hideScores) } }
+                )
+                FranklinIconButton(icon = FranklinIcons.AppsGrid, contentDescription = stringResource(R.string.sports_multiview), onClick = onOpenMultiview)
+                FranklinIconButton(icon = FranklinIcons.Sliders, contentDescription = stringResource(R.string.sports_settings), onClick = onPick)
             }
         }
     }
@@ -1238,6 +1195,27 @@ private fun SportsHub(
     }
 
     // ---- My Teams: rows (the next big game, Live & Upcoming, a row per team and league)
+    if (showEmptyMine) {
+        // Nothing followed yet (Paper "Sports · 01"): a calm empty page; its button opens the
+        // setup in Settings › Live TV › Sports. Down from the launcher's top bar lands on it.
+        val contentFocus = com.nuvio.tv.LocalContentFocusRequester.current
+        Column(Modifier.fillMaxSize().padding(start = SPORTS_MARGIN, end = SPORTS_MARGIN, top = SPORTS_TOP, bottom = SportsSpace.Bottom)) {
+            SportsHubHeader(now, use24h, filters)
+            FranklinEmptyState(
+                title = stringResource(R.string.sports_empty_title),
+                message = stringResource(R.string.sports_empty_message),
+                icon = FranklinHugeIcons.Sports,
+                actionLabel = stringResource(R.string.sports_empty_action),
+                onAction = onPick,
+                actionFocusRequester = emptyAction,
+                modifier = Modifier.fillMaxWidth().weight(1f).focusRequester(contentFocus)
+                    .focusProperties { enter = { emptyAction } }
+                    .focusGroup()
+            )
+        }
+        return
+    }
+
     if (rowsPage) {
         // Always there on My Teams (the view model builds the rows with the rest of the page).
         val page = pageData?.rows ?: MyTeamsPage(emptyList(), emptyList())
@@ -1285,21 +1263,19 @@ private fun SportsHub(
     if (videoOn) {
         // The same top bar as every Sports page, then the list with the video window beside it.
         // Stops above the hint line at the bottom, so no game sits behind it.
-        Column(Modifier.fillMaxSize().padding(start = 56.dp, end = 28.dp, top = 20.dp, bottom = SportsSpace.Bottom)) {
+        Column(Modifier.fillMaxSize().padding(start = SPORTS_MARGIN, end = SPORTS_MARGIN, top = SPORTS_TOP, bottom = SportsSpace.Bottom)) {
             SportsHubHeader(now, use24h, filters)
-            Spacer(Modifier.height(SportsSpace.RowGap))
+            Spacer(Modifier.height(SportsSpace.SectionTop))
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.width(LIST_WIDTH).fillMaxHeight()) {
-                    dayBar(Modifier.fillMaxWidth())
-                    sportBar()
-                    Spacer(Modifier.height(SportsSpace.RowGap))
                     list(Modifier.weight(1f))
                 }
                 Spacer(Modifier.width(18.dp))
-                Column(Modifier.weight(1f).fillMaxHeight().padding(top = SportsSpace.RowPad)) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
                     if (windowInUse) {
+                        // The window and what's on it are one connected group (3dp apart).
                         videoSlot(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(3.dp))
                         NowPlayingPanel(events, matches, settings, now, use24h, playingKey, viewModel)
                     } else {
                         // Nothing in the window: the highlighted game and its league's table.
@@ -1319,12 +1295,9 @@ private fun SportsHub(
             }
         }
     } else {
-        Column(Modifier.fillMaxSize().padding(start = 56.dp, end = 36.dp, top = 20.dp, bottom = SportsSpace.Bottom)) {
+        Column(Modifier.fillMaxSize().padding(start = SPORTS_MARGIN, end = SPORTS_MARGIN, top = SPORTS_TOP, bottom = SportsSpace.Bottom)) {
             SportsHubHeader(now, use24h, filters)
-            Spacer(Modifier.height(SportsSpace.RowGap))
-            dayBar(Modifier.fillMaxWidth())
-            sportBar()
-            Spacer(Modifier.height(SportsSpace.RowGap))
+            Spacer(Modifier.height(SportsSpace.SectionTop))
             list(Modifier.weight(1f))
         }
     }
@@ -1346,25 +1319,6 @@ private fun SportsHub(
     }
 }
 
-@Composable
-internal fun SportsScoresToggle(
-    hideScores: Boolean,
-    modifier: Modifier = Modifier,
-    labelPadding: Dp = 12.dp,
-    onToggle: () -> Unit
-) {
-    FilterIcon(
-        icon = "",
-        label = stringResource(if (hideScores) R.string.sports_hub_show_scores else R.string.sports_hub_hide_scores),
-        selected = hideScores,
-        modifier = modifier,
-        labelPadding = labelPadding,
-        vector = if (hideScores) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-        labelOnFocus = true,
-        onClick = onToggle
-    )
-}
-
 /** The top bar of every Sports page: the pages and buttons ([filters]), then the time. */
 @Composable
 internal fun SportsHubHeader(
@@ -1374,11 +1328,12 @@ internal fun SportsHubHeader(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         filters(Modifier.weight(1f))
-        Box(
+        // The launcher's top bar already shows the time; only without it does the page.
+        if (!com.nuvio.tv.LocalFranklinTopBarShown.current) Box(
             modifier = Modifier.padding(start = 12.dp).widthIn(min = if (use24h) 46.dp else 64.dp),
             contentAlignment = Alignment.CenterEnd
         ) {
-            LiveText(formatClock(now, use24h), size = 15.sp, weight = FontWeight.SemiBold)
+            Text(formatClock(now, use24h), style = FranklinTheme.typography.monoValue, color = FranklinTheme.colors.onSurface)
         }
     }
 }
@@ -1525,16 +1480,16 @@ private fun LeaguesBar(line: String, modifier: Modifier = Modifier, onClick: () 
         modifier
             .fillMaxWidth()
             .clip(SportsLook.SmallShape)
-            .background(if (focused) NuvioTheme.colors.FocusBackground.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.05f))
-            .border(if (focused) NuvioTheme.focusRing.border(2.dp) else androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)), SportsLook.SmallShape)
+            .background(if (focused) FranklinTheme.colors.primary else SportsLook.Card)
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
             .height(SportsSpace.Control)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        LiveText(line, color = SportsLook.Dim, size = 12.sp, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        LiveText("Edit League List  ›", color = Color.White, size = 13.sp, weight = FontWeight.Bold)
+        val ink = sportsInk(focused)
+        LiveText(line, color = if (focused) ink.copy(alpha = 0.7f) else SportsLook.Dim, size = 12.sp, modifier = Modifier.weight(1f))
+        LiveText("Edit league list", color = ink, size = 13.sp, weight = FontWeight.Medium)
     }
 }
 
@@ -1753,7 +1708,7 @@ private fun EmptyDay(chip: String, loading: Boolean, anyToday: Boolean, followsE
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (chip != CHIP_ALL && anyToday) SportsAction("See Everything", onClick = onShowAll)
-            if (chip == CHIP_MINE) SportsAction("✎  Follow Teams & Leagues", onClick = onPick)
+            if (chip == CHIP_MINE) SportsAction("Follow teams in Settings", onClick = onPick)
         }
     }
 }
@@ -2254,13 +2209,13 @@ private fun GamePage(
             val replay = matches.firstOrNull { it.catchup }
             if (replay != null && (ev.state == GameState.LIVE || ev.state == GameState.POST)) {
                 val m = f()
-                item { SportsAction("⏮  From start", modifier = m, onClick = { playAfterChecks { onFromStart(replay) } }) }
+                item { SportsAction("Start over", modifier = m, onClick = { playAfterChecks { onFromStart(replay) } }) }
             }
             if (ev.state == GameState.PRE && ev.hasTime) {
                 val m = f()
                 item {
                     val on = follows.reminders.any { it.eventId == ev.id }
-                    SportsAction(if (on) "🔔  Reminder set" else "🔔  Remind me", modifier = m, selected = on, onClick = {
+                    SportsAction(if (on) "Reminder set" else "Remind me", modifier = m, selected = on, onClick = {
                         viewModel.repo.toggleReminder(ev)
                         LiveTvNotice.show(if (on) "Reminder cancelled" else "We'll remind you before it starts")
                     })
@@ -2269,7 +2224,7 @@ private fun GamePage(
                 if (follows.reminders.any { it.eventId == ev.id }) {
                     item {
                         val auto = follows.reminders.firstOrNull { it.eventId == ev.id }?.autoSwitch ?: settings.autoSwitch
-                        SportsAction(if (auto) "⏩  Auto-switch on" else "⏩  Auto-switch", selected = auto, onClick = {
+                        SportsAction(if (auto) "Auto-switch on" else "Auto-switch", selected = auto, onClick = {
                             viewModel.repo.setAutoSwitch(ev, !auto)
                             LiveTvNotice.show(if (auto) "It'll ask before switching" else "It'll switch to the game a minute before it starts")
                         })
@@ -2283,7 +2238,7 @@ private fun GamePage(
                 val m = f()
                 item {
                     val on = follows.alertGames.any { it.eventId == ev.id }
-                    SportsAction(if (on) "📣  Score alerts on" else "📣  Score alerts", modifier = m, selected = on, onClick = {
+                    SportsAction(if (on) "Score alerts on" else "Score alerts", modifier = m, selected = on, onClick = {
                         viewModel.repo.toggleGameAlerts(ev)
                         LiveTvNotice.show(if (on) "Score alerts off for this game" else "You'll see this game's scores and the final result wherever you are")
                     })
@@ -2304,7 +2259,7 @@ private fun GamePage(
                 val m = f()
                 item {
                     val pinned = SportsLive.pins.collectAsStateWithLifecycle().value.contains(ev.id)
-                    SportsAction(if (pinned) "📌  Pinned" else "📌  Pin score", modifier = m, selected = pinned, onClick = {
+                    SportsAction(if (pinned) "Score pinned" else "Pin score", modifier = m, selected = pinned, onClick = {
                         val now = SportsLive.togglePin(ev.id)
                         LiveTvNotice.show(if (now) "Score pinned to the corner while you watch" else "Score unpinned")
                     })
@@ -2315,9 +2270,8 @@ private fun GamePage(
                 item {
                     val following = follows.followsTeam(ev.leagueId, side.team.id)
                     SportsAction(
-                        if (following) "★  ${side.team.name}" else "☆  ${side.team.name}",
+                        if (following) "Following ${side.team.name}" else "Follow ${side.team.name}",
                         modifier = m, selected = following,
-                        tint = bandColor(teamColor(side.team)),
                         onClick = { viewModel.repo.toggleTeam(side.team) }
                     )
                 }

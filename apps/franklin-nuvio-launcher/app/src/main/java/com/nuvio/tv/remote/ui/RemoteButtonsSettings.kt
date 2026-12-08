@@ -462,10 +462,6 @@ fun RemoteButtonsSettingsContent(
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-        SettingsDetailHeader(
-            title = stringResource(R.string.remote_buttons_title),
-            subtitle = stringResource(R.string.remote_buttons_subtitle)
-        )
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f).testTag("remote_buttons"),
             state = listState,

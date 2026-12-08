@@ -78,10 +78,6 @@ class LayoutPreferenceDataStore @Inject constructor(
     private val homeCatalogOrderKeysKey = stringPreferencesKey("home_catalog_order_keys")
     private val disabledHomeCatalogKeysKey = stringPreferencesKey("disabled_home_catalog_keys")
     private val customCatalogTitlesKey = stringPreferencesKey("custom_catalog_titles")
-    private val sidebarCollapsedKey = booleanPreferencesKey("sidebar_collapsed_by_default")
-    private val modernSidebarEnabledKey = booleanPreferencesKey("modern_sidebar_enabled")
-    private val legacyModernSidebarEnabledKey = booleanPreferencesKey("glass_sidepanel_enabled")
-    private val modernSidebarBlurEnabledKey = booleanPreferencesKey("modern_sidebar_blur_enabled")
     private val modernLandscapePostersEnabledKey = booleanPreferencesKey("modern_landscape_posters_enabled")
     private val heroSectionEnabledKey = booleanPreferencesKey("hero_section_enabled")
     private val posterLabelsEnabledKey = booleanPreferencesKey("poster_labels_enabled")
@@ -240,18 +236,6 @@ class LayoutPreferenceDataStore @Inject constructor(
         }
     }
 
-    val sidebarCollapsedByDefault: Flow<Boolean> = profileFlow { prefs ->
-        prefs[sidebarCollapsedKey] ?: false
-    }
-
-    val modernSidebarEnabled: Flow<Boolean> = profileFlow { prefs ->
-        prefs[modernSidebarEnabledKey] ?: prefs[legacyModernSidebarEnabledKey] ?: false
-    }
-
-    val modernSidebarBlurEnabled: Flow<Boolean> = profileFlow { prefs ->
-        prefs[modernSidebarBlurEnabledKey] ?: false
-    }
-
     val modernLandscapePostersEnabled: Flow<Boolean> = profileFlow { prefs ->
         prefs[modernLandscapePostersEnabledKey] ?: false
     }
@@ -265,9 +249,8 @@ class LayoutPreferenceDataStore @Inject constructor(
     }
 
     val discoverLocation: Flow<DiscoverLocation> = profileFlow { prefs ->
-        val stored = prefs[discoverLocationKey] ?: DiscoverLocation.IN_SEARCH.name
-        runCatching { DiscoverLocation.valueOf(stored) }
-            .getOrDefault(DiscoverLocation.IN_SEARCH)
+        // Unset: Discover is a tab in the top bar.
+        DiscoverLocation.fromStored(prefs[discoverLocationKey]) ?: DiscoverLocation.IN_TOP_BAR
     }
 
     val lastNonOffDiscoverLocation: Flow<DiscoverLocation> = profileFlow { prefs ->
@@ -275,9 +258,7 @@ class LayoutPreferenceDataStore @Inject constructor(
             ?.takeIf { it != DiscoverLocation.OFF.name }
         val fallback = prefs[discoverLocationKey]
             ?.takeIf { it != DiscoverLocation.OFF.name }
-        val source = stored ?: fallback ?: DiscoverLocation.IN_SEARCH.name
-        runCatching { DiscoverLocation.valueOf(source) }
-            .getOrDefault(DiscoverLocation.IN_SEARCH)
+        DiscoverLocation.fromStored(stored ?: fallback) ?: DiscoverLocation.IN_TOP_BAR
     }
 
     val posterLabelsEnabled: Flow<Boolean> = profileFlow { prefs ->
@@ -588,25 +569,6 @@ class LayoutPreferenceDataStore @Inject constructor(
             } else {
                 prefs[disabledHomeCatalogKeysKey] = gson.toJson(normalizedKeys)
             }
-        }
-    }
-
-    suspend fun setSidebarCollapsedByDefault(collapsed: Boolean) {
-        store().edit { prefs ->
-            prefs[sidebarCollapsedKey] = collapsed
-        }
-    }
-
-    suspend fun setModernSidebarEnabled(enabled: Boolean) {
-        store().edit { prefs ->
-            prefs[modernSidebarEnabledKey] = enabled
-            prefs.remove(legacyModernSidebarEnabledKey)
-        }
-    }
-
-    suspend fun setModernSidebarBlurEnabled(enabled: Boolean) {
-        store().edit { prefs ->
-            prefs[modernSidebarBlurEnabledKey] = enabled
         }
     }
 

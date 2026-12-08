@@ -1,15 +1,14 @@
 plugins {
     alias(libs.plugins.android.test)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.androidx.baselineprofile)
 }
 
 android {
     namespace = "com.nuvio.tv.baselineprofile"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
-        minSdk = 28
+        minSdk = 35
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         missingDimensionStrategy("distribution", "full")

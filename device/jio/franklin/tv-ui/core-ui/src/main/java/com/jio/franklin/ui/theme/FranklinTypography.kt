@@ -50,6 +50,15 @@ data class FranklinTypographyTokens(
         letterSpacing = (-0.025).em,
         textMotion = TextMotion.Animated,
     ),
+    /** Title of a standalone message block (empty states, inline notices). */
+    val headline: TextStyle = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.02).em,
+        textMotion = TextMotion.Animated,
+    ),
     val sectionTitle: TextStyle = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Medium,
@@ -106,6 +115,15 @@ data class FranklinTypographyTokens(
         letterSpacing = (-0.01).em,
         textMotion = TextMotion.Animated,
     ),
+    /** Compact (36dp) connected-button label: hero actions, launcher tabs. One style for all. */
+    val buttonCompact: TextStyle = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = (-0.01).em,
+        textMotion = TextMotion.Animated,
+    ),
     val monoMetric: TextStyle = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
         fontWeight = FontWeight.Medium,
@@ -133,6 +151,18 @@ data class FranklinTypographyTokens(
 )
 
 val DefaultFranklinTypography = FranklinTypographyTokens()
+
+/**
+ * The type rule for a value whose content varies (a tag, a subtitle, a trailing label):
+ * numbers, codes and all-caps tags ("2024", "S01 E02", "PG-13", "12 APPS") are JetBrains Mono;
+ * anything with lowercase letters is words ("Movie", "Nuvio Sync") and is Inter.
+ */
+fun isMonoContent(text: String): Boolean =
+    text.any { it.isLetterOrDigit() } && text.none { it.isLowerCase() }
+
+/** [mono] when [text] is mono content per [isMonoContent], otherwise [body]. */
+fun FranklinTypographyTokens.forContent(text: String, mono: TextStyle, body: TextStyle): TextStyle =
+    if (isMonoContent(text)) mono else body
 
 fun FranklinTypographyTokens.toTvTypography(): Typography = Typography(
     displayLarge = displayTitle,

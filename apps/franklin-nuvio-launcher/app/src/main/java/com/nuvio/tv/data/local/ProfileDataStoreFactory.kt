@@ -37,9 +37,7 @@ internal val discoverLocationMigration = object : DataMigration<Preferences> {
         val mutable = currentData.toMutablePreferences()
         val legacy = mutable[legacySearchDiscoverEnabledKey]
         if (legacy != null && mutable[discoverLocationKey] == null) {
-            val rememberedLocation = mutable[lastNonOffDiscoverLocationKey]?.let {
-                runCatching { DiscoverLocation.valueOf(it) }.getOrNull()
-            }?.takeIf { it != DiscoverLocation.OFF }
+            val rememberedLocation = mutable[lastNonOffDiscoverLocationKey]?.let { DiscoverLocation.fromStored(it) }?.takeIf { it != DiscoverLocation.OFF }
             val resolved = if (legacy && rememberedLocation != null) {
                 rememberedLocation
             } else {

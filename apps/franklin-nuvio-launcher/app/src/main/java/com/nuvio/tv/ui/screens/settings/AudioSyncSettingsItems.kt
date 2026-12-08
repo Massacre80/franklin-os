@@ -29,7 +29,6 @@ internal fun audioSyncSettingsItems(enabled: Boolean) {
         checked = fallbackOn,
         onToggle = { AudioSyncSettings.setFallbackEnabled(!fallbackOn) },
         enabled = enabled && autoSyncOn,
-        expandSubtitleOnFocus = true,
     )
     if (autoSyncOn && fallbackOn) {
         val model by SubtitleSyncStatus.speechModel.collectAsStateWithLifecycle()

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: a preview entry for screenshots. Not HOME, not SETUP_WIZARD, and it never
+     reads or writes the provisioning flags. Absent from the release APK shipped in the ROM. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".SetupPreviewActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|locale|layoutDirection"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:screenOrientation="landscape" />
+    </application>
+</manifest>

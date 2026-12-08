@@ -2,35 +2,26 @@
 
 package com.nuvio.tv.ui.screens.account
 
-import com.nuvio.tv.ui.theme.NuvioPrimitives
-import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.util.contentTextDirection
-
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,25 +35,41 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import com.nuvio.tv.domain.model.AuthState
-import androidx.compose.ui.res.stringResource
+import com.jio.franklin.ui.components.FranklinSection
+import com.jio.franklin.ui.components.FranklinStatusPill
+import com.jio.franklin.ui.theme.FranklinLayout
+import com.jio.franklin.ui.theme.FranklinShapes
+import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.R
-import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
-import kotlinx.coroutines.launch
 import com.nuvio.tv.core.util.firstGraphemeOrNull
+import com.nuvio.tv.domain.model.AuthState
+import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
+import com.nuvio.tv.ui.screens.settings.SettingsActionRow
+import com.nuvio.tv.ui.screens.settings.SettingsGroupCard
+import com.nuvio.tv.ui.screens.settings.SettingsNote
+import com.nuvio.tv.ui.screens.settings.settingsRowShape
+import com.nuvio.tv.ui.util.contentTextDirection
+import kotlinx.coroutines.launch
 
+/**
+ * Settings › Account › Account (Paper "Account › Account"): the sync account and what it holds.
+ * Signed in: the account, Watch stats and Sign out in one group, then the synced data per profile.
+ * Signed out: sign in and Watch stats.
+ */
 @Composable
 fun AccountSettingsContent(
     uiState: AccountUiState,
@@ -73,124 +80,65 @@ fun AccountSettingsContent(
     val statsFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     var showWatchStats by remember { mutableStateOf(false) }
+    var showSignOutConfirmation by remember { mutableStateOf(false) }
+    val firstRowModifier = if (initialFocusRequester != null) Modifier.focusRequester(initialFocusRequester) else Modifier
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = com.nuvio.tv.ui.screens.settings.SettingsListBottomPadding),
+        verticalArrangement = Arrangement.spacedBy(FranklinLayout.SectionGap)
+    ) {
+        when (val authState = uiState.authState) {
+            is AuthState.Loading -> Text(
+                text = stringResource(R.string.account_loading),
+                style = FranklinTheme.typography.body,
+                color = FranklinTheme.colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+
+            is AuthState.SignedOut -> SettingsGroupCard(
+                title = stringResource(R.string.settings_account_sync_group),
+                subtitle = stringResource(R.string.account_sync_description)
+            ) {
+                SettingsActionRow(
+                    title = stringResource(
+                        if (viewModel.usesEmailPasswordLogin) R.string.account_signin_email_title else R.string.account_signin_qr_title
+                    ),
+                    subtitle = stringResource(
+                        if (viewModel.usesEmailPasswordLogin) R.string.account_signin_email_subtitle else R.string.account_signin_qr_subtitle
+                    ),
+                    leadingIcon = Icons.Rounded.VpnKey,
+                    onClick = onNavigateToAuthQrSignIn,
+                    modifier = firstRowModifier
+                )
+                WatchStatsRow(statsFocus) { showWatchStats = true }
+            }
+
+            is AuthState.FullAccount -> {
+                SettingsGroupCard(title = stringResource(R.string.settings_account_sync_group)) {
+                    AccountStatusRow(email = authState.email)
+                    WatchStatsRow(statsFocus, modifier = firstRowModifier) { showWatchStats = true }
+                    SignOutRow(onClick = { showSignOutConfirmation = true })
+                }
+                val overview = uiState.syncOverview
+                if (overview != null) {
+                    SyncedDataSection(overview)
+                } else if (uiState.isSyncOverviewLoading) {
+                    SettingsNote(text = stringResource(R.string.account_loading_sync))
+                }
+            }
+        }
+        SettingsNote(text = stringResource(R.string.account_sync_restart_note))
+    }
+
     if (showWatchStats) {
         WatchStatsDialog(onDismiss = {
             showWatchStats = false
             scope.launch { statsFocus.requestFocusAfterFrames() }
         })
     }
-    if (uiState.authState is AuthState.FullAccount) {
-        SignedInAccountSettingsContent(
-            uiState = uiState,
-            viewModel = viewModel,
-            initialFocusRequester = initialFocusRequester,
-            watchStatsEntry = { WatchStatsEntry(statsFocus) { showWatchStats = true } },
-        )
-        return
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        when (val authState = uiState.authState) {
-            is AuthState.Loading -> {
-                item(key = "account_loading") {
-                    Text(
-                        text = stringResource(R.string.account_loading),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = NuvioTheme.colors.TextSecondary
-                    )
-                }
-            }
-
-            is AuthState.SignedOut -> {
-                item(key = "account_signed_out_info") {
-                    Text(
-                        text = stringResource(R.string.account_sync_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NuvioTheme.colors.TextSecondary
-                    )
-                }
-                item(key = "account_sync_note_signed_out") {
-                    AccountInlineNote(text = stringResource(R.string.account_sync_restart_note))
-                }
-                item(key = "account_sign_in_qr") {
-                    SettingsActionButton(
-                        icon = Icons.Default.VpnKey,
-                        title = stringResource(
-                            if (viewModel.usesEmailPasswordLogin) R.string.account_signin_email_title else R.string.account_signin_qr_title
-                        ),
-                        subtitle = stringResource(
-                            if (viewModel.usesEmailPasswordLogin) R.string.account_signin_email_subtitle else R.string.account_signin_qr_subtitle
-                        ),
-                        onClick = onNavigateToAuthQrSignIn,
-                        modifier = if (initialFocusRequester != null) {
-                            Modifier.focusRequester(initialFocusRequester)
-                        } else {
-                            Modifier
-                        }
-                    )
-                }
-                item(key = "account_watch_stats") { WatchStatsEntry(statsFocus) { showWatchStats = true } }
-            }
-
-            is AuthState.FullAccount -> Unit
-
-        }
-    }
-}
-
-@Composable
-private fun SignedInAccountSettingsContent(
-    uiState: AccountUiState,
-    viewModel: AccountViewModel,
-    initialFocusRequester: FocusRequester?,
-    watchStatsEntry: @Composable () -> Unit,
-) {
-    val listState = rememberLazyListState()
-    var showSignOutConfirmation by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentPadding = PaddingValues(bottom = NuvioTheme.spacing.xs),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            val authState = uiState.authState as AuthState.FullAccount
-            item(key = "account_status") {
-                StatusCard(label = stringResource(R.string.account_signed_in_label), value = authState.email)
-            }
-            item(key = "account_sync_note_signed_in") {
-                AccountInlineNote(text = stringResource(R.string.account_sync_restart_note))
-            }
-            item(key = "account_watch_stats") { watchStatsEntry() }
-
-            val overview = uiState.syncOverview
-            if (overview != null) {
-                item(key = "account_sync_overview") { SyncOverviewCard(overview) }
-            } else if (uiState.isSyncOverviewLoading) {
-                item(key = "account_sync_overview_loading") { SyncOverviewLoadingCard() }
-            }
-        }
-
-        SignOutSettingsButton(
-            onClick = { showSignOutConfirmation = true },
-            modifier = if (initialFocusRequester != null) {
-                Modifier.focusRequester(initialFocusRequester)
-            } else {
-                Modifier
-            }
-        )
-    }
-
     if (showSignOutConfirmation) {
         AccountSignOutConfirmationDialog(
             onConfirm = {
@@ -203,328 +151,240 @@ private fun SignedInAccountSettingsContent(
 }
 
 @Composable
-private fun WatchStatsEntry(focus: FocusRequester, onClick: () -> Unit) {
-    SettingsActionButton(
-        icon = Icons.Default.BarChart,
+private fun WatchStatsRow(focus: FocusRequester, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    SettingsActionRow(
         title = stringResource(R.string.watch_stats_title),
         subtitle = stringResource(R.string.watch_stats_entry_detail),
+        leadingIcon = Icons.Rounded.BarChart,
         onClick = onClick,
-        modifier = Modifier.focusRequester(focus),
+        modifier = modifier.focusRequester(focus)
     )
 }
 
+/** The signed-in account: not a control, so it takes no focus. */
 @Composable
-private fun AccountInlineNote(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = NuvioTheme.colors.TextTertiary,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = NuvioTheme.spacing.md)
-    )
-}
-
-@Composable
-private fun SyncOverviewCard(overview: SyncOverview) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                color = NuvioTheme.colors.BackgroundCard,
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-            .padding(10.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // Totals row — layout matches ProfileSyncRow columns
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        color = NuvioTheme.colors.BackgroundElevated,
-                        shape = RoundedCornerShape(6.dp)
-                    )
-                    .padding(horizontal = NuvioTheme.spacing.sm, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.account_total_label),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NuvioTheme.colors.Secondary,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(100.dp)
-                )
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    ProfileStatValue(overview.totalAddons, stringResource(R.string.account_stat_addons))
-                    ProfileStatValue(overview.totalPlugins, stringResource(R.string.account_stat_plugins))
-                    ProfileStatValue(overview.totalLibrary, stringResource(R.string.account_stat_library))
-                    ProfileStatValue(overview.totalWatchProgress, stringResource(R.string.account_stat_progress))
-                    ProfileStatValue(overview.totalWatchedItems, stringResource(R.string.account_stat_watched))
-                }
-            }
-
-            // Per-profile breakdown
-            if (overview.perProfile.isNotEmpty()) {
-                overview.perProfile.forEach { profile ->
-                    ProfileSyncRow(profile)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SyncStatChip(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = NuvioTheme.colors.Secondary,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = label,
-            fontSize = 9.sp,
-            color = NuvioTheme.colors.TextTertiary
-        )
-    }
-}
-
-@Composable
-private fun ProfileSyncRow(profile: ProfileSyncStats) {
-    val color = runCatching { Color(android.graphics.Color.parseColor(profile.avatarColorHex)) }
-        .getOrDefault(NuvioPrimitives.blue500)
-    val rowShape = RoundedCornerShape(6.dp)
-    var isFocused by remember { mutableStateOf(false) }
-
+private fun AccountStatusRow(email: String) {
+    val colors = FranklinTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
-            .background(
-                color = if (isFocused) NuvioTheme.colors.FocusBackground else NuvioTheme.colors.BackgroundElevated,
-                shape = rowShape
-            )
-            .border(
-                width = NuvioTheme.spacing.xxs,
-                color = if (isFocused) NuvioTheme.colors.FocusRing else Color.Transparent,
-                shape = rowShape
-            )
-            .padding(horizontal = NuvioTheme.spacing.sm, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .heightIn(min = 58.dp)
+            .clip(settingsRowShape())
+            .background(colors.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(color),
-            contentAlignment = Alignment.Center
-        ) {
+        Icon(
+            imageVector = Icons.Rounded.Person,
+            contentDescription = null,
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = profile.profileName.firstGraphemeOrNull()?.uppercase() ?: "?",
-                color = Color.White,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
+                text = email,
+                style = FranklinTheme.typography.rowTitle,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = stringResource(R.string.account_sync_description),
+                style = FranklinTheme.typography.body,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-
-        Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
-
-        Text(
-            text = profile.profileName,
-            style = MaterialTheme.typography.bodySmall.copy(
-                textDirection = profile.profileName.contentTextDirection()
-            ),
-            color = NuvioTheme.colors.TextPrimary,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(70.dp)
-        )
-
-        Row(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            ProfileStatValue(profile.addons, stringResource(R.string.account_stat_addons))
-            ProfileStatValue(profile.plugins, stringResource(R.string.account_stat_plugins))
-            ProfileStatValue(profile.library, stringResource(R.string.account_stat_library))
-            ProfileStatValue(profile.watchProgress, stringResource(R.string.account_stat_progress))
-            ProfileStatValue(profile.watchedItems, stringResource(R.string.account_stat_watched))
-        }
-    }
-}
-
-@Composable
-private fun ProfileStatValue(count: Int, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = count.toString(),
-            fontSize = 12.sp,
-            color = if (count > 0) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextTertiary,
-            fontWeight = FontWeight.Medium
-        )
-        Text(
-            text = label,
-            fontSize = 8.sp,
-            color = NuvioTheme.colors.TextTertiary
+        FranklinStatusPill(
+            text = stringResource(R.string.account_signed_in_label),
+            dotColor = colors.success,
+            contentColor = colors.success,
+            containerColor = colors.successSurface,
+            monospace = false
         )
     }
 }
 
+/** Sign out: a destructive row, red at rest, Franklin's white fill on focus. */
 @Composable
-private fun SyncOverviewLoadingCard() {
-    Box(
+private fun SignOutRow(onClick: () -> Unit) {
+    val colors = FranklinTheme.colors
+    var focused by remember { mutableStateOf(false) }
+    val content = if (focused) colors.onPrimary else colors.error
+    Surface(
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                color = NuvioTheme.colors.BackgroundCard,
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-            .padding(10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = stringResource(R.string.account_loading_sync),
-            style = MaterialTheme.typography.bodySmall,
-            color = NuvioTheme.colors.TextSecondary
-        )
-    }
-}
-
-@Composable
-private fun SettingsActionButton(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var isFocused by remember { mutableStateOf(false) }
-
-    Card(
-        onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .onFocusChanged { isFocused = it.isFocused },
-        colors = CardDefaults.colors(
-            containerColor = NuvioTheme.colors.BackgroundCard,
-            focusedContainerColor = NuvioTheme.colors.FocusBackground
+            .onFocusChanged { focused = it.isFocused }
+            .semantics { role = Role.Button },
+        shape = ClickableSurfaceDefaults.shape(settingsRowShape()),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = colors.surfaceContainerLow,
+            focusedContainerColor = colors.primary,
+            pressedContainerColor = colors.primary
         ),
-        border = CardDefaults.border(
-            focusedBorder = Border(
-                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-        ),
-        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.sm)),
-        scale = CardDefaults.scale(focusedScale = 1.02f)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .heightIn(min = 50.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Icon(
-                imageVector = icon,
+                imageVector = Icons.AutoMirrored.Rounded.Logout,
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = if (isFocused) NuvioTheme.colors.Primary else NuvioTheme.colors.TextSecondary
+                tint = content,
+                modifier = Modifier.size(20.dp)
             )
-            Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = NuvioTheme.colors.TextPrimary,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = subtitle,
-                    fontSize = 11.sp,
-                    color = NuvioTheme.colors.TextSecondary
-                )
-            }
+            Text(
+                text = stringResource(R.string.account_sign_out),
+                style = FranklinTheme.typography.rowTitle,
+                color = content,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
 
+/** What each profile has synced: a table with a header row and one row per profile. */
 @Composable
-private fun StatusCard(label: String, value: String) {
-    Row(
+private fun SyncedDataSection(overview: SyncOverview) {
+    val colors = FranklinTheme.colors
+    FranklinSection(title = "") {
+        // Same heading as every other settings group.
+        com.nuvio.tv.ui.screens.settings.SettingsHeading(
+            title = stringResource(R.string.settings_account_synced_data),
+            group = true,
+            trailing = pluralStringResource(
+                R.plurals.settings_account_profiles_count,
+                overview.perProfile.size,
+                overview.perProfile.size
+            ).uppercase()
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(FranklinShapes.CardRadius)),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            SyncTableRow(
+                modifier = Modifier.background(colors.surfaceContainerLow),
+                name = {
+                    Text(
+                        text = stringResource(R.string.settings_account_column_profile),
+                        style = FranklinTheme.typography.caption,
+                        color = colors.onSurfaceVariant
+                    )
+                },
+                values = listOf(
+                    stringResource(R.string.settings_account_column_addons),
+                    stringResource(R.string.settings_account_column_plugins),
+                    stringResource(R.string.settings_account_column_library),
+                    stringResource(R.string.settings_account_column_progress),
+                    stringResource(R.string.settings_account_column_watched)
+                ),
+                valueStyle = FranklinTheme.typography.caption,
+                valueColor = { colors.onSurfaceVariant }
+            )
+            overview.perProfile.forEach { profile -> ProfileSyncRow(profile) }
+        }
+    }
+}
+
+/** One profile's counts. Focusable so the table can be scrolled with the remote. */
+@Composable
+private fun ProfileSyncRow(profile: ProfileSyncStats) {
+    val colors = FranklinTheme.colors
+    var focused by remember { mutableStateOf(false) }
+    val avatarColor = remember(profile.avatarColorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(profile.avatarColorHex)) }.getOrNull()
+    } ?: colors.surfaceContainerHighest
+    val counts = listOf(profile.addons, profile.plugins, profile.library, profile.watchProgress, profile.watchedItems)
+    Surface(
+        onClick = {},
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                color = NuvioTheme.colors.Secondary.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-            .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.sm),
-        verticalAlignment = Alignment.CenterVertically
+            .onFocusChanged { focused = it.isFocused },
+        shape = ClickableSurfaceDefaults.shape(FranklinShapes.groupedRow(FranklinShapes.GroupPosition.Middle)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = colors.surfaceContainerLow,
+            focusedContainerColor = colors.primary,
+            pressedContainerColor = colors.primary
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
-        Icon(
-            imageVector = Icons.Default.CheckCircle,
-            contentDescription = null,
-            modifier = Modifier.size(NuvioTheme.spacing.lg),
-            tint = NuvioTheme.colors.Secondary
-        )
-        Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
-        Text(
-            text = "$label  ",
-            style = MaterialTheme.typography.labelSmall,
-            color = NuvioTheme.colors.TextTertiary
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = NuvioTheme.colors.TextPrimary,
-            fontWeight = FontWeight.Medium
+        SyncTableRow(
+            name = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(avatarColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = profile.profileName.firstGraphemeOrNull()?.uppercase() ?: "?",
+                            style = FranklinTheme.typography.caption,
+                            color = Color.White
+                        )
+                    }
+                    Text(
+                        text = profile.profileName,
+                        style = FranklinTheme.typography.rowTitle.copy(
+                            textDirection = profile.profileName.contentTextDirection()
+                        ),
+                        color = if (focused) colors.onPrimary else colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            values = counts.map { "%,d".format(it) },
+            valueStyle = FranklinTheme.typography.monoValue,
+            valueColor = { index ->
+                when {
+                    focused -> colors.onPrimary
+                    counts[index] > 0 -> colors.onSurface
+                    else -> colors.onSurfaceMuted
+                }
+            }
         )
     }
 }
 
 @Composable
-private fun SignOutSettingsButton(
-    onClick: () -> Unit,
+private fun SyncTableRow(
+    name: @Composable RowScope.() -> Unit,
+    values: List<String>,
+    valueStyle: TextStyle,
+    valueColor: (index: Int) -> Color,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.colors(
-            containerColor = NuvioPrimitives.red600.copy(alpha = 0.12f),
-            focusedContainerColor = NuvioPrimitives.red600.copy(alpha = 0.25f)
-        ),
-        border = CardDefaults.border(
-            focusedBorder = Border(
-                border = BorderStroke(NuvioTheme.spacing.xxs, Color(0xFFF44336).copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-        ),
-        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.sm)),
-        scale = CardDefaults.scale(focusedScale = 1.02f)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = NuvioTheme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Logout,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = Color(0xFFF44336)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
+        Row(modifier = Modifier.weight(1.4f), verticalAlignment = Alignment.CenterVertically, content = name)
+        values.forEachIndexed { index, value ->
             Text(
-                text = stringResource(R.string.account_sign_out),
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFFF44336),
-                fontWeight = FontWeight.Medium
+                text = value,
+                style = valueStyle,
+                color = valueColor(index),
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
             )
         }
     }

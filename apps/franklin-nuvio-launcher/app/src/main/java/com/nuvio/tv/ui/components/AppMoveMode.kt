@@ -40,7 +40,11 @@ class AppMoveState {
 }
 
 @Composable
-fun rememberAppMoveState(): AppMoveState = remember { AppMoveState() }
+fun rememberAppMoveState(): AppMoveState = remember { AppMoveState() }.also { state ->
+    // Back drops the carried app. The remote's Back reaches back callbacks, not key handlers
+    // (predictive back), so [appMoveKeys] alone never saw it.
+    androidx.activity.compose.BackHandler(enabled = state.carrying != null) { state.drop() }
+}
 
 /**
  * Put on the list or grid that holds the apps. While an app is being carried it takes the D-pad:

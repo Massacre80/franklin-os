@@ -295,6 +295,24 @@ class AddonRepositoryImpl(
 
     override fun getInstalledAddons(): Flow<List<Addon>> = installedAddonsFlow
 
+    /**
+     * An addon whose manifest fetch failed (offline start, DNS not ready yet) is emitted as a
+     * placeholder and is never cached, so nothing re-fetches it until installedAddonsFlow
+     * recomputes. Bumping the cache revision makes the flow recompute; its cache-miss path then
+     * fetches exactly the missing manifests and re-emits the real addons on success.
+     */
+    override suspend fun retryUnavailableAddons(): Boolean = kotlinx.coroutines.withContext(dispatcher) {
+        val urls = preferences.installedAddonUrls.first()
+        val enabledByUrl = preferences.addonEnabledStates.first().mapKeys { (url, _) -> canonicalizeUrl(url) }
+        val missing = urls.map(::canonicalizeUrl).filter { url ->
+            (enabledByUrl[url] ?: true) && getCachedManifest(url) == null
+        }
+        if (missing.isEmpty()) return@withContext false
+        Log.d(TAG, "Retrying ${missing.size} addon manifest(s) with no cached copy")
+        bumpManifestCacheRevision()
+        true
+    }
+
     override suspend fun fetchAddon(baseUrl: String): NetworkResult<Addon> {
         val cleanBaseUrl = canonicalizeUrl(baseUrl)
         val queryStart = cleanBaseUrl.indexOf('?')

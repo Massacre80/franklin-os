@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.jio.franklin.ui.theme.FranklinTheme
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -79,28 +80,27 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /*
- * The Sports look, shared by every Sports page and pop-up so they all match: dark cards with a
- * thin border, each team on its own band in its colour, a status column on the right, the league
- * logo on the left. The highlight is a white border with a soft red glow; the game playing in the
- * video window glows in the theme's accent instead. All of it is flat colour and gradients (no
- * blur, nothing that animates all the time), so it stays light on slower TV boxes.
+ * The Sports look, shared by every Sports page and pop-up so they all match, drawn from the
+ * Franklin design tokens (tv-ui/core-ui): flat grey cards without borders, team colours only in
+ * their logos, a status column on the right. The highlight is a fill, never a ring or a scale:
+ * white on game cards and buttons (their text turns dark, see [LocalSportsInk]), a lighter grey on
+ * other panels. The game playing in the video window is a lighter grey too.
  */
 
 internal object SportsLook {
-    // Translucent and a shade lighter (not flat near-black), so cards read as glass over the
-    // hub's own background, matching the full-screen player's bar and gear panel. Alpha alone
-    // barely shows against a background this close in tone, so the edge is bumped up too.
-    val Card = Color(0xAD1E212C)
-    val CardRaised = Color(0xB8282C3A)
-    val Border = Color.White.copy(alpha = 0.20f)
-    val Divider = Color.White.copy(alpha = 0.08f)
-    val Dim = Color(0xFF8B90A0)
-    val Faint = Color(0xFF5D6170)
-    val Live = Color(0xFFE53935)
-    val Flash = Color(0xFFFFD54A)
-    val Ink = Color(0xFF0B0C10)
-    val Shape = RoundedCornerShape(14.dp)
-    val SmallShape = RoundedCornerShape(10.dp)
+    private val t = com.jio.franklin.ui.theme.DefaultFranklinColors
+    val Card = t.surfaceContainerLow
+    val CardRaised = t.surfaceContainer
+    /** Cards have no borders; kept for the few outlines that remain (none drawn by default). */
+    val Border = Color.Transparent
+    val Divider = t.outline
+    val Dim = t.onSurfaceVariant
+    val Faint = t.onSurfaceMuted
+    val Live = t.error
+    val Flash = t.warning
+    val Ink = t.onPrimary
+    val Shape = RoundedCornerShape(com.jio.franklin.ui.theme.FranklinShapes.MediaCardRadius)
+    val SmallShape = RoundedCornerShape(com.jio.franklin.ui.theme.FranklinShapes.GroupInnerCorner * 2)
 
     /** Scores with every digit the same width, so 9 → 10 doesn't shift the row. */
     val ScoreStyle = TextStyle(fontFeatureSettings = "tnum", fontWeight = FontWeight.Black)
@@ -130,44 +130,41 @@ internal object SportsSpace {
 internal fun bandColor(c: Color): Color = lerp(c, SportsLook.Ink, if (c.luminance() > 0.5f) 0.5f else if (c.luminance() > 0.25f) 0.25f else 0.08f)
 
 /**
- * The card frame: dark surface and thin border. Highlighted: the app's own focus ring (the same
- * 2dp ring in the theme's colours as posters and rows everywhere else) and a little bigger, no
- * glow. Playing in the window (or a big event): a border in [accent].
+ * The ink of text on a Sports card: light on a resting card, dark on a highlighted (white) one.
+ * Cards that turn white provide it; primitives inside them ([TeamBand], [StatusColumn]…) read it.
+ */
+internal val LocalSportsInk = androidx.compose.runtime.compositionLocalOf { com.jio.franklin.ui.theme.DefaultFranklinColors.onSurface }
+
+/** The ink for a card that turns white when [focused]. */
+@Composable
+internal fun sportsInk(focused: Boolean): Color =
+    if (focused) FranklinTheme.colors.onPrimary else FranklinTheme.colors.onSurface
+
+/**
+ * The card frame (Paper "Sports · 02"): a flat token fill in [shape], no border. Highlighted: the
+ * white focus fill when the card inverts its text ([whiteFocus], with [LocalSportsInk]), else a
+ * lighter grey; never a ring, never a scale. Playing in the window (or a big event): lighter grey.
  */
 @Composable
 internal fun Modifier.sportsFrame(
     focused: Boolean,
     playing: Boolean = false,
-    accent: Color,
-    radius: Dp = 14.dp,
+    @Suppress("UNUSED_PARAMETER") accent: Color = Color.Unspecified,
+    radius: Dp = com.jio.franklin.ui.theme.FranklinShapes.MediaCardRadius,
     background: Color = SportsLook.Card,
-    clipContent: Boolean = true
+    clipContent: Boolean = true,
+    whiteFocus: Boolean = false,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(radius)
 ): Modifier {
-    val cardShape = RoundedCornerShape(radius)
-    val ring = NuvioTheme.focusRing.brush()
-    val focusScale = if (focused) 1.02f else 1f
-    val frame = if (clipContent) {
-        graphicsLayer {
-            scaleX = focusScale
-            scaleY = focusScale
-            shape = cardShape
-            clip = true
-        }.background(background)
-    } else {
-        // The schedule row insets all its children. Only its background needs rounded corners.
-        scale(focusScale).background(background, cardShape)
+    val colors = FranklinTheme.colors
+    val fill = when {
+        focused && whiteFocus -> colors.primary
+        focused -> colors.surfaceContainerHighest
+        playing -> colors.surfaceContainerHigh
+        else -> background
     }
-    return frame
-        // The border on top of everything inside (team bands reach the edges).
-        .drawWithContent {
-            drawContent()
-            val w = (if (focused || playing) 2.dp else 1.dp).toPx()
-            val topLeft = Offset(w / 2, w / 2)
-            val box = Size(size.width - w, size.height - w)
-            val corner = CornerRadius((radius.toPx() - w / 2).coerceAtLeast(0f))
-            if (focused) drawRoundRect(ring, topLeft = topLeft, size = box, cornerRadius = corner, style = Stroke(w))
-            else drawRoundRect(if (playing) accent else SportsLook.Border, topLeft = topLeft, size = box, cornerRadius = corner, style = Stroke(w))
-        }
+    // The schedule row insets its children: only its background needs the rounded corners.
+    return if (clipContent) clip(shape).background(fill) else background(fill, shape)
 }
 
 // ------------------------------------------------------------------ logos and marks
@@ -312,13 +309,14 @@ internal fun ScoreLabel(eventId: String, score: String, dim: Boolean, size: Text
         }
     }
     val shape = RoundedCornerShape(6.dp)
+    val ink = LocalSportsInk.current
     androidx.compose.material3.Text(
         text = score,
         style = SportsLook.ScoreStyle,
         fontSize = size,
-        color = if (dim && !flash) Color.White.copy(alpha = 0.5f) else Color.White,
+        color = if (dim && !flash) ink.copy(alpha = 0.5f) else ink,
         maxLines = 1,
-        modifier = if (flash) Modifier.clip(shape).background(SportsLook.Flash.copy(alpha = 0.18f)).border(1.5.dp, SportsLook.Flash, shape).padding(horizontal = 5.dp)
+        modifier = if (flash) Modifier.clip(shape).background(SportsLook.Flash.copy(alpha = 0.28f)).padding(horizontal = 5.dp)
         else Modifier.padding(horizontal = 5.dp)
     )
 }
@@ -339,13 +337,14 @@ internal fun OffensiveMarker(sport: Sport?, side: Side, size: TextUnit) {
 
 @Composable
 internal fun HeroTeamName(side: Side, sport: Sport, live: Boolean, hideScores: Boolean, align: Alignment.Horizontal, modifier: Modifier = Modifier) {
+    val ink = LocalSportsInk.current
     Column(modifier, horizontalAlignment = align) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            LiveText(side.rankedName(), modifier = Modifier.weight(1f, fill = false), color = Color.White, size = 19.sp, weight = FontWeight.Black)
+            LiveText(side.rankedName(), modifier = Modifier.weight(1f, fill = false), color = ink, size = 19.sp, weight = FontWeight.Black)
             if (side.onOffense && live && !hideScores) OffensiveMarker(sport, side, 19.sp)
         }
         if (sport == Sport.AMERICAN_FOOTBALL && !hideScores) {
-            side.record?.let { LiveText(it, color = Color.White.copy(alpha = 0.75f), size = 11.sp) }
+            side.record?.let { LiveText(it, color = ink.copy(alpha = 0.75f), size = 11.sp) }
         }
     }
 }
@@ -368,23 +367,23 @@ internal fun TeamBand(
     /** Before the game: this team's place, form and chances, where the score goes later. */
     trailing: (@Composable () -> Unit)? = null
 ) {
-    val c = bandColor(teamColor(side.team))
+    // Team colour only in the logo (Paper "Sports · 02"): the card stays one clean fill.
+    val ink = LocalSportsInk.current
     Row(
         modifier
             .fillMaxWidth()
-            .background(Brush.horizontalGradient(0f to c.copy(alpha = 0.92f), 0.7f to c.copy(alpha = 0.28f), 1f to c.copy(alpha = 0.05f)))
-            .padding(start = 9.dp, end = 6.dp),
+            .padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TeamLogo(side.team, logo)
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                LiveText(side.rankedName(), modifier = Modifier.weight(1f, fill = false), color = if (dim) Color.White.copy(alpha = 0.75f) else Color.White, size = name, weight = FontWeight.ExtraBold)
-                if (followed) LiveText(" ★", color = Color(0xFFF5C400), size = name * 0.8f)
-                if (inlineRecord) side.record?.let { LiveText("  $it", color = Color.White.copy(alpha = 0.7f), size = name * 0.82f) }
+                LiveText(side.rankedName(), modifier = Modifier.weight(1f, fill = false), color = if (dim) ink.copy(alpha = 0.62f) else ink, size = name, weight = if (dim) FontWeight.Medium else FontWeight.SemiBold)
+                if (followed) LiveText(" ★", color = FranklinTheme.colors.warning, size = name * 0.8f)
+                if (inlineRecord) side.record?.let { LiveText("  $it", color = ink.copy(alpha = 0.62f), size = name * 0.82f) }
             }
-            extra?.takeIf { it.isNotBlank() }?.let { LiveText(it, color = Color.White.copy(alpha = 0.6f), size = name * 0.68f, weight = FontWeight.SemiBold) }
+            extra?.takeIf { it.isNotBlank() }?.let { LiveText(it, color = ink.copy(alpha = 0.6f), size = name * 0.68f) }
         }
         if (side.onOffense) OffensiveMarker(offenseSport, side, name)
         if (showScore) ScoreLabel(eventId, side.score.orEmpty(), dim, score, teamId = side.team.id)
@@ -395,26 +394,26 @@ internal fun TeamBand(
 /** The badge for a game's state: PLAYING (in the window), LIVE, FINAL, postponed or its start time. */
 @Composable
 internal fun StateBadge(ev: SportsEvent, playing: Boolean, use24h: Boolean) {
-    val colors = NuvioTheme.colors
+    val ink = LocalSportsInk.current
     when {
         playing -> PlayingBadge()
         ev.state == GameState.LIVE -> SportsBadge("● LIVE", SportsLook.Live, Color.White)
-        ev.state == GameState.POST -> SportsBadge("FINAL", Color.White.copy(alpha = 0.12f), Color.White)
+        ev.state == GameState.POST -> SportsBadge("FINAL", ink.copy(alpha = 0.12f), ink)
         ev.state == GameState.OFF -> SportsBadge((ev.status ?: "POSTPONED").uppercase(), Color(0x33FF8A80), Color(0xFFFF8A80))
         // Set to record: the start time, and REC under it.
         isRecording(ev) -> Column(horizontalAlignment = Alignment.End) {
-            SportsBadge(startLabel(ev, use24h), Color.White.copy(alpha = 0.10f), Color.White)
+            SportsBadge(startLabel(ev, use24h), ink.copy(alpha = 0.10f), ink)
             Spacer(Modifier.height(3.dp))
             RecBadge()
         }
-        else -> SportsBadge(startLabel(ev, use24h), Color.White.copy(alpha = 0.10f), Color.White)
+        else -> SportsBadge(startLabel(ev, use24h), ink.copy(alpha = 0.10f), ink)
     }
 }
 
 /** A thin red bar: how far through the game is. */
 @Composable
 internal fun GameProgress(fraction: Float, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.14f))) {
+    Box(modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(LocalSportsInk.current.copy(alpha = 0.14f))) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(SportsLook.Live))
     }
 }
@@ -422,10 +421,12 @@ internal fun GameProgress(fraction: Float, modifier: Modifier = Modifier) {
 /** The status column on the right of a game card: badge, clock, the down and distance, the bar. */
 @Composable
 internal fun StatusColumn(ev: SportsEvent, playing: Boolean, now: Long, use24h: Boolean, hideScores: Boolean, modifier: Modifier = Modifier) {
+    val ink = LocalSportsInk.current
+    val divider = ink.copy(alpha = 0.12f)
     Column(
         modifier
             .fillMaxHeight()
-            .drawBehind { drawRect(SportsLook.Divider, size = Size(1.dp.toPx(), size.height)) }
+            .drawBehind { drawRect(divider, size = Size(1.dp.toPx(), size.height)) }
             .padding(start = 11.dp, end = 20.dp),
         verticalArrangement = Arrangement.Center
     ) {
@@ -437,9 +438,9 @@ internal fun StatusColumn(ev: SportsEvent, playing: Boolean, now: Long, use24h: 
             GameState.PRE -> (if (ev.hasTime && ev.startMs - now < 6 * 3_600_000L) untilLabel(ev.startMs, now, Long.MAX_VALUE) else "").ifBlank { ev.note.orEmpty() }
             GameState.OFF -> ""
         }
-        if (clockText.isNotBlank()) LiveText(clockText, color = Color.White, size = 12.sp, weight = FontWeight.Black)
+        if (clockText.isNotBlank()) LiveText(clockText, color = ink, size = 12.sp, weight = FontWeight.Bold)
         ev.situation?.takeIf { ev.state == GameState.LIVE && !hideScores }?.let {
-            LiveText(it.substringAfter(" · ", it), color = Color(0xFFAAB0BE), size = 9.sp, maxLines = 1)
+            LiveText(it.substringAfter(" · ", it), color = ink.copy(alpha = 0.7f), size = 9.sp, maxLines = 1)
         }
         if (ev.state == GameState.LIVE) {
             Spacer(Modifier.height(6.dp))
@@ -488,6 +489,8 @@ internal fun GameCard(
     hideScores: Boolean,
     playing: Boolean,
     modifier: Modifier = Modifier,
+    /** Its place in a group of cards (outer corners round, inner 6dp). */
+    shape: androidx.compose.ui.graphics.Shape = SportsLook.Shape,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -496,17 +499,17 @@ internal fun GameCard(
     androidx.compose.runtime.DisposableEffect(focusOwner) {
         onDispose { GameFocus.changed(focusOwner, ev, false) }
     }
-    val accent = NuvioTheme.colors.Secondary
     val league = SportsCatalog.league(ev.leagueId)
     val sport = league?.sport ?: Sport.OTHER
     val sides = ev.ordered(sport)
     val premium = sides.size != 2 && eventLook(ev, league).premium
+    androidx.compose.runtime.CompositionLocalProvider(LocalSportsInk provides sportsInk(focused)) {
     Box(
         modifier
             .fillMaxWidth()
             .height(86.dp)
-            // Big events (WrestleMania…): a gold border, same size as every other card.
-            .sportsFrame(focused, premium, Color(0xFFFFCE54))
+            // Highlighted: white (text turns dark). Playing or a big event: a lighter grey.
+            .sportsFrame(focused, playing || premium, whiteFocus = true, shape = shape)
             .onFocusChanged { focused = it.isFocused; GameFocus.changed(focusOwner, ev, it.isFocused) }
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -516,11 +519,7 @@ internal fun GameCard(
             )
     ) {
         Row(Modifier.fillMaxSize()) {
-            Box(
-                Modifier.width(48.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.03f))
-                    .drawBehind { drawRect(SportsLook.Divider, topLeft = Offset(size.width - 1.dp.toPx(), 0f), size = Size(1.dp.toPx(), size.height)) },
-                contentAlignment = Alignment.Center
-            ) { EventMark(ev, league, 28.dp) }
+            Box(Modifier.padding(start = 10.dp).width(30.dp).fillMaxHeight(), contentAlignment = Alignment.Center) { EventMark(ev, league, 24.dp) }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 if (sides.size == 2) {
                     val showScore = ev.hasScore && !hideScores
@@ -541,9 +540,9 @@ internal fun GameCard(
                     EventBand(ev, league, sport, Modifier.fillMaxSize(), scroll = focused)
                 }
             }
-            StatusColumn(ev, playing, now, use24h, hideScores, Modifier.width(118.dp))
+            StatusColumn(ev, playing, now, use24h, hideScores, Modifier.width(108.dp))
         }
-        LiveText("›", color = SportsLook.Dim, size = 16.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 7.dp))
+    }
     }
 }
 
@@ -590,20 +589,16 @@ internal fun eventLook(ev: SportsEvent, league: League?): EventLook {
 @Composable
 internal fun EventBand(ev: SportsEvent, league: League?, sport: Sport, modifier: Modifier = Modifier, big: Boolean = false, scroll: Boolean = big) {
     val look = eventLook(ev, league)
-    val c = bandColor(look.color)
-    val gold = Color(0xFFFFCE54)
+    // One clean fill (the card's); the event's colour stays in its mark and label.
+    val ink = LocalSportsInk.current
+    val onWhite = ink.luminance() < 0.5f
     Row(
-        modifier
-            .background(
-                if (look.premium) Brush.horizontalGradient(0f to c.copy(alpha = 0.95f), 0.75f to Color(0xFFD4AF37).copy(alpha = 0.30f), 1f to Color.Transparent)
-                else Brush.horizontalGradient(0f to c.copy(alpha = 0.92f), 0.72f to c.copy(alpha = 0.25f), 1f to c.copy(alpha = 0.04f))
-            )
-            .padding(horizontal = 12.dp),
+        modifier.padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (sport != Sport.WRESTLING) {
             Box(
-                Modifier.size(if (big) 44.dp else 30.dp).clip(RoundedCornerShape(9.dp)).background(Color.Black.copy(alpha = 0.25f)),
+                Modifier.size(if (big) 44.dp else 30.dp).clip(RoundedCornerShape(9.dp)).background(bandColor(look.color)),
                 contentAlignment = Alignment.Center
             ) { LiveText(sport.icon, size = if (big) 22.sp else 15.sp) }
             Spacer(Modifier.width(10.dp))
@@ -612,15 +607,15 @@ internal fun EventBand(ev: SportsEvent, league: League?, sport: Sport, modifier:
             look.label?.let {
                 SportsBadge(
                     it,
-                    if (look.premium) gold else Color.Black.copy(alpha = 0.35f),
-                    if (look.premium) SportsLook.Ink else Color.White
+                    if (look.premium) FranklinTheme.colors.warning else ink.copy(alpha = 0.12f),
+                    if (look.premium) SportsLook.Ink else ink
                 )
                 Spacer(Modifier.height(2.dp))
             }
             // A long name scrolls (on the highlighted card, and on the game page) so all of it can be read.
-            LiveText(look.headline, color = look.text, size = if (big) 28.sp else 19.sp, weight = FontWeight.Black, maxLines = 1, marquee = scroll)
+            LiveText(look.headline, color = if (onWhite) ink else look.text, size = if (big) 28.sp else 19.sp, weight = FontWeight.Black, maxLines = 1, marquee = scroll)
             (ev.note ?: ev.word?.let { "Mentions $it" } ?: ev.subtitle)?.let {
-                OneLine(it, Color.White.copy(alpha = 0.72f), if (big) 13.sp else 10.sp)
+                OneLine(it, ink.copy(alpha = 0.72f), if (big) 13.sp else 10.sp)
             }
         }
     }
@@ -631,7 +626,7 @@ internal fun EventBand(ev: SportsEvent, league: League?, sport: Sport, modifier:
 internal fun PlaceholderCard(modifier: Modifier = Modifier, height: Dp = 86.dp) {
     Box(
         modifier.fillMaxWidth().height(height).clip(SportsLook.Shape)
-            .background(Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.04f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.04f))))
+            .background(SportsLook.Card)
     )
 }
 
@@ -648,6 +643,8 @@ internal fun UpcomingRow(
     use24h: Boolean,
     playing: Boolean,
     modifier: Modifier = Modifier,
+    /** Its place in a group of rows (outer corners round, inner 6dp). */
+    shape: androidx.compose.ui.graphics.Shape = SportsLook.Shape,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -656,15 +653,17 @@ internal fun UpcomingRow(
     androidx.compose.runtime.DisposableEffect(focusOwner) {
         onDispose { GameFocus.changed(focusOwner, ev, false) }
     }
-    val accent = NuvioTheme.colors.Secondary
     val league = SportsCatalog.league(ev.leagueId)
     val sport = league?.sport ?: Sport.OTHER
     val sides = ev.ordered(sport)
+    val ink = sportsInk(focused)
+    val dim = if (focused) ink.copy(alpha = 0.62f) else SportsLook.Dim
+    androidx.compose.runtime.CompositionLocalProvider(LocalSportsInk provides ink) {
     Row(
         modifier
             .fillMaxWidth()
             .height(50.dp)
-            .sportsFrame(focused, false, accent, radius = 12.dp, clipContent = false)
+            .sportsFrame(focused, playing, clipContent = false, whiteFocus = true, shape = shape)
             .onFocusChanged { focused = it.isFocused; GameFocus.changed(focusOwner, ev, it.isFocused) }
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -678,19 +677,19 @@ internal fun UpcomingRow(
         val time = startLabel(ev, use24h)
         val ampm = time.takeLast(2).takeIf { it == "AM" || it == "PM" }
         Row(Modifier.width(62.dp), verticalAlignment = Alignment.Bottom) {
-            LiveText(if (ampm != null) time.dropLast(2).trim() else time, color = Color.White, size = 14.sp, weight = FontWeight.Black)
-            ampm?.let { LiveText(" $it", color = SportsLook.Dim, size = 8.sp, weight = FontWeight.Bold) }
+            LiveText(if (ampm != null) time.dropLast(2).trim() else time, color = ink, size = 13.sp, weight = FontWeight.SemiBold)
+            ampm?.let { LiveText(" $it", color = dim, size = 8.sp, weight = FontWeight.Bold) }
         }
         EventMark(ev, league, 20.dp)
-        Box(Modifier.padding(horizontal = 10.dp).width(1.dp).height(26.dp).background(SportsLook.Divider))
+        Box(Modifier.padding(horizontal = 10.dp).width(1.dp).height(26.dp).background(ink.copy(alpha = 0.12f)))
         if (sides.size == 2) {
             UpcomingTeam(sides[0], follows.followsTeam(ev.leagueId, sides[0].team.id), Modifier.weight(1f))
-            LiveText(if (sport.homeFirst) "v" else "@", color = SportsLook.Dim, size = 11.sp, modifier = Modifier.padding(horizontal = 6.dp))
+            LiveText(if (sport.homeFirst) "v" else "@", color = dim, size = 11.sp, modifier = Modifier.padding(horizontal = 6.dp))
             UpcomingTeam(sides[1], follows.followsTeam(ev.leagueId, sides[1].team.id), Modifier.weight(1f))
         } else {
             LiveText(sport.icon, size = 15.sp)
             Spacer(Modifier.width(8.dp))
-            LiveText(ev.title, color = Color.White, size = 12.sp, weight = FontWeight.ExtraBold, modifier = Modifier.weight(1f), marquee = focused)
+            LiveText(ev.title, color = ink, size = 12.sp, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f), marquee = focused)
         }
         if (reminded) {
             LiveText("🔔", size = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
@@ -698,11 +697,11 @@ internal fun UpcomingRow(
         channel?.let {
             LiveText(
                 it,
-                modifier = Modifier.widthIn(max = 120.dp).background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(7.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
-                color = Color.White, size = 9.sp, weight = FontWeight.Black
+                modifier = Modifier.widthIn(max = 140.dp).padding(start = 8.dp),
+                color = dim, size = 11.sp
             )
         }
-        LiveText("›", color = SportsLook.Dim, size = 16.sp, modifier = Modifier.padding(start = 8.dp))
+    }
     }
 }
 
@@ -712,105 +711,26 @@ private fun UpcomingTeam(side: Side, followed: Boolean, modifier: Modifier) {
         TeamLogo(side.team, 26.dp)
         Spacer(Modifier.width(7.dp))
         Column {
-            LiveText(side.rankedName() + if (followed) " ★" else "", color = Color.White, size = 11.sp, weight = FontWeight.ExtraBold)
-            side.record?.let { LiveText(it, color = SportsLook.Dim, size = 8.sp) }
+            val ink = LocalSportsInk.current
+            LiveText(side.rankedName() + if (followed) " ★" else "", color = ink, size = 12.sp, weight = FontWeight.SemiBold)
+            side.record?.let { LiveText(it, color = ink.copy(alpha = 0.6f), size = 9.sp) }
         }
     }
 }
 
 // ------------------------------------------------------------------ the top of the page
 
-/** Yesterday / Today / Tomorrow: the day on screen filled with the theme colour. */
+/** A tab in a row of tabs (Tables' groups): selected lighter with an outline, white with focus. */
 @Composable
 internal fun DayTab(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
-    // The same height as the buttons in the top bar, so the rows line up evenly.
-    Box(
-        modifier
-            .height(SportsSpace.Control)
-            .clip(shape)
-            .background(if (selected) NuvioTheme.colors.Secondary else Color.Transparent)
-            .border(
-                if (focused) NuvioTheme.focusRing.border(1.5.dp)
-                else androidx.compose.foundation.BorderStroke(1.5.dp, Color.Transparent),
-                shape
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        LiveText(
-            text,
-            color = if (selected) NuvioTheme.colors.OnSecondary else SportsLook.Dim,
-            size = 12.sp, weight = FontWeight.Bold
-        )
-    }
-}
-
-/**
- * A filter at the top of the Sports page. My Teams, Live and All always show their name next
- * to the icon ([withLabel]); a sport is just its symbol. The one switched on is filled with the theme colour.
- */
-@Composable
-internal fun FilterIcon(
-    icon: String,
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    iconColor: Color? = null,
-    withLabel: Boolean = false,
-    labelPadding: Dp = 12.dp,
-    vector: ImageVector? = null,
-    badge: Int? = null,
-    labelOnFocus: Boolean = false,
-    onClick: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
-    // [labelOnFocus]: a round icon button that only spells out its name while it has the highlight.
-    val showLabel = withLabel || (labelOnFocus && focused)
-    val tint = iconColor ?: if (selected) NuvioTheme.colors.OnSecondary else Color(0xFFD7DAE3)
-    Row(
-        modifier
-            .height(SportsSpace.Control)
-            .widthIn(min = SportsSpace.Control)
-            .clip(shape)
-            .background(
-                when {
-                    selected -> NuvioTheme.colors.Secondary
-                    focused -> SportsLook.CardRaised
-                    else -> SportsLook.Card
-                }
-            )
-            .border(if (focused) NuvioTheme.focusRing.border(2.dp) else androidx.compose.foundation.BorderStroke(1.dp, SportsLook.Border), shape)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .then(if (labelOnFocus) Modifier.animateContentSize() else Modifier)
-            .padding(horizontal = if (showLabel) labelPadding else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        if (vector != null) {
-            Icon(vector, contentDescription = if (showLabel) null else label, tint = tint, modifier = Modifier.size(17.dp))
-        } else {
-            LiveText(icon, color = tint, size = 14.sp, weight = FontWeight.Bold)
-        }
-        if (showLabel) {
-            Spacer(Modifier.width(6.dp))
-            LiveText(label, color = if (selected) SportsLook.Ink else Color.White, size = 12.sp, weight = FontWeight.ExtraBold)
-        }
-        if (badge != null && badge > 0) {
-            Spacer(Modifier.width(6.dp))
-            Box(
-                Modifier.height(16.dp).widthIn(min = 16.dp).clip(RoundedCornerShape(50)).background(SportsLook.Live).padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                LiveText(badge.toString(), color = Color.White, size = 10.sp, weight = FontWeight.ExtraBold)
-            }
-        }
-    }
+    com.jio.franklin.ui.components.FranklinConnectedButton(
+        text = text,
+        position = com.jio.franklin.ui.theme.FranklinShapes.GroupPosition.Single,
+        selected = selected,
+        size = com.jio.franklin.ui.components.FranklinButtonSize.Compact,
+        onClick = onClick,
+        modifier = modifier
+    )
 }
 
 /** A section's heading: "● LIVE NOW", "COMING UP", with the count on the right. */
@@ -830,85 +750,71 @@ internal fun SectionHeader(
             Box(Modifier.size(8.dp).clip(CircleShape).background(SportsLook.Live))
             Spacer(Modifier.width(7.dp))
         }
-        LiveText(title, color = if (live) Color.White else Color(0xFFC9CCD6), size = 11.sp, weight = FontWeight.Black)
+        LiveText(title, color = FranklinTheme.colors.onSurface, size = 12.sp, weight = FontWeight.Medium)
         Spacer(Modifier.weight(1f))
-        count?.let { LiveText(if (it == 1) "1 game" else "$it games", color = SportsLook.Dim, size = 11.sp, weight = FontWeight.Bold) }
+        count?.let { LiveText(if (it == 1) "1 game" else "$it games", color = SportsLook.Faint, size = 11.sp) }
     }
 }
 
 // ------------------------------------------------------------------ buttons, rows and pop-ups
 
-/** A rounded button (actions on the game page, in pop-ups): white when highlighted. */
+/**
+ * A button (actions on the game page, in pop-ups): a core-ui compact pill. Grey at rest, lighter
+ * with an outline when on ([selected]), white with focus. [dot]: a coloured dot before the text
+ * (Record's red one).
+ */
+@OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun SportsAction(
     text: String,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    /** A coloured dot before the text (Record's red one). */
     dot: Color? = null,
-    /** A team's colour behind the button (a game page's follow buttons). */
-    tint: Color? = null,
+    @Suppress("UNUSED_PARAMETER") tint: Color? = null,
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
-    if (tint != null && dot == null) {
-        LiveText(
-            text,
+    if (dot == null) {
+        com.jio.franklin.ui.components.FranklinConnectedButton(
+            text = text,
+            position = com.jio.franklin.ui.theme.FranklinShapes.GroupPosition.Single,
+            selected = selected,
+            enabled = enabled,
+            size = com.jio.franklin.ui.components.FranklinButtonSize.Compact,
+            onClick = onClick,
             modifier = modifier
-                .clip(shape)
-                .background(tint.copy(alpha = if (selected) 0.95f else 0.55f))
-                .border(
-                    if (focused) NuvioTheme.focusRing.border(2.dp)
-                    else androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = if (selected) 0.45f else 0.22f)),
-                    shape
-                )
-                .onFocusChanged { focused = it.isFocused }
-                .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-            color = Color.White.copy(alpha = if (enabled) 1f else 0.45f),
-            size = 12.sp, weight = FontWeight.ExtraBold
         )
         return
     }
-    if (dot != null) {
-        Row(
-            modifier
-                .clip(shape)
-                .background(if (selected) NuvioTheme.colors.Secondary else SportsLook.Card)
-                .border(
-                    if (focused) NuvioTheme.focusRing.border(2.dp)
-                    else androidx.compose.foundation.BorderStroke(1.dp, if (selected) NuvioTheme.colors.Secondary else SportsLook.Border),
-                    shape
-                )
-                .onFocusChanged { focused = it.isFocused }
-                .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(dot))
-            Spacer(Modifier.width(7.dp))
-            LiveText(text, color = (if (selected) NuvioTheme.colors.OnSecondary else Color.White).copy(alpha = if (enabled) 1f else 0.45f), size = 12.sp, weight = FontWeight.ExtraBold)
-        }
-        return
-    }
-    LiveText(
-        text,
+    val colors = FranklinTheme.colors
+    var focused by remember { mutableStateOf(false) }
+    androidx.tv.material3.Surface(
+        onClick = onClick,
+        enabled = enabled,
         modifier = modifier
-            .clip(shape)
-            .background(if (selected) NuvioTheme.colors.Secondary else SportsLook.Card)
-            .border(
-                if (focused) NuvioTheme.focusRing.border(2.dp)
-                else androidx.compose.foundation.BorderStroke(1.dp, if (selected) NuvioTheme.colors.Secondary else SportsLook.Border),
-                shape
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-        color = (if (selected) NuvioTheme.colors.OnSecondary else Color.White).copy(alpha = if (enabled) 1f else 0.45f),
-        size = 12.sp, weight = FontWeight.ExtraBold
-    )
+            .height(com.jio.franklin.ui.components.FranklinButtonSize.Compact.height)
+            .onFocusChanged { focused = it.isFocused },
+        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(CircleShape),
+        colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
+            contentColor = colors.onSurface,
+            focusedContainerColor = colors.primary,
+            focusedContentColor = colors.onPrimary,
+            pressedContainerColor = colors.primary,
+            pressedContentColor = colors.onPrimary
+        ),
+        border = androidx.tv.material3.ClickableSurfaceDefaults.border(
+            border = if (selected) androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(1.dp, colors.outlineStrong)) else androidx.tv.material3.Border.None,
+            focusedBorder = androidx.tv.material3.Border.None
+        ),
+        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1f)
+    ) {
+        Row(Modifier.fillMaxHeight().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(7.dp))
+            androidx.tv.material3.Text(text, style = FranklinTheme.typography.buttonCompact, maxLines = 1)
+        }
+    }
 }
 
 /** A line in a Sports pop-up: white when highlighted, like the cards. */
@@ -940,15 +846,15 @@ private fun SportsMenuLine(label: String, modifier: Modifier, detail: String?, o
     Row(
         modifier
             .clip(SportsLook.SmallShape)
-            .background(if (focused) NuvioTheme.colors.FocusBackground.copy(alpha = 0.25f) else Color.Transparent)
-            .border(if (focused) NuvioTheme.focusRing.border(2.dp) else androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent), SportsLook.SmallShape)
+            .background(if (focused) FranklinTheme.colors.primary else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        LiveText(label, color = Color.White, size = 15.sp, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        detail?.let { LiveText(it, color = SportsLook.Dim, size = 12.sp) }
+        val ink = sportsInk(focused)
+        LiveText(label, color = ink, size = 14.sp, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        detail?.let { LiveText(it, color = if (focused) ink.copy(alpha = 0.7f) else SportsLook.Dim, size = 12.sp) }
     }
 }
 
@@ -977,9 +883,8 @@ internal fun SportsDialog(
                 }
                 .widthIn(min = 320.dp, max = width)
                 .heightIn(max = 620.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(SportsLook.Card)
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                .clip(com.jio.franklin.ui.theme.FranklinShapes.Dialog)
+                .background(FranklinTheme.colors.surfaceContainer)
         ) {
             header?.invoke()
             Column(Modifier.padding(18.dp)) { content() }

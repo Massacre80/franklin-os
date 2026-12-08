@@ -49,13 +49,32 @@ class DiscoverLocationMigrationTest {
     }
 
     @Test
-    fun `migrate with legacy true and remembered IN_SIDEBAR restores IN_SIDEBAR`() = runBlocking {
+    fun `migrate with legacy true and remembered IN_TOP_BAR restores IN_TOP_BAR`() = runBlocking {
         val prefs = emptyPreferences().toMutablePreferences().apply {
             this[legacyKey] = true
-            this[lastNonOffKey] = DiscoverLocation.IN_SIDEBAR.name
+            this[lastNonOffKey] = DiscoverLocation.IN_TOP_BAR.name
         }.toPreferences()
         val migrated = discoverLocationMigration.migrate(prefs)
-        assertEquals(DiscoverLocation.IN_SIDEBAR.name, migrated[newKey])
+        assertEquals(DiscoverLocation.IN_TOP_BAR.name, migrated[newKey])
+    }
+
+    @Test
+    fun `migrate maps the side menu's remembered IN_SIDEBAR to IN_TOP_BAR`() = runBlocking {
+        val prefs = emptyPreferences().toMutablePreferences().apply {
+            this[legacyKey] = true
+            this[lastNonOffKey] = "IN_SIDEBAR"
+        }.toPreferences()
+        val migrated = discoverLocationMigration.migrate(prefs)
+        assertEquals(DiscoverLocation.IN_TOP_BAR.name, migrated[newKey])
+    }
+
+    @Test
+    fun `fromStored reads the side menu's value as the top bar and rejects unknown values`() {
+        assertEquals(DiscoverLocation.IN_TOP_BAR, DiscoverLocation.fromStored("IN_SIDEBAR"))
+        assertEquals(DiscoverLocation.IN_TOP_BAR, DiscoverLocation.fromStored("IN_TOP_BAR"))
+        assertEquals(DiscoverLocation.IN_SEARCH, DiscoverLocation.fromStored("IN_SEARCH"))
+        assertNull(DiscoverLocation.fromStored("SOMETHING_ELSE"))
+        assertNull(DiscoverLocation.fromStored(null))
     }
 
     @Test
@@ -72,10 +91,10 @@ class DiscoverLocationMigrationTest {
     fun `migrate does not overwrite existing new key`() = runBlocking {
         val prefs = emptyPreferences().toMutablePreferences().apply {
             this[legacyKey] = false
-            this[newKey] = DiscoverLocation.IN_SIDEBAR.name
+            this[newKey] = DiscoverLocation.IN_TOP_BAR.name
         }.toPreferences()
         val migrated = discoverLocationMigration.migrate(prefs)
-        assertEquals(DiscoverLocation.IN_SIDEBAR.name, migrated[newKey])
+        assertEquals(DiscoverLocation.IN_TOP_BAR.name, migrated[newKey])
         assertNull(migrated[legacyKey])
     }
 

@@ -405,9 +405,10 @@ internal data class LiveCellColors(val background: Color, val border: Color, val
 @Composable
 internal fun liveCellColors(focused: Boolean, idle: Color, idleText: Color = NuvioTheme.colors.TextPrimary): LiveCellColors {
     if (!focused) return LiveCellColors(idle, Color.Transparent, idleText)
-    // Focus is always the ring (with the theme's soft focus tint behind it); a solid
-    // accent fill means "selected" and is never used for focus.
-    return LiveCellColors(NuvioTheme.colors.FocusBackground, NuvioTheme.colors.FocusRing, NuvioTheme.colors.TextPrimary)
+    // The launcher's focus (design system): a filled light surface with dark text, no ring and
+    // no scaling. A solid accent fill means "selected" and is never used for focus.
+    val c = com.jio.franklin.ui.theme.FranklinTheme.colors
+    return LiveCellColors(c.focusSurface, Color.Transparent, c.onFocusSurface)
 }
 
 /** A focusable row that highlights like TiviMate menus. Supports long press. */
@@ -451,10 +452,12 @@ internal fun LiveFocusRow(
 }
 
 @Composable
-internal fun focusedTextColor(focused: Boolean): Color = NuvioTheme.colors.TextPrimary
+internal fun focusedTextColor(focused: Boolean): Color =
+    if (focused) com.jio.franklin.ui.theme.FranklinTheme.colors.onFocusSurface else NuvioTheme.colors.TextPrimary
 
 @Composable
-internal fun focusedSecondaryTextColor(focused: Boolean): Color = NuvioTheme.colors.TextSecondary
+internal fun focusedSecondaryTextColor(focused: Boolean): Color =
+    if (focused) com.jio.franklin.ui.theme.FranklinTheme.colors.onFocusSurface.copy(alpha = 0.7f) else NuvioTheme.colors.TextSecondary
 
 /**
  * A channel logo, fitted (not cropped) into a wide box: logos are usually see-through pictures
@@ -719,10 +722,6 @@ internal fun LivePlayerSurface(
         },
         update = { view ->
             if (view.player !== player) {
-                (view.videoSurfaceView as? android.view.SurfaceView)?.let { sv ->
-                    view.player?.let { com.nuvio.tv.livetv.player.LivePictureCheck.detach(it, sv) }
-                    player?.let { com.nuvio.tv.livetv.player.LivePictureCheck.attach(it, sv) }
-                }
                 view.player = player
                 if (player != null) onAttached()
             }
@@ -750,12 +749,7 @@ internal fun LivePlayerSurface(
     androidx.compose.runtime.LaunchedEffect(pictureShape, aspectMode) { viewRef?.let { reshape(it) } }
     DisposableEffect(Unit) {
         onDispose {
-            viewRef?.let { v ->
-                val sv = v.videoSurfaceView as? android.view.SurfaceView
-                val p = v.player
-                if (sv != null && p != null) com.nuvio.tv.livetv.player.LivePictureCheck.detach(p, sv)
-                v.player = null
-            }
+            viewRef?.let { v -> v.player = null }
         }
     }
 }

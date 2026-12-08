@@ -44,6 +44,17 @@ import com.jio.franklin.ui.theme.FranklinTheme
 import kotlinx.coroutines.delay
 
 /**
+ * The product shows no brand names: the bundled remote advertises a branded Bluetooth name, so it
+ * is shown as "Remote". Other accessories keep their own names.
+ */
+internal fun neutralRemoteName(name: String?): String {
+    if (name.isNullOrBlank()) return "Remote"
+    return if (BRANDED_REMOTE.containsMatchIn(name)) "Remote" else name
+}
+
+private val BRANDED_REMOTE = Regex("\\bjio\\b", RegexOption.IGNORE_CASE)
+
+/**
  * Exact Jetpack Compose for TV implementation of Paper `02 · Remote Pairing`
  * (`01 Searching`, `02 Pairing`, `03 Connected`).
  */
@@ -208,7 +219,7 @@ fun RemotePairingScreen(
                                         tint = colors.onPrimary,
                                     )
                                     Text(
-                                        text = state.activeDeviceName ?: "JIO BLE Remote",
+                                        text = neutralRemoteName(state.activeDeviceName),
                                         style = FranklinTheme.typography.rowTitleFocused,
                                         color = colors.onPrimary,
                                     )
@@ -244,7 +255,7 @@ fun RemotePairingScreen(
                                         tint = colors.success,
                                     )
                                     Text(
-                                        text = state.activeDeviceName ?: "JIO BLE Remote",
+                                        text = neutralRemoteName(state.activeDeviceName),
                                         style = FranklinTheme.typography.rowTitle,
                                         color = colors.onSurface,
                                     )
@@ -319,7 +330,7 @@ fun RemotePairingScreen(
                                                         modifier = Modifier.size(16.dp),
                                                     )
                                                     Text(
-                                                        text = accessory.name,
+                                                        text = neutralRemoteName(accessory.name),
                                                         style = FranklinTheme.typography.rowTitle,
                                                     )
                                                 }
@@ -389,12 +400,12 @@ fun RemotePairingScreen(
         // M3E Bluetooth Passkey / Confirmation Dialog if a non-JustWorks accessory requests it
         state.confirmationPrompt?.let { prompt ->
             val body = if (prompt.passkey != null) {
-                "Confirm that ${prompt.deviceName} displays passkey ${prompt.passkey} before pairing."
+                "Confirm that ${neutralRemoteName(prompt.deviceName)} displays passkey ${prompt.passkey} before pairing."
             } else {
-                "Allow ${prompt.deviceName} to pair and connect as a Bluetooth accessory?"
+                "Allow ${neutralRemoteName(prompt.deviceName)} to pair and connect as a Bluetooth accessory?"
             }
             FranklinDialogOverlay(
-                title = "Pair ${prompt.deviceName}?",
+                title = "Pair ${neutralRemoteName(prompt.deviceName)}?",
                 body = body,
                 primaryLabel = "Pair",
                 onPrimary = { onConfirmPairing(true) },

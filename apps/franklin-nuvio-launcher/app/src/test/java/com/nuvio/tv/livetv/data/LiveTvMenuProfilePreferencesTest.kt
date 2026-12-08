@@ -38,7 +38,7 @@ class LiveTvMenuProfilePreferencesTest {
         }
         activeProfile = MutableStateFlow(1)
         val profileManager = mockk<ProfileManager> {
-            every { activeProfileId } returns activeProfile
+            every { activeProfileId } returns this@LiveTvMenuProfilePreferencesTest.activeProfile
             every { profiles } returns MutableStateFlow(
                 listOf(
                     UserProfile(1, "Primary", "#1E88E5"),
@@ -115,7 +115,7 @@ class LiveTvMenuProfilePreferencesTest {
             it.copy(
                 showInSidebar = false, onDemandEnabled = false, recordingsInSidebar = false,
                 sideMenuOrder = "HOME,SPORTS", openOn = "SPORTS", sideMenuHidden = "SEARCH",
-                calendarInMenu = true, sideMenuLine = false, sideMenuFit = false
+                calendarInMenu = true
             )
         }
         preferences.setSportsShowInSidebar(false)
@@ -131,8 +131,6 @@ class LiveTvMenuProfilePreferencesTest {
         assertEquals("SPORTS", copied.openOn)
         assertEquals("SEARCH", copied.sideMenuHidden)
         assertTrue(copied.calendarInMenu)
-        assertFalse(copied.sideMenuLine)
-        assertFalse(copied.sideMenuFit)
         assertFalse(preferences.sportsShowInSidebarNow())
 
         // The copy is the second profile's own from then on.

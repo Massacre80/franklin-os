@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.components
 
+import androidx.compose.ui.text.font.FontWeight
+import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.view.KeyEvent as AndroidKeyEvent
@@ -47,7 +49,6 @@ import androidx.compose.ui.zIndex
 import com.nuvio.tv.R
 import androidx.tv.material3.Border
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.PosterShape
@@ -57,6 +58,7 @@ import com.nuvio.tv.ui.util.recompositionHighlighter
 import com.nuvio.tv.ui.util.rememberLongPressKeyTracker
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.request.crossfade
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -212,6 +214,9 @@ fun GridContentCard(
                         .data(effectiveImageUrl)
                         .crossfade(imageCrossfade)
                         .size(width = requestWidthPx, height = requestHeightPx)
+                        // Hardware bitmap: the poster is only drawn, never read back, so skip the
+                        // per-tile texture upload on the RenderThread while the grid scrolls.
+                        .allowHardware(true)
                         .memoryCacheKey("${effectiveImageUrl}_${requestWidthPx}x${requestHeightPx}_v$revalidationKey")
                     if (revalidationKey > 0) {
                         builder.placeholderMemoryCacheKey("${effectiveImageUrl}_${requestWidthPx}x${requestHeightPx}_v${revalidationKey - 1}")
@@ -296,7 +301,7 @@ fun GridContentCard(
                     )
                     Text(
                         text = item.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = FranklinTheme.typography.body.copy(fontWeight = FontWeight.SemiBold),
                         color = Color.White,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -354,7 +359,7 @@ fun GridContentCard(
             FocusMarqueeText(
                 text = item.name,
                 focused = isFocused,
-                style = MaterialTheme.typography.titleMedium,
+                style = FranklinTheme.typography.body.copy(fontWeight = FontWeight.Medium),
                 color = NuvioTheme.colors.TextPrimary,
                 modifier = Modifier
                     .then(if (globalLandscape) Modifier.fillMaxWidth() else Modifier.width(posterCardStyle.width))
@@ -364,7 +369,7 @@ fun GridContentCard(
                 FocusMarqueeText(
                     text = info,
                     focused = isFocused,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = FranklinTheme.typography.caption,
                     color = NuvioTheme.extendedColors.textSecondary,
                     modifier = Modifier
                         .then(if (globalLandscape) Modifier.fillMaxWidth() else Modifier.width(posterCardStyle.width))

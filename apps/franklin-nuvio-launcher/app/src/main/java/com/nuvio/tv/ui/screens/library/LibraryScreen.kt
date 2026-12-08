@@ -1,5 +1,15 @@
 package com.nuvio.tv.ui.screens.library
 
+import com.jio.franklin.ui.components.FranklinButtonGroup
+import com.jio.franklin.ui.components.FranklinDropdownOption
+import com.jio.franklin.ui.components.FranklinFilterDropdown
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import com.jio.franklin.ui.components.FranklinButtonSize
+import com.jio.franklin.ui.components.FranklinConnectedButton
+import com.jio.franklin.ui.theme.FranklinShapes
+import com.jio.franklin.ui.theme.FranklinTheme
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -135,7 +145,6 @@ private fun localizedTypeLabel(key: String): String = when (key.lowercase()) {
 fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel(),
     serversViewModel: LibraryServersViewModel = hiltViewModel(),
-    showBuiltInHeader: Boolean = true,
     onOpenDownloads: () -> Unit,
     onNavigateToDetail: (String, String, String?) -> Unit,
     onNavigateToCatalogSeeAll: (String, String, String) -> Unit = { _, _, _ -> },
@@ -338,41 +347,10 @@ fun LibraryScreen(
                 }
                 false
             },
-        contentPadding = PaddingValues(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, top = 74.dp, bottom = NuvioTheme.spacing.xxl),
+        contentPadding = com.nuvio.tv.LocalLauncherScreenPadding.current,
         horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
         verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
     ) {
-        if (false) item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.library_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = if (showBuiltInHeader) NuvioTheme.colors.TextPrimary else Color.Transparent,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.5.sp
-                )
-                Text(
-                    text = when {
-                        viewMode == LibraryViewMode.Cloud -> stringResource(R.string.library_source_cloud).uppercase()
-                        viewMode == LibraryViewMode.Servers -> stringResource(R.string.library_source_servers).uppercase()
-                        uiState.sourceMode == LibrarySourceMode.TRAKT -> "TRAKT"
-                        uiState.sourceMode == LibrarySourceMode.SIMKL -> "SIMKL"
-                        uiState.sourceMode == LibrarySourceMode.MDBLIST -> "MDBLIST"
-                        uiState.isNuvioAccount -> "NUVIO"
-                        else -> stringResource(R.string.library_source_local)
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (showBuiltInHeader) NuvioTheme.colors.TextTertiary else Color.Transparent,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 2.sp
-                )
-            }
-        }
-
         item(span = { GridItemSpan(maxLineSpan) }) {
             LibraryViewModeRow(
                 modes = viewModes,
@@ -382,89 +360,91 @@ fun LibraryScreen(
                     selectedViewMode = mode
                     expandedPicker = null
                 },
-                // Refresh belongs to the cloud view only, pinned right in line with the tabs.
-                // Live TV fork: Downloads beside it (a way in when On Demand is off the menu).
+                onOpenDownloads = onOpenDownloads,
+                // The view's filters sit at the right end of the same row (Saved: list, type, sort,
+                // genre, year, watched; Cloud: refresh, provider, type).
                 trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-                    if (viewMode == LibraryViewMode.Cloud) {
-                        Button(
+                    if (viewMode == LibraryViewMode.Saved) {
+                        LibrarySelectorsRow(
+                            sourceMode = uiState.sourceMode,
+                            listTabs = uiState.listTabs,
+                            typeTabs = uiState.availableTypeTabs,
+                            sortOptions = uiState.availableSortOptions,
+                            genres = uiState.availableGenres,
+                            years = uiState.availableYears,
+                            selectedListKey = uiState.selectedListKey,
+                            selectedTypeTab = uiState.selectedTypeTab,
+                            selectedSortOption = uiState.selectedSortOption,
+                            selectedGenre = uiState.selectedGenre,
+                            selectedYear = uiState.selectedYear,
+                            selectedWatchedFilter = uiState.selectedWatchedFilter,
+                            primaryFocusRequester = selectorFocusRequester,
+                            expandedPicker = expandedPicker,
+                            onExpandedChange = { picker, shouldExpand ->
+                                expandedPicker = if (shouldExpand) picker else null
+                            },
+                            onSelectList = { key ->
+                                viewModel.onSelectListTab(key)
+                                expandedPicker = null
+                            },
+                            onSelectType = { type ->
+                                viewModel.onSelectTypeTab(type)
+                                expandedPicker = null
+                            },
+                            onSelectSort = { sort ->
+                                viewModel.onSelectSortOption(sort)
+                                expandedPicker = null
+                            },
+                            onSelectGenre = { key ->
+                                viewModel.onSelectGenre(key)
+                                expandedPicker = null
+                            },
+                            onSelectYear = { key ->
+                                viewModel.onSelectYear(key)
+                                expandedPicker = null
+                            },
+                            onSelectWatchedFilter = { filter ->
+                                viewModel.onSelectWatchedFilter(filter)
+                                expandedPicker = null
+                            }
+                        )
+                    } else if (viewMode == LibraryViewMode.Cloud) {
+                        com.jio.franklin.ui.components.FranklinConnectedButton(
+                            text = if (uiState.cloudLibrary.isRefreshing) {
+                                stringResource(R.string.library_syncing_btn)
+                            } else {
+                                stringResource(R.string.cloud_library_refresh)
+                            },
+                            position = com.jio.franklin.ui.theme.FranklinShapes.GroupPosition.Single,
                             onClick = viewModel::refreshCloudLibrary,
                             enabled = !uiState.cloudLibrary.isRefreshing,
-                            colors = ButtonDefaults.colors(
-                                containerColor = NuvioTheme.colors.BackgroundCard,
-                                contentColor = NuvioTheme.colors.TextPrimary
-                            )
-                        ) {
-                            Text(
-                                if (uiState.cloudLibrary.isRefreshing) {
-                                    stringResource(R.string.library_syncing_btn)
-                                } else {
-                                    stringResource(R.string.cloud_library_refresh)
-                                }
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onOpenDownloads,
-                        colors = ButtonDefaults.colors(
-                            containerColor = NuvioTheme.colors.BackgroundCard,
-                            contentColor = NuvioTheme.colors.TextPrimary
+                            emphasis = com.jio.franklin.ui.components.FranklinButtonEmphasis.High,
+                            size = com.jio.franklin.ui.components.FranklinButtonSize.Compact,
                         )
-                    ) {
-                        Text(stringResource(R.string.iptv_od_downloads))
-                    }
+                        CloudLibrarySelectorsRow(
+                            providerOptions = uiState.availableCloudProviders,
+                            typeOptions = uiState.availableCloudTypes,
+                            selectedProviderId = uiState.selectedCloudProviderId,
+                            selectedType = uiState.selectedCloudType,
+                            expandedPicker = expandedPicker,
+                            onExpandedChange = { picker, shouldExpand ->
+                                expandedPicker = if (shouldExpand) picker else null
+                            },
+                            onSelectProvider = { providerId ->
+                                viewModel.onSelectCloudProvider(providerId)
+                                expandedPicker = null
+                            },
+                            onSelectType = { type ->
+                                viewModel.onSelectCloudType(type)
+                                expandedPicker = null
+                            }
+                        )
                     }
                 }
             )
         }
 
         if (viewMode == LibraryViewMode.Saved) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                LibrarySelectorsRow(
-                    sourceMode = uiState.sourceMode,
-                    listTabs = uiState.listTabs,
-                    typeTabs = uiState.availableTypeTabs,
-                    sortOptions = uiState.availableSortOptions,
-                    genres = uiState.availableGenres,
-                    years = uiState.availableYears,
-                    selectedListKey = uiState.selectedListKey,
-                    selectedTypeTab = uiState.selectedTypeTab,
-                    selectedSortOption = uiState.selectedSortOption,
-                    selectedGenre = uiState.selectedGenre,
-                    selectedYear = uiState.selectedYear,
-                    selectedWatchedFilter = uiState.selectedWatchedFilter,
-                    primaryFocusRequester = selectorFocusRequester,
-                    upFocusRequester = primaryFocusRequester,
-                    expandedPicker = expandedPicker,
-                    onExpandedChange = { picker, shouldExpand ->
-                        expandedPicker = if (shouldExpand) picker else null
-                    },
-                    onSelectList = { key ->
-                        viewModel.onSelectListTab(key)
-                        expandedPicker = null
-                    },
-                    onSelectType = { type ->
-                        viewModel.onSelectTypeTab(type)
-                        expandedPicker = null
-                    },
-                    onSelectSort = { sort ->
-                        viewModel.onSelectSortOption(sort)
-                        expandedPicker = null
-                    },
-                    onSelectGenre = { key ->
-                        viewModel.onSelectGenre(key)
-                        expandedPicker = null
-                    },
-                    onSelectYear = { key ->
-                        viewModel.onSelectYear(key)
-                        expandedPicker = null
-                    },
-                    onSelectWatchedFilter = { filter ->
-                        viewModel.onSelectWatchedFilter(filter)
-                        expandedPicker = null
-                    }
-                )
-            }
 
             if (uiState.listManagement != null && uiState.isTrackingAuthenticated) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -502,7 +482,11 @@ fun LibraryScreen(
                 }
             }
 
-            items(uiState.visibleItems, key = { "${it.type}:${it.id}" }) { item ->
+            items(
+                uiState.visibleItems,
+                key = { "${it.type}:${it.id}" },
+                contentType = { "library_poster" },
+            ) { item ->
                 val focusKey = "${item.type}:${item.id}"
                 val isSeries = item.type.equals("series", ignoreCase = true) || item.type.equals("tv", ignoreCase = true)
                 val previewForLongPress = remember(item) {
@@ -534,7 +518,7 @@ fun LibraryScreen(
             libraryServerContent(
                 shelves = serverShelves,
                 posterCardStyle = posterCardStyle,
-                rowInset = NuvioTheme.spacing.xxxl,
+                rowInset = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal,
                 focusTarget = serverFocusTarget,
                 focusedIndexes = serversViewModel.focusedIndexes,
                 onItemFocused = { shelfKey, index ->
@@ -553,27 +537,6 @@ fun LibraryScreen(
                 onItemLongPress = { item, addonBaseUrl -> viewModel.posterOptions.show(item, addonBaseUrl) }
             )
         } else {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                CloudLibrarySelectorsRow(
-                    providerOptions = uiState.availableCloudProviders,
-                    typeOptions = uiState.availableCloudTypes,
-                    selectedProviderId = uiState.selectedCloudProviderId,
-                    selectedType = uiState.selectedCloudType,
-                    upFocusRequester = primaryFocusRequester,
-                    expandedPicker = expandedPicker,
-                    onExpandedChange = { picker, shouldExpand ->
-                        expandedPicker = if (shouldExpand) picker else null
-                    },
-                    onSelectProvider = { providerId ->
-                        viewModel.onSelectCloudProvider(providerId)
-                        expandedPicker = null
-                    },
-                    onSelectType = { type ->
-                        viewModel.onSelectCloudType(type)
-                        expandedPicker = null
-                    }
-                )
-            }
 
             item(span = { GridItemSpan(maxLineSpan) }) {
                 CloudLibrarySearchRow(
@@ -752,53 +715,54 @@ private fun LibraryViewModeRow(
     selectedMode: LibraryViewMode,
     primaryFocusRequester: FocusRequester,
     onSelected: (LibraryViewMode) -> Unit,
-    /** Optional action pinned to the right of the tabs (used for the cloud refresh button). */
-    trailing: (@Composable () -> Unit)? = null
+    /** Downloads, the group's last button (opens its own page). */
+    onOpenDownloads: () -> Unit,
+    /** The view's filters, at the right end of the row. */
+    trailing: @Composable RowScope.() -> Unit = {}
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        val groupSize = modes.size + 1
+        FranklinButtonGroup {
             modes.forEachIndexed { index, mode ->
                 val selected = mode == selectedMode
-                val shape = com.nuvio.tv.ui.components.m3eConnectedButtonShape(
-                    index = index,
-                    count = modes.size,
-                    height = 36.dp,
-                    isSelected = selected
-                )
-                Button(
+                FranklinConnectedButton(
+                    text = when (mode) {
+                        LibraryViewMode.Saved -> stringResource(R.string.library_source_saved)
+                        LibraryViewMode.Cloud -> stringResource(R.string.library_source_cloud)
+                        LibraryViewMode.Servers -> stringResource(R.string.library_source_servers)
+                    },
+                    position = FranklinShapes.groupPosition(index, groupSize),
+                    selected = selected,
+                    size = FranklinButtonSize.Compact,
                     onClick = { onSelected(mode) },
                     modifier = Modifier
-                        .height(36.dp)
                         .then(if (selected) Modifier.focusRequester(primaryFocusRequester) else Modifier)
                         .semantics {
                             role = Role.Tab
                             this.selected = selected
-                        },
-                    shape = ButtonDefaults.shape(shape = shape, focusedShape = shape),
-                    colors = ButtonDefaults.colors(
-                        containerColor = if (selected) com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteContainerHigh else com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteContainerLow,
-                        contentColor = if (selected) com.nuvio.tv.ui.theme.NuvioPrimitives.graphitePrimary else com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteVariant,
-                        focusedContainerColor = com.nuvio.tv.ui.theme.NuvioPrimitives.graphitePrimary,
-                        focusedContentColor = com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteOnPrimary
-                    ),
-                    scale = ButtonDefaults.scale(focusedScale = 1.0f)
-                ) {
-                    Text(
-                        text = when (mode) {
-                            LibraryViewMode.Saved -> stringResource(R.string.library_source_saved)
-                            LibraryViewMode.Cloud -> stringResource(R.string.library_source_cloud)
-                            LibraryViewMode.Servers -> stringResource(R.string.library_source_servers)
-                        },
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
+                        }
+                )
             }
+            FranklinConnectedButton(
+                text = stringResource(R.string.iptv_od_downloads),
+                position = FranklinShapes.groupPosition(modes.size, groupSize),
+                size = FranklinButtonSize.Compact,
+                onClick = onOpenDownloads
+            )
         }
-        trailing?.invoke()
+        // Filters hug the right edge; if they don't all fit they scroll, never wrap.
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            content = trailing
+        )
     }
 }
 
@@ -809,7 +773,6 @@ private fun CloudLibrarySelectorsRow(
     typeOptions: List<FilterOption>,
     selectedProviderId: String?,
     selectedType: CloudLibraryItemType?,
-    upFocusRequester: FocusRequester,
     expandedPicker: String?,
     onExpandedChange: (String, Boolean) -> Unit,
     onSelectProvider: (String?) -> Unit,
@@ -821,18 +784,16 @@ private fun CloudLibrarySelectorsRow(
     val selectedTypeLabel = selectedType?.localizedLabel() ?: typeAllLabel
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
-        LibraryDropdownPicker(
-            modifier = Modifier.weight(1f),
-            upFocusRequester = upFocusRequester,
-            title = stringResource(R.string.cloud_library_select_provider),
+        FranklinFilterDropdown(
+            label = stringResource(R.string.cloud_library_select_provider),
             value = selectedProviderLabel,
             selectedValue = selectedProviderId ?: "__all__",
             expanded = expandedPicker == "cloud_provider",
-            options = listOf(LibraryOption(allLabel, "__all__")) + providerOptions.map {
-                LibraryOption("${it.label} (${it.count})", it.key)
+            options = listOf(FranklinDropdownOption(allLabel, "__all__")) + providerOptions.map {
+                FranklinDropdownOption(it.label, it.key, trailing = it.count.toString())
             },
             onExpandedChange = { onExpandedChange("cloud_provider", it) },
             onSelect = { option ->
@@ -840,15 +801,13 @@ private fun CloudLibrarySelectorsRow(
             }
         )
 
-        LibraryDropdownPicker(
-            modifier = Modifier.weight(1f),
-            upFocusRequester = upFocusRequester,
-            title = stringResource(R.string.cloud_library_select_type),
+        FranklinFilterDropdown(
+            label = stringResource(R.string.cloud_library_select_type),
             value = selectedTypeLabel,
             selectedValue = selectedType?.name ?: "__all__",
             expanded = expandedPicker == "cloud_type",
-            options = listOf(LibraryOption(typeAllLabel, "__all__")) + typeOptions.map {
-                LibraryOption("${it.label} (${it.count})", it.key)
+            options = listOf(FranklinDropdownOption(typeAllLabel, "__all__")) + typeOptions.map {
+                FranklinDropdownOption(it.label, it.key, trailing = it.count.toString())
             },
             onExpandedChange = { onExpandedChange("cloud_type", it) },
             onSelect = { option ->
@@ -892,8 +851,7 @@ private fun CloudLibrarySearchRow(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
         Surface(
@@ -1198,7 +1156,6 @@ private fun LibrarySelectorsRow(
     selectedYear: String?,
     selectedWatchedFilter: LibraryWatchedFilter,
     primaryFocusRequester: FocusRequester,
-    upFocusRequester: FocusRequester,
     expandedPicker: String?,
     onExpandedChange: (String, Boolean) -> Unit,
     onSelectList: (String) -> Unit,
@@ -1219,42 +1176,36 @@ private fun LibrarySelectorsRow(
     val selectedYearLabel = selectedYear ?: allLabel
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
         if (sourceMode != LibrarySourceMode.LOCAL) {
-            LibraryDropdownPicker(
+            FranklinFilterDropdown(
                 modifier = Modifier.focusRequester(primaryFocusRequester),
-                upFocusRequester = upFocusRequester,
-                title = stringResource(R.string.library_filter_list),
+                label = stringResource(R.string.library_filter_list),
                 value = selectedListLabel,
                 selectedValue = selectedListKey,
                 expanded = expandedPicker == "list",
-                options = listTabs.map { LibraryOption(it.localizedTitle(), it.key) },
+                options = listTabs.map { FranklinDropdownOption(it.localizedTitle(), it.key) },
                 onExpandedChange = { onExpandedChange("list", it) },
                 onSelect = { onSelectList(it.value) }
             )
         }
 
-        LibraryDropdownPicker(
+        FranklinFilterDropdown(
             modifier = if (sourceMode != LibrarySourceMode.LOCAL) {
                 Modifier
             } else {
                 Modifier.focusRequester(primaryFocusRequester)
             },
-            upFocusRequester = upFocusRequester,
-            title = stringResource(R.string.library_filter_type),
+            label = stringResource(R.string.library_filter_type),
             value = selectedTypeLabel,
             selectedValue = selectedTypeTab?.key,
             expanded = expandedPicker == "type",
             options = typeTabs.map {
-                val label = if (it.key == LibraryTypeTab.ALL_KEY) it.label else {
-                    val countPart = it.label.substringAfterLast("(", "").removeSuffix(")")
-                    val localizedName = localizedTypeLabel(it.key)
-                    if (countPart.isNotBlank()) "$localizedName ($countPart)" else localizedName
-                }
-                LibraryOption(label, it.key)
+                val countPart = it.label.substringAfterLast("(", "").removeSuffix(")").takeIf { c -> c.isNotBlank() }
+                val name = if (it.key == LibraryTypeTab.ALL_KEY) it.label.substringBeforeLast(" (") else localizedTypeLabel(it.key)
+                FranklinDropdownOption(name, it.key, trailing = countPart)
             },
             onExpandedChange = { onExpandedChange("type", it) },
             onSelect = { option ->
@@ -1263,13 +1214,12 @@ private fun LibrarySelectorsRow(
         )
 
         if (sortOptions.isNotEmpty()) {
-            LibraryDropdownPicker(
-                upFocusRequester = upFocusRequester,
-                title = stringResource(R.string.library_filter_sort),
+            FranklinFilterDropdown(
+                label = stringResource(R.string.library_filter_sort),
                 value = selectedSortLabel,
                 selectedValue = selectedSortOption.key,
                 expanded = expandedPicker == "sort",
-                options = sortOptions.map { LibraryOption(stringResource(it.labelResId), it.key) },
+                options = sortOptions.map { FranklinDropdownOption(stringResource(it.labelResId), it.key) },
                 onExpandedChange = { onExpandedChange("sort", it) },
                 onSelect = { option ->
                     sortOptions.firstOrNull { it.key == option.value }?.let(onSelectSort)
@@ -1278,15 +1228,14 @@ private fun LibrarySelectorsRow(
         }
 
         if (genres.isNotEmpty()) {
-            val genreAllOption = LibraryOption(allLabel, "__all__")
-            LibraryDropdownPicker(
-                upFocusRequester = upFocusRequester,
-                title = stringResource(R.string.library_filter_genre),
+            val genreAllOption = FranklinDropdownOption(allLabel, "__all__")
+            FranklinFilterDropdown(
+                label = stringResource(R.string.library_filter_genre),
                 value = selectedGenreLabel,
                 selectedValue = selectedGenre ?: "__all__",
                 expanded = expandedPicker == "genre",
                 options = listOf(genreAllOption) + genres.map {
-                    LibraryOption("${localizedGenreLabel(it.label)} (${it.count})", it.key)
+                    FranklinDropdownOption(localizedGenreLabel(it.label), it.key, trailing = it.count.toString())
                 },
                 onExpandedChange = { onExpandedChange("genre", it) },
                 onSelect = { option ->
@@ -1296,15 +1245,14 @@ private fun LibrarySelectorsRow(
         }
 
         if (years.isNotEmpty()) {
-            val yearAllOption = LibraryOption(allLabel, "__all__")
-            LibraryDropdownPicker(
-                upFocusRequester = upFocusRequester,
-                title = stringResource(R.string.library_filter_year),
+            val yearAllOption = FranklinDropdownOption(allLabel, "__all__")
+            FranklinFilterDropdown(
+                label = stringResource(R.string.library_filter_year),
                 value = selectedYearLabel,
                 selectedValue = selectedYear ?: "__all__",
                 expanded = expandedPicker == "year",
                 options = listOf(yearAllOption) + years.map {
-                    LibraryOption("${it.label} (${it.count})", it.key)
+                    FranklinDropdownOption(it.label, it.key, trailing = it.count.toString())
                 },
                 onExpandedChange = { onExpandedChange("year", it) },
                 onSelect = { option ->
@@ -1314,14 +1262,13 @@ private fun LibrarySelectorsRow(
         }
 
         val watchedFilterLabel = stringResource(selectedWatchedFilter.labelResId)
-        LibraryDropdownPicker(
-            upFocusRequester = upFocusRequester,
-            title = stringResource(R.string.library_filter_watched),
+        FranklinFilterDropdown(
+            label = stringResource(R.string.library_filter_watched),
             value = watchedFilterLabel,
             selectedValue = selectedWatchedFilter.key,
             expanded = expandedPicker == "watched",
             options = LibraryWatchedFilter.entries.map {
-                LibraryOption(stringResource(it.labelResId), it.key)
+                FranklinDropdownOption(stringResource(it.labelResId), it.key)
             },
             onExpandedChange = { onExpandedChange("watched", it) },
             onSelect = { option ->
@@ -1332,196 +1279,6 @@ private fun LibrarySelectorsRow(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
-@Composable
-private fun LibraryDropdownPicker(
-    modifier: Modifier = Modifier,
-    upFocusRequester: FocusRequester? = null,
-    title: String,
-    value: String,
-    selectedValue: String?,
-    expanded: Boolean,
-    options: List<LibraryOption>,
-    onExpandedChange: (Boolean) -> Unit,
-    onSelect: (LibraryOption) -> Unit
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    var anchorSize by remember { mutableStateOf(IntSize.Zero) }
-    // Seed focused option with the current selection so reopen highlights the right row
-    // even before focus lands (fixes #2848 / incomplete #2507 race on TV).
-    var focusedOptionValue by remember(expanded) {
-        mutableStateOf(if (expanded) selectedValue else null)
-    }
-    val selectedItemFocusRequester = remember { FocusRequester() }
-    val selectedBringIntoViewRequester = remember { BringIntoViewRequester() }
-
-    // Popup content attaches focus targets a few frames after expand. A fixed 50ms
-    // delay was flaky on TV and left focus on the first item for non-top selections.
-    LaunchedEffect(expanded, selectedValue) {
-        if (!expanded || selectedValue == null) return@LaunchedEffect
-        var focused = selectedItemFocusRequester.requestFocusAfterFrames(frames = 3)
-        var attempt = 0
-        while (!focused && attempt < 6) {
-            delay(32)
-            focused = runCatching { selectedItemFocusRequester.requestFocus() }.getOrDefault(false)
-            attempt++
-        }
-        if (!focused) return@LaunchedEffect
-        runCatching { selectedBringIntoViewRequester.bringIntoView() }
-        // Material DropdownMenu may still move initial focus to the first item after
-        // the popup settles; re-assert once so long lists keep the real selection.
-        delay(48)
-        if (runCatching { selectedItemFocusRequester.requestFocus() }.getOrDefault(false)) {
-            runCatching { selectedBringIntoViewRequester.bringIntoView() }
-        }
-    }
-
-    Box(modifier = modifier) {
-        val pillShape = androidx.compose.foundation.shape.CircleShape
-        Card(
-            onClick = { onExpandedChange(!expanded) },
-            modifier = Modifier
-                .height(34.dp)
-                .then(
-                    if (upFocusRequester != null) {
-                        Modifier.focusProperties { up = upFocusRequester }
-                    } else {
-                        Modifier
-                    }
-                )
-                .onSizeChanged { anchorSize = it }
-                .onFocusChanged { isFocused = it.isFocused },
-            shape = CardDefaults.shape(shape = pillShape),
-            colors = CardDefaults.colors(
-                containerColor = NuvioTheme.colors.BackgroundCard,
-                focusedContainerColor = com.nuvio.tv.ui.theme.NuvioPrimitives.graphitePrimary
-            ),
-            border = CardDefaults.border(
-                border = androidx.tv.material3.Border(
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
-                    shape = pillShape
-                ),
-                focusedBorder = androidx.tv.material3.Border(
-                    border = BorderStroke(1.dp, com.nuvio.tv.ui.theme.NuvioPrimitives.graphitePrimary),
-                    shape = pillShape
-                )
-            ),
-            scale = CardDefaults.scale(
-                focusedScale = 1.0f,
-                pressedScale = 1.0f
-            )
-        ) {
-            Row(
-                modifier = Modifier
-                    .height(34.dp)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "$title:",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isFocused) com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteOnPrimary.copy(alpha = 0.65f) else NuvioTheme.colors.TextTertiary
-                )
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isFocused) com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteOnPrimary else NuvioTheme.colors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Icon(
-                    imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (expanded) stringResource(R.string.cd_collapse, title) else stringResource(R.string.cd_expand, title),
-                    modifier = Modifier.width(16.dp).height(16.dp),
-                    tint = if (isFocused) com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteOnPrimary else NuvioTheme.colors.TextSecondary
-                )
-            }
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = {
-                focusedOptionValue = null
-                onExpandedChange(false)
-            },
-            modifier = Modifier
-                .width(with(LocalDensity.current) { anchorSize.width.toDp().coerceAtLeast(200.dp) })
-                .heightIn(max = 320.dp),
-            shape = RoundedCornerShape(14.dp),
-            containerColor = NuvioTheme.colors.BackgroundCard,
-            tonalElevation = NuvioTheme.spacing.none,
-            shadowElevation = NuvioTheme.spacing.sm,
-            border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border)
-        ) {
-            options.forEach { option ->
-                val isSelected = option.value == selectedValue
-                val isOptionFocused = option.value == focusedOptionValue
-                val itemTextColor = when {
-                    isOptionFocused -> NuvioTheme.colors.OnSecondary
-                    isSelected -> NuvioTheme.colors.TextPrimary
-                    else -> NuvioTheme.colors.TextPrimary
-                }
-                val itemBackgroundColor = when {
-                    isOptionFocused -> NuvioTheme.colors.Secondary
-                    isSelected -> NuvioTheme.colors.FocusBackground
-                    else -> Color.Transparent
-                }
-
-                DropdownMenuItem(
-                    modifier = Modifier
-                        .then(
-                            if (isSelected) {
-                                Modifier
-                                    .focusRequester(selectedItemFocusRequester)
-                                    .bringIntoViewRequester(selectedBringIntoViewRequester)
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .padding(horizontal = 6.dp, vertical = NuvioTheme.spacing.xxs)
-                        .background(
-                            color = itemBackgroundColor,
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        .semantics {
-                            // The current option is only distinguished by a background tint,
-                            // so expose the selection state explicitly.
-                            role = Role.RadioButton
-                            this.selected = isSelected
-                        }
-                        .onFocusChanged { state ->
-                            val hasFocus = state.isFocused || state.hasFocus
-                            focusedOptionValue = when {
-                                hasFocus -> option.value
-                                focusedOptionValue == option.value -> null
-                                else -> focusedOptionValue
-                            }
-                        },
-                    text = {
-                        Text(
-                            text = option.label,
-                            color = itemTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    onClick = { onSelect(option) },
-                    colors = MenuDefaults.itemColors(
-                        textColor = itemTextColor,
-                        disabledTextColor = NuvioTheme.colors.TextDisabled
-                    )
-                )
-            }
-        }
-    }
-}
-
-private data class LibraryOption(
-    val label: String,
-    val value: String
-)
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -1533,8 +1290,8 @@ private fun LibraryActionsRow(
     onRefresh: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
         if (showManageLists) {
             Button(

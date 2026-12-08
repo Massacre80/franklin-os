@@ -2,6 +2,7 @@ package com.jio.franklin.settings
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.Activity
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.AppOpsManager
@@ -146,13 +147,15 @@ data class DisplaySnapshot(
     val currentModeLabel: String = "—",
     val supportedModes: List<DisplayModeOption> = emptyList(),
     val hdrSupported: String = "SDR",
-    val hdrConversionMode: Int = 2, // 1=Passthrough, 2=System, 3=Force SDR
-    val matchFrameRateMode: Int = 1, // 0=Never, 1=Seamless, 2=Always
-    val surroundMode: Int = 0, // 0=Auto, 1=Never (PCM), 2=Always (Passthrough)
+    val hdrConversionMode: Int = DisplaySoundChoices.hdrConversion.defaultValue,
+    val matchFrameRateMode: Int = DisplaySoundChoices.matchFrameRate.defaultValue,
+    val surroundMode: Int = DisplaySoundChoices.surround.defaultValue,
     val audioOutputs: List<String> = emptyList(),
     val cecEnabled: Boolean = false,
     val systemSoundsEnabled: Boolean = false,
     val mediaVolumePercent: Int = 80,
+    /** Media (STREAM_MUSIC) is muted; the volume level is kept for when it is unmuted. */
+    val mediaMuted: Boolean = false,
 )
 
 data class ImeOption(
@@ -183,26 +186,18 @@ data class DeveloperOptionsSnapshot(
     val windowAnimScale: Float = 1.0f,
     val transitionAnimScale: Float = 1.0f,
     val animatorDurationScale: Float = 1.0f,
+    /** SurfaceFlinger RenderEngine backend actually configured (debug.renderengine.backend / ro.*). */
+    val renderEngine: String = "—",
+    val graphicsDetail: String = "—",
+    /** Widevine level reported by MediaDrm (L1 / L3), or "Not available". */
+    val drmLevel: String = "—",
+    val drmDetail: String = "—",
 )
 
 data class AccountItem(
     val name: String,
     val type: String,
     val typeLabel: String,
-)
-
-data class UnknownSourceAppItem(
-    val packageName: String,
-    val label: String,
-    val uid: Int,
-    val allowed: Boolean,
-)
-
-data class SpecialAccessAppItem(
-    val packageName: String,
-    val label: String,
-    val uid: Int,
-    val allowed: Boolean,
 )
 
 data class DefaultAppCandidate(
@@ -225,12 +220,8 @@ data class PrivacySecuritySnapshot(
     val playProtectVerifyEnabled: Boolean = true,
     val pinEnabled: Boolean = false,
     val activeDeviceAdminsCount: Int = 0,
-    val unknownSourceApps: List<UnknownSourceAppItem> = emptyList(),
-    val overlayApps: List<SpecialAccessAppItem> = emptyList(),
-    val writeSettingsApps: List<SpecialAccessAppItem> = emptyList(),
-    val usageStatsApps: List<SpecialAccessAppItem> = emptyList(),
-    val allFilesApps: List<SpecialAccessAppItem> = emptyList(),
-    val exactAlarmApps: List<SpecialAccessAppItem> = emptyList(),
+    /** Apps allowed to install unknown apps (AOSP rule: explicit app-op ALLOWED only). */
+    val unknownSourcesAllowed: Int = 0,
     val defaultAppRoles: List<DefaultAppRoleInfo> = emptyList(),
 )
 
@@ -269,6 +260,28 @@ data class DeviceAboutSnapshot(
  * 100% real Android 17 system telemetry & control layer (zero dummy data, zero deprecated APIs).
  */
 object SystemTelemetry {
+
+    /**
+     * The package that holds the Home role (the default launcher), or null if none does. Read
+     * from RoleManager (MANAGE_ROLE_HOLDERS, platform-signed): resolving the HOME intent instead
+     * answers with the system chooser as soon as several Home-capable apps are installed, even
+     * though one of them holds the role. Falls back to that resolution only if the role can't
+     * be read.
+     */
+    fun homePackage(context: Context): String? {
+        val holder = runCatching {
+            val rm = context.getSystemService(android.app.role.RoleManager::class.java) ?: return@runCatching null
+            @Suppress("UNCHECKED_CAST")
+            (android.app.role.RoleManager::class.java
+                .getMethod("getRoleHolders", String::class.java)
+                .invoke(rm, android.app.role.RoleManager.ROLE_HOME) as? List<String>)?.firstOrNull()
+        }.getOrNull()
+        return holder ?: runCatching {
+            context.packageManager.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY,
+            )?.activityInfo?.packageName?.takeIf { it != "android" }
+        }.getOrNull()
+    }
 
     @SuppressLint("MissingPermission")
     fun readNetwork(context: Context): NetworkSnapshot {
@@ -767,7 +780,12 @@ object SystemTelemetry {
 
     fun readDisplay(context: Context, display: Display?): DisplaySnapshot {
         val activeMode = display?.mode
+        // Highest resolution first, then highest refresh rate.
         val supported = display?.supportedModes.orEmpty()
+            .sortedWith(
+                compareByDescending<Display.Mode> { it.physicalHeight }
+                    .thenByDescending { it.refreshRate },
+            )
             .map { m ->
                 val res = when {
                     m.physicalHeight >= 2160 -> "4K"
@@ -775,12 +793,12 @@ object SystemTelemetry {
                     m.physicalHeight >= 720 -> "720p"
                     else -> "${m.physicalWidth}×${m.physicalHeight}"
                 }
-                DisplayModeOption(m.modeId, "$res ${m.refreshRate.toInt()}Hz")
+                DisplayModeOption(m.modeId, "$res ${refreshRateLabel(m.refreshRate)}")
             }
             .distinctBy { it.label }
 
         val activeLabel = supported.firstOrNull { it.modeId == activeMode?.modeId }?.label
-            ?: activeMode?.let { "${it.physicalWidth}×${it.physicalHeight} ${it.refreshRate.toInt()}Hz" }
+            ?: activeMode?.let { "${it.physicalWidth}×${it.physicalHeight} ${refreshRateLabel(it.refreshRate)}" }
             ?: "—"
 
         val hdrTypes = runCatching { display?.mode?.supportedHdrTypes?.toList().orEmpty() }.getOrDefault(emptyList())
@@ -797,6 +815,7 @@ object SystemTelemetry {
             val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
             ((cur * 100f) / max).toInt().coerceIn(0, 100)
         } else 0
+        val muted = runCatching { audio?.isStreamMute(AudioManager.STREAM_MUSIC) == true }.getOrDefault(false)
 
         val cec = runCatching {
             Settings.Global.getInt(context.contentResolver, "hdmi_control_enabled", 0) == 1
@@ -804,15 +823,18 @@ object SystemTelemetry {
         val sounds = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, 0) == 1
         }.getOrDefault(false)
+        val hdrDefault = DisplaySoundChoices.hdrConversion.defaultValue
         val hdrConv = runCatching {
-            Settings.Global.getInt(context.contentResolver, "hdr_conversion_mode", 2)
-        }.getOrDefault(2)
+            Settings.Global.getInt(context.contentResolver, "hdr_conversion_mode", hdrDefault)
+        }.getOrDefault(hdrDefault)
+        val fpsDefault = DisplaySoundChoices.matchFrameRate.defaultValue
         val matchFps = runCatching {
-            Settings.Secure.getInt(context.contentResolver, "match_content_frame_rate", 1)
-        }.getOrDefault(1)
+            Settings.Secure.getInt(context.contentResolver, "match_content_frame_rate", fpsDefault)
+        }.getOrDefault(fpsDefault)
+        val surroundDefault = DisplaySoundChoices.surround.defaultValue
         val surround = runCatching {
-            Settings.Global.getInt(context.contentResolver, "encoded_surround_output", 0)
-        }.getOrDefault(0)
+            Settings.Global.getInt(context.contentResolver, "encoded_surround_output", surroundDefault)
+        }.getOrDefault(surroundDefault)
         val outputs = runCatching {
             audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
                 .mapNotNull { dev ->
@@ -842,7 +864,25 @@ object SystemTelemetry {
             cecEnabled = cec,
             systemSoundsEnabled = sounds,
             mediaVolumePercent = volPercent,
+            mediaMuted = muted,
         )
+    }
+
+    /** "60Hz", "59.94Hz", "23.98Hz": whole rates without decimals, fractional (NTSC) rates with two. */
+    private fun refreshRateLabel(hz: Float): String {
+        val whole = Math.round(hz)
+        return if (kotlin.math.abs(hz - whole) < 0.01f) "${whole}Hz" else String.format(Locale.US, "%.2fHz", hz)
+    }
+
+    /**
+     * Switches the HDMI output to [modeId] for the whole system; if the platform refuses the
+     * global preference, asks for it on [activity]'s window instead.
+     */
+    fun applyDisplayMode(activity: Activity, modeId: Int) {
+        if (setGlobalDisplayMode(activity, activity.display, modeId)) return
+        val lp = activity.window.attributes
+        lp.preferredDisplayModeId = modeId
+        activity.window.attributes = lp
     }
 
     fun setGlobalDisplayMode(context: Context, display: Display?, modeId: Int): Boolean {
@@ -874,23 +914,23 @@ object SystemTelemetry {
         }
     }
 
-    fun hdrModeLabel(mode: Int): String = when (mode) {
-        1 -> "Passthrough"
-        3 -> "Force SDR"
-        else -> "System (Auto)"
+    fun setHdmiCecEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.Global.putInt(context.contentResolver, "hdmi_control_enabled", if (enabled) 1 else 0)
+        }
     }
 
-    fun frameRateLabel(mode: Int): String = when (mode) {
-        0 -> "Never"
-        2 -> "Always"
-        else -> "Seamless"
+    fun setSystemSoundsEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            Settings.System.putInt(context.contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, if (enabled) 1 else 0)
+        }
     }
 
-    fun surroundLabel(mode: Int): String = when (mode) {
-        1 -> "Never (PCM Stereo)"
-        2 -> "Always (Passthrough)"
-        else -> "Auto"
-    }
+    fun hdrModeLabel(mode: Int): String = DisplaySoundChoices.hdrConversion.choiceFor(mode).label
+
+    fun frameRateLabel(mode: Int): String = DisplaySoundChoices.matchFrameRate.choiceFor(mode).label
+
+    fun surroundLabel(mode: Int): String = DisplaySoundChoices.surround.choiceFor(mode).label
 
     fun setMediaVolumePercent(context: Context, percent: Int): Int {
         val audio = context.getSystemService(AudioManager::class.java) ?: return percent
@@ -899,6 +939,19 @@ object SystemTelemetry {
         val target = ((clamped / 100f) * max).toInt().coerceIn(0, max)
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
         return ((target * 100f) / max).toInt().coerceIn(0, 100)
+    }
+
+    /** Mutes or unmutes media; returns whether it is muted afterwards. */
+    fun setMediaMuted(context: Context, muted: Boolean): Boolean {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return false
+        runCatching {
+            audio.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE,
+                0,
+            )
+        }
+        return runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(muted)
     }
 
     fun readStorage(): StorageSnapshot {
@@ -1026,7 +1079,53 @@ object SystemTelemetry {
             windowAnimScale = runCatching { Settings.Global.getFloat(cr, Settings.Global.WINDOW_ANIMATION_SCALE, 1f) }.getOrDefault(1f),
             transitionAnimScale = runCatching { Settings.Global.getFloat(cr, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) }.getOrDefault(1f),
             animatorDurationScale = runCatching { Settings.Global.getFloat(cr, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }.getOrDefault(1f),
+            renderEngine = renderEngineBackend(),
+            graphicsDetail = graphicsDetail(),
+            drmLevel = widevine.first,
+            drmDetail = widevine.second,
         )
+    }
+
+    private fun sysProp(key: String): String = runCatching {
+        val sp = Class.forName("android.os.SystemProperties")
+        sp.getMethod("get", String::class.java, String::class.java).invoke(null, key, "") as String
+    }.getOrDefault("")
+
+    private fun renderEngineBackend(): String =
+        sysProp("debug.renderengine.backend").ifBlank { sysProp("ro.surface_flinger.render_engine_backend") }
+            .ifBlank { "Default (" + (if (sysProp("ro.hwui.use_vulkan") == "true") "Vulkan" else "SkiaGL") + ")" }
+
+    private fun graphicsDetail(): String {
+        val egl = sysProp("ro.hardware.egl")
+        val vk = sysProp("ro.hardware.vulkan")
+        val hwui = sysProp("debug.hwui.renderer").ifBlank { "default" }
+        return listOfNotNull(
+            egl.takeIf { it.isNotBlank() }?.let { "EGL $it" },
+            vk.takeIf { it.isNotBlank() }?.let { "Vulkan $it" },
+            "HWUI $hwui",
+        ).joinToString(" · ")
+    }
+
+    private val WIDEVINE_UUID = java.util.UUID(-0x121074568629b532L, -0x5c37d8232ae2de13L)
+
+    /** Widevine security level and plugin details straight from MediaDrm (cached; it doesn't change). */
+    private val widevine: Pair<String, String> by lazy {
+        runCatching {
+            if (!android.media.MediaDrm.isCryptoSchemeSupported(WIDEVINE_UUID)) return@runCatching "Not available" to "No Widevine plugin"
+            val drm = android.media.MediaDrm(WIDEVINE_UUID)
+            try {
+                fun prop(k: String) = runCatching { drm.getPropertyString(k) }.getOrDefault("").trim()
+                val level = prop("securityLevel").ifBlank { "Unknown" }
+                val detail = listOf(
+                    prop("version").takeIf { it.isNotBlank() }?.let { "Plugin $it" },
+                    prop("oemCryptoApiVersion").takeIf { it.isNotBlank() }?.let { "OEMCrypto v$it" },
+                    prop("hdcpLevel").takeIf { it.isNotBlank() }?.let { "HDCP $it" },
+                ).filterNotNull().joinToString(" · ").ifBlank { prop("vendor") }
+                "Widevine $level" to detail
+            } finally {
+                drm.close()
+            }
+        }.getOrDefault("Not available" to "MediaDrm query failed")
     }
 
     fun setDeveloperOptionsEnabled(context: Context, enabled: Boolean) {
@@ -1084,13 +1183,12 @@ object SystemTelemetry {
         val devName = runCatching {
             Settings.Global.getString(cr, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
         }.getOrNull() ?: Build.MODEL
-        val serial = runCatching {
-            val sp = Class.forName("android.os.SystemProperties")
-            (sp.getMethod("get", String::class.java, String::class.java).invoke(null, "ro.serialno", "") as? String)
-                ?.ifBlank { Build.UNKNOWN } ?: Build.UNKNOWN
-        }.getOrDefault(Build.UNKNOWN)
-        val wlanMac = runCatching { File("/sys/class/net/wlan0/address").readText().trim().uppercase(Locale.US) }.getOrDefault("—")
-        val ethMac = runCatching { File("/sys/class/net/eth0/address").readText().trim().uppercase(Locale.US) }.getOrDefault("—")
+        // Build.getSerial() needs READ_PRIVILEGED_PHONE_STATE; ro.serialno is the fallback.
+        @SuppressLint("MissingPermission")
+        val serial = runCatching { Build.getSerial() }.getOrNull()?.takeIf { it.isNotBlank() && it != Build.UNKNOWN }
+            ?: sysProp("ro.serialno").takeIf { it.isNotBlank() } ?: sysProp("ro.boot.serialno").ifBlank { Build.UNKNOWN }
+        val wlanMac = wifiMacAddress(context) ?: interfaceMac("wlan0") ?: "—"
+        val ethMac = interfaceMac("eth0") ?: "—"
         val upSec = SystemClock.elapsedRealtime() / 1000L
         val h = upSec / 3600L
         val m = (upSec % 3600L) / 60L
@@ -1104,6 +1202,34 @@ object SystemTelemetry {
             uptimeLabel = uptime,
             adbEnabled = adb,
         )
+    }
+
+    private fun formatMac(bytes: ByteArray?): String? =
+        bytes?.takeIf { it.size == 6 && it.any { b -> b.toInt() != 0 } }
+            ?.joinToString(":") { String.format(Locale.US, "%02X", it) }
+
+    /** Factory Wi-Fi MAC (WifiManager.getFactoryMacAddresses, needs LOCAL_MAC_ADDRESS). */
+    private fun wifiMacAddress(context: Context): String? = runCatching {
+        val wm = context.applicationContext.getSystemService(WifiManager::class.java)
+        @Suppress("UNCHECKED_CAST")
+        val macs = WifiManager::class.java.getMethod("getFactoryMacAddresses").invoke(wm) as Array<String>
+        macs.firstOrNull { it.isNotBlank() && it != "02:00:00:00:00:00" }?.uppercase(Locale.US)
+    }.getOrNull()
+
+    /** Interface MAC via netlink (allowed with LOCAL_MAC_ADDRESS); sysfs only as a last resort. */
+    private fun interfaceMac(name: String): String? =
+        runCatching { formatMac(java.net.NetworkInterface.getByName(name)?.hardwareAddress) }.getOrNull()
+            ?: runCatching { File("/sys/class/net/$name/address").readText().trim().uppercase(Locale.US) }.getOrNull()
+                ?.takeIf { it.isNotBlank() && it != "00:00:00:00:00:00" }
+
+    /** Renames the TV the way AOSP TvSettings does: Global DEVICE_NAME plus the Bluetooth name. */
+    @SuppressLint("MissingPermission")
+    fun setDeviceName(context: Context, name: String): Boolean {
+        val ok = runCatching { Settings.Global.putString(context.contentResolver, Settings.Global.DEVICE_NAME, name) }.getOrDefault(false)
+        runCatching {
+            context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.setName(name)
+        }
+        return ok
     }
 
     fun readAccounts(context: Context): List<AccountItem> = runCatching {
@@ -1154,33 +1280,7 @@ object SystemTelemetry {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
         val adminsCount = runCatching { dpm?.activeAdmins?.size ?: 0 }.getOrDefault(0)
 
-        val appOps = context.getSystemService(AppOpsManager::class.java)
-        val pm = context.packageManager
-        val installedPkgs = runCatching { pm.getInstalledPackages(PackageManager.GET_PERMISSIONS) }.getOrDefault(emptyList())
-
-        fun collectOpApps(permission: String, opStr: String): List<SpecialAccessAppItem> = installedPkgs.mapNotNull { pkg ->
-            val req = pkg.requestedPermissions ?: return@mapNotNull null
-            if (!req.contains(permission)) return@mapNotNull null
-            val ai = pkg.applicationInfo ?: return@mapNotNull null
-            val mode = runCatching {
-                @Suppress("DEPRECATION")
-                appOps?.unsafeCheckOpNoThrow(opStr, ai.uid, pkg.packageName)
-            }.getOrDefault(AppOpsManager.MODE_DEFAULT)
-            SpecialAccessAppItem(
-                packageName = pkg.packageName,
-                label = pm.getApplicationLabel(ai).toString(),
-                uid = ai.uid,
-                allowed = mode == AppOpsManager.MODE_ALLOWED,
-            )
-        }.sortedBy { it.label.lowercase(Locale.US) }
-
-        val unknownApps = collectOpApps(android.Manifest.permission.REQUEST_INSTALL_PACKAGES, "android:request_install_packages")
-            .map { UnknownSourceAppItem(it.packageName, it.label, it.uid, it.allowed) }
-        val overlayApps = collectOpApps(android.Manifest.permission.SYSTEM_ALERT_WINDOW, "android:system_alert_window")
-        val writeSettingsApps = collectOpApps(android.Manifest.permission.WRITE_SETTINGS, "android:write_settings")
-        val usageStatsApps = collectOpApps(android.Manifest.permission.PACKAGE_USAGE_STATS, "android:get_usage_stats")
-        val allFilesApps = collectOpApps(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE, "android:manage_external_storage")
-        val exactAlarmApps = collectOpApps(android.Manifest.permission.SCHEDULE_EXACT_ALARM, "android:schedule_exact_alarm")
+        val unknownAllowed = AppAccess.loadSpecialAccess(context, SpecialAccessType.InstallUnknown).count { it.allowed }
         val defaultRoles = readDefaultAppRoles(context)
 
         return PrivacySecuritySnapshot(
@@ -1189,12 +1289,7 @@ object SystemTelemetry {
             playProtectVerifyEnabled = playProtectOn,
             pinEnabled = pinHash.isNotBlank(),
             activeDeviceAdminsCount = adminsCount,
-            unknownSourceApps = unknownApps,
-            overlayApps = overlayApps,
-            writeSettingsApps = writeSettingsApps,
-            usageStatsApps = usageStatsApps,
-            allFilesApps = allFilesApps,
-            exactAlarmApps = exactAlarmApps,
+            unknownSourcesAllowed = unknownAllowed,
             defaultAppRoles = defaultRoles,
         )
     }
@@ -1225,11 +1320,7 @@ object SystemTelemetry {
         }.getOrDefault(emptyList())
 
         val homeCandidates = candidatesFor(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
-        val homeHolder = roleHolder(android.app.role.RoleManager.ROLE_HOME)
-            ?: runCatching {
-                pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
-                    ?.activityInfo?.packageName
-            }.getOrNull()
+        val homeHolder = homePackage(context)
 
         val assistCandidates = candidatesFor(Intent(Intent.ACTION_ASSIST))
         val assistHolder = roleHolder(android.app.role.RoleManager.ROLE_ASSISTANT)
@@ -1339,20 +1430,6 @@ object SystemTelemetry {
         if (!invoked) onComplete(false)
     }
 
-    fun setAppOpAllowed(context: Context, opStr: String, packageName: String, uid: Int, allowed: Boolean) {
-        runCatching {
-            val appOps = context.getSystemService(AppOpsManager::class.java) ?: return
-            val mode = if (allowed) AppOpsManager.MODE_ALLOWED else AppOpsManager.MODE_ERRORED
-            AppOpsManager::class.java.getMethod(
-                "setMode",
-                String::class.java,
-                Int::class.javaPrimitiveType,
-                String::class.java,
-                Int::class.javaPrimitiveType,
-            ).invoke(appOps, opStr, uid, packageName, mode)
-        }
-    }
-
     fun setSystemLocale(locale: Locale): Boolean = runCatching {
         val amClass = Class.forName("android.app.ActivityManager")
         val service = amClass.getMethod("getService").invoke(null) ?: return false
@@ -1381,20 +1458,6 @@ object SystemTelemetry {
     fun setPlayProtectEnabled(context: Context, enabled: Boolean) {
         runCatching {
             Settings.Global.putInt(context.contentResolver, "package_verifier_user_consent", if (enabled) 1 else -1)
-        }
-    }
-
-    fun setUnknownSourcesAllowed(context: Context, packageName: String, uid: Int, allowed: Boolean) {
-        runCatching {
-            val appOps = context.getSystemService(AppOpsManager::class.java) ?: return
-            val mode = if (allowed) AppOpsManager.MODE_ALLOWED else AppOpsManager.MODE_ERRORED
-            AppOpsManager::class.java.getMethod(
-                "setMode",
-                String::class.java,
-                Int::class.javaPrimitiveType,
-                String::class.java,
-                Int::class.javaPrimitiveType,
-            ).invoke(appOps, "android:request_install_packages", uid, packageName, mode)
         }
     }
 

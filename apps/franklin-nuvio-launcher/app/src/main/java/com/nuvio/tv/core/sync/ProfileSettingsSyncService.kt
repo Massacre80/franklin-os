@@ -536,9 +536,7 @@ class ProfileSettingsSyncService @Inject constructor(
                         mutablePrefs[stringPreferencesKey("discover_location")]
                     } else null
                     val priorLastNonOff = if (feature == "layout_settings") {
-                        mutablePrefs[stringPreferencesKey("last_non_off_discover_location")]?.let {
-                            runCatching { DiscoverLocation.valueOf(it) }.getOrNull()
-                        }?.takeIf { it != DiscoverLocation.OFF }
+                        mutablePrefs[stringPreferencesKey("last_non_off_discover_location")]?.let { DiscoverLocation.fromStored(it) }?.takeIf { it != DiscoverLocation.OFF }
                     } else null
 
                     mutablePrefs.clear()
@@ -554,9 +552,7 @@ class ProfileSettingsSyncService @Inject constructor(
                                     ?.toBooleanStrictOrNull()
                                 if (legacy != null) {
                                     val translated = DiscoverLocation.fromLegacySearchDiscoverEnabled(legacy)
-                                    val priorLocation = priorDiscoverLocation?.let {
-                                        runCatching { DiscoverLocation.valueOf(it) }.getOrNull()
-                                    }
+                                    val priorLocation = priorDiscoverLocation?.let { DiscoverLocation.fromStored(it) }
                                     val priorIsValidNonOff = priorLocation != null && priorLocation != DiscoverLocation.OFF
                                     when {
                                         translated == DiscoverLocation.OFF ->
@@ -587,9 +583,7 @@ class ProfileSettingsSyncService @Inject constructor(
                         }
                     }
                     if (feature == "layout_settings") {
-                        val finalDiscover = mutablePrefs[stringPreferencesKey("discover_location")]?.let {
-                            runCatching { DiscoverLocation.valueOf(it) }.getOrNull()
-                        }
+                        val finalDiscover = mutablePrefs[stringPreferencesKey("discover_location")]?.let { DiscoverLocation.fromStored(it) }
                         if (finalDiscover != null && finalDiscover != DiscoverLocation.OFF) {
                             mutablePrefs[stringPreferencesKey("last_non_off_discover_location")] =
                                 finalDiscover.name

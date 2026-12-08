@@ -5,9 +5,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
+import androidx.core.graphics.drawable.toBitmap
 import androidx.tvprovider.media.tv.Channel
 import androidx.tvprovider.media.tv.PreviewProgram
 import androidx.tvprovider.media.tv.TvContractCompat
@@ -25,6 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 private const val TAG = "TvChannelSync"
+/** Channel logo size handed to the TV provider (it scales it for the home screen). */
+private const val CHANNEL_LOGO_PX = 160
 
 @Singleton
 class AndroidTvChannelManager @Inject constructor(
@@ -355,8 +357,9 @@ class AndroidTvChannelManager @Inject constructor(
 
     private fun writeChannelLogo(channelId: Long) {
         runCatching {
-            val bitmap = BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
-                ?: return
+            // The launcher icon is an adaptive (vector) icon, so it is drawn rather than decoded.
+            val bitmap = context.packageManager.getApplicationIcon(context.packageName)
+                .toBitmap(CHANNEL_LOGO_PX, CHANNEL_LOGO_PX)
             context.contentResolver.openOutputStream(
                 TvContractCompat.buildChannelLogoUri(channelId)
             )?.use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }

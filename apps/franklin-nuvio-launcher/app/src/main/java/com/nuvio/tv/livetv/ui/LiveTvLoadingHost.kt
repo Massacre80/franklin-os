@@ -146,7 +146,11 @@ fun LiveTvLoadingHost(navController: NavController) {
             value = (System.currentTimeMillis() - startedAt) / 1000
         }
     }
-    val elapsed = if (elapsedSec >= 20) " · " + "%d:%02d".format(elapsedSec / 60, elapsedSec % 60) else ""
+    val elapsed = if (elapsedSec >= 20) "%d:%02d".format(elapsedSec / 60, elapsedSec % 60) else null
+    // A step that knows how far it's got (an add-on list's groups): its count and a filling bar.
+    val liveStep = live.loading && !live.quiet && !live.silent
+    val stepProgress = if (liveStep) live.progress else null
+    val stepDetail = if (liveStep) live.detail else null
     // Recording messages (set, started, missed, a clash), for a few seconds, wherever you are.
     val notice by com.nuvio.tv.livetv.record.LiveTvNotice.current.collectAsState()
     androidx.compose.runtime.LaunchedEffect(notice) {
@@ -172,24 +176,20 @@ fun LiveTvLoadingHost(navController: NavController) {
                 maxLines = 3
             )
         }
-        AnimatedVisibility(visible = busy && !playing, enter = fadeIn(), exit = fadeOut()) {
-            Row(
-                modifier = Modifier
-                    .padding(end = 28.dp, bottom = 22.dp)
-                    .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(50))
-                    .border(1.dp, NuvioTheme.colors.Border, RoundedCornerShape(50))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    color = NuvioTheme.colors.Secondary,
-                    strokeWidth = 2.dp
-                )
-                Spacer(Modifier.width(10.dp))
-                LiveText(message.orEmpty() + elapsed, color = Color.White, size = 12.sp)
-            }
-        }
+        // The design system's progress toast (Paper "Calendar v2 · Loading toast"): the one place
+        // an update's progress shows, never taking the focus. The count when the step has one,
+        // otherwise how long it's been working, so a long first load reads as busy, not stuck.
+        com.jio.franklin.ui.components.FranklinProgressToast(
+            visible = busy && !playing,
+            message = message.orEmpty(),
+            progress = stepProgress,
+            detail = stepDetail ?: elapsed,
+            width = 380.dp,
+            modifier = Modifier.padding(
+                end = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal,
+                bottom = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginBottom
+            )
+        )
     }
 }
 

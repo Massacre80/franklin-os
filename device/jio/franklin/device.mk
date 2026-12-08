@@ -54,6 +54,13 @@ PRODUCT_PACKAGES += \
     libGLES_mali \
     vendor_lib_hw_vulkan_amlogic_so
 
+## Audio decoders: no Dolby AC-3/E-AC-3 vendor decoders (unlicensed on this box -> silent),
+## same as stock. Must stay ABOVE the g12-common inherit: for a duplicate PRODUCT_COPY_FILES
+## destination the first entry wins (build/make/core/Makefile), and inherited entries are
+## placed where inherit-product is called.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/media/media_codecs_amlogic_audio.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_amlogic_audio.xml
+
 ## Common G12 platform
 $(call inherit-product, device/amlogic/g12-common/g12.mk)
 
@@ -62,10 +69,6 @@ PRODUCT_PACKAGES += \
     franklin_led_feedback \
     FrameworksResOverlayFranklin \
     SystemUIOverlayFranklin
-
-## Debug only: ALSA mixer inspection on userdebug
-PRODUCT_PACKAGES_DEBUG += \
-    tinymix.vendor
 
 ## Stage 2: Native Vulkan RenderEngine (Mali-G31 r47p0: 179->0 GPU missed frames, 24ms->1ms GPU)
 ## + system/default props moved cleanly out of vendor.prop (zero vendor_init SELinux denials)

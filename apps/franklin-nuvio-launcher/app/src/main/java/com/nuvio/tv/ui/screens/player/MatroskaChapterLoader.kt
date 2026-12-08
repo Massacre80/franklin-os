@@ -245,11 +245,16 @@ internal object MatroskaChapterLoader {
                         response.use { res ->
                             when {
                                 res.code == 206 || (res.code == 200 && start == 0L) -> {
-                                    val bytes = res.body.byteStream().use { input -> input.readNBytesCompat(length) }
-                                    if (bytes == null) {
+                                    val body = res.body
+                                    if (body == null) {
                                         RangeFetchResult.TransientFailure("empty_body")
                                     } else {
-                                        RangeFetchResult.Success(bytes, res.request.url.toString())
+                                        val bytes = body.byteStream().use { input -> input.readNBytesCompat(length) }
+                                        if (bytes == null) {
+                                            RangeFetchResult.TransientFailure("empty_body")
+                                        } else {
+                                            RangeFetchResult.Success(bytes, res.request.url.toString())
+                                        }
                                     }
                                 }
                                 res.code == 429 || res.code == 408 || res.code in 500..599 -> {

@@ -30,9 +30,9 @@ fun RemoteActionHost(
 ) {
     val owner = LocalContext.current.remoteInputOwner()
     val lifecycleOwner = LocalLifecycleOwner.current
-    val sidebarExpanded = com.nuvio.tv.LocalSidebarExpanded.current
+    val topBarFocused = com.nuvio.tv.LocalTopBarHasFocus.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
-    val currentEnabled = rememberUpdatedState(enabled && !sidebarExpanded && windowFocused)
+    val currentEnabled = rememberUpdatedState(enabled && !topBarFocused && windowFocused)
     val currentAction = rememberUpdatedState(onAction)
     val currentDefaults = rememberUpdatedState(defaults)
     val currentNativeCancel = rememberUpdatedState(onNativeCancel)

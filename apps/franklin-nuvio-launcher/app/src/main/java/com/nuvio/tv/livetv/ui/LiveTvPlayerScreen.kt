@@ -824,6 +824,27 @@ fun LiveTvPlayerScreen(
 
     BackHandler(enabled = listVisible) { channelOverlay = ChannelOverlay.NONE }
 
+    // Back, one step at a time: whatever is open over the picture closes first (the channel row
+    // or its list buttons, the bar's buttons, a channel being browsed on the bar, the info bar),
+    // then full screen is left. The remote's Back comes here, not to the key handler below:
+    // with predictive back (targetSdk 36) Android hands Back to the back callbacks before any
+    // key handler sees it, and without this one it went to the guide underneath, which did
+    // nothing in full screen. The panels and lists with their own BackHandler (the channel list,
+    // the recent channels, the Games strip, the game panel) and dialogs take their Back first.
+    BackHandler(
+        enabled = !overlayOpen && !sportsGamesOpen && !gamePanelOpen && dialog == PlayerDialog.NONE
+    ) {
+        when {
+            upNext != null -> onBack()
+            rowPills && controlFocus != null -> { rowPills = false; showBanner() }
+            recentFocus != null && controlFocus != null -> { recentFocus = null; showBanner() }
+            controlFocus != null -> { closeFull(); bannerVisible = false }
+            browseKey != null -> { browseKey = null; bannerVisible = false }
+            bannerVisible -> bannerVisible = false
+            else -> onBack()
+        }
+    }
+
     CompositionLocalProvider {
     Box(
         modifier = Modifier
@@ -874,7 +895,6 @@ fun LiveTvPlayerScreen(
                         return@onPreviewKeyEvent true
                     }
                     if (e.key == Key.Back) {
-                        (context as? com.nuvio.tv.MainActivity)?.longPressBackHeld?.value = true
                         browseKey = null
                         bannerVisible = false
                         return@onPreviewKeyEvent true
@@ -1057,7 +1077,6 @@ fun LiveTvPlayerScreen(
                             return@onPreviewKeyEvent true
                         }
                         e.key == Key.Back -> {
-                            (context as? com.nuvio.tv.MainActivity)?.longPressBackHeld?.value = true
                             closeFull(); bannerVisible = false; return@onPreviewKeyEvent true
                         }
                         e.key == Key.DirectionDown -> {
@@ -1229,7 +1248,6 @@ fun LiveTvPlayerScreen(
                     e.key == Key.Back -> {
                         // Swallow the rest of this Back press (held repeats and letting go), so
                         // holding Back here can't reach the guide and bounce back to full screen.
-                        (context as? com.nuvio.tv.MainActivity)?.longPressBackHeld?.value = true
                         // The info bar is up: Back just closes it (a second Back leaves). Before,
                         // Back always left full screen, so the bar could only be waited out.
                         if (bannerVisible && e.nativeKeyEvent.repeatCount == 0) bannerVisible = false

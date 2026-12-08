@@ -441,6 +441,9 @@ class HomeEnrichmentRetryTest {
                 every { getAllEpisodeProgress(any()) } returns flowOf(emptyMap())
             }
         val viewModel = HomeViewModel(
+            networkRecovery = mockk {
+                every { generation } returns kotlinx.coroutines.flow.MutableStateFlow(0L)
+            },
             episodeShuffleStore = mockk(relaxed = true),
             episodeShuffle = com.nuvio.tv.domain.model.EpisodeShuffle(),
             appContext = mockk(relaxed = true),
