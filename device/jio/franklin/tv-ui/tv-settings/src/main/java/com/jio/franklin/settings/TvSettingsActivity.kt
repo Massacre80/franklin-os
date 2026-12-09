@@ -12,7 +12,7 @@ import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import com.jio.franklin.ui.components.setFranklinContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
@@ -45,6 +45,9 @@ class TvSettingsActivity : ComponentActivity() {
         private const val ACTION_DEVICE_ADMIN_SETTINGS = "android.settings.DEVICE_ADMIN_SETTINGS"
         private const val ACTION_SPECIAL_APP_ACCESS_SETTINGS = "android.settings.SPECIAL_APP_ACCESS_SETTINGS"
         private const val ACTION_MANAGE_APP_PERMISSIONS_SETTINGS = "com.jio.franklin.action.APP_PERMISSIONS"
+
+        /** After the open pane's own data, the rest of the telemetry loads this much later. */
+        private const val STARTUP_FULL_REFRESH_DELAY_MS = 400L
     }
 
     private lateinit var bluetoothController: FranklinBluetoothController
@@ -92,6 +95,7 @@ class TvSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        observeDisplayChanges(this) { refreshDisplay() }
 
         bluetoothController = FranklinBluetoothController(
             context = this,
@@ -111,10 +115,12 @@ class TvSettingsActivity : ComponentActivity() {
         )
         wifiReceiverRegistered = true
 
-        refreshAllTelemetry()
-        applyInitialCategoryFromIntent(intent)
+        // First frame first: the layout shows at once with placeholder values, and every
+        // telemetry read (all binder / storage / package-manager work, on Dispatchers.IO) starts
+        // only after it has been drawn, the open pane's data before the rest.
+        applyInitialCategoryFromIntent(intent, refresh = false)
 
-        setContent {
+        setFranklinContent {
             FranklinTvTheme {
                 val ui by settingsState.collectAsStateWithLifecycle()
                 val bt by bluetoothController.state.collectAsStateWithLifecycle()
@@ -227,7 +233,7 @@ class TvSettingsActivity : ComponentActivity() {
                         refreshNetworkOnly()
                     },
                     onSelectDisplayMode = { modeId ->
-                        SystemTelemetry.applyDisplayMode(this, modeId)
+                        DisplayModeGuard.apply(this, modeId) { refreshAllTelemetry() }
                         refreshAllTelemetry()
                     },
                     onSelectHdrMode = { mode ->
@@ -435,6 +441,7 @@ class TvSettingsActivity : ComponentActivity() {
                         refreshAllTelemetry()
                     },
                 )
+                DisplayModeConfirmDialog(this@TvSettingsActivity) { refreshAllTelemetry() }
             }
         }
 
@@ -443,11 +450,21 @@ class TvSettingsActivity : ComponentActivity() {
             Manifest.permission.BLUETOOTH_CONNECT,
             Manifest.permission.ACCESS_FINE_LOCATION,
         )
-        if (required.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
-            permissionLauncher.launch(required)
-        } else {
-            bluetoothController.start(autoScan = false)
-            SystemTelemetry.triggerWifiScan(this)
+        // A message posted now runs after the first traversal (the window's first frame holds a
+        // sync barrier until it is drawn), so none of this delays the first frame.
+        window.decorView.post {
+            if (isFinishing || isDestroyed) return@post
+            refreshCategoryAsync(settingsState.value.selectedCategory, debounce = false)
+            if (required.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
+                permissionLauncher.launch(required)
+            } else {
+                bluetoothController.start(autoScan = false)
+                SystemTelemetry.triggerWifiScan(this)
+                lifecycleScope.launch {
+                    delay(STARTUP_FULL_REFRESH_DELAY_MS)
+                    refreshAllTelemetry()
+                }
+            }
         }
     }
 
@@ -481,7 +498,7 @@ class TvSettingsActivity : ComponentActivity() {
      * Maps the platform `Settings.ACTION_*` intents to a pane (and a page inside it). The TV image
      * has no AOSP Settings app, so these must resolve here or apps asking for them would fail.
      */
-    private fun applyInitialCategoryFromIntent(intent: Intent?) {
+    private fun applyInitialCategoryFromIntent(intent: Intent?, refresh: Boolean = true) {
         if (intent == null) return
         val pkg = packageOf(intent)
         pendingAdminRequest = null
@@ -538,7 +555,7 @@ class TvSettingsActivity : ComponentActivity() {
         settingsState.update {
             it.copy(selectedCategory = target, paneRequest = request, deepLinkNonce = it.deepLinkNonce + 1)
         }
-        refreshCategoryAsync(target, debounce = false)
+        if (refresh) refreshCategoryAsync(target, debounce = false)
     }
 
     private fun refreshNetworkOnly() {
@@ -612,6 +629,13 @@ class TvSettingsActivity : ComponentActivity() {
                 }
                 SettingsCategory.Remotes -> Unit
             }
+        }
+    }
+
+    private fun refreshDisplay() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val disp = SystemTelemetry.readDisplay(this@TvSettingsActivity, display)
+            settingsState.update { it.copy(display = disp) }
         }
     }
 

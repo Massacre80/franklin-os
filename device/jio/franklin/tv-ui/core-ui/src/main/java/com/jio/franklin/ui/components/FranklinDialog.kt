@@ -114,16 +114,15 @@ fun FranklinDialog(
     val startOffsetPx = with(density) { 18.dp.toPx() }
     val scrimAlpha = remember { Animatable(0f) }
     val cardAlpha = remember { Animatable(0f) }
-    val cardScale = remember { Animatable(0.94f) }
     val cardOffsetY = remember { Animatable(startOffsetPx) }
     var keysReady by remember { mutableStateOf(!suppressFirstKeyUp) }
     val maxHeight = (LocalConfiguration.current.screenHeightDp.dp - 32.dp).coerceAtLeast(240.dp)
 
     LaunchedEffect(Unit) {
-        launch { scrimAlpha.animateTo(1f, FranklinMotion.defaultEffects()) }
-        launch { cardAlpha.animateTo(1f, FranklinMotion.defaultEffects()) }
-        launch { cardScale.animateTo(1f, FranklinMotion.defaultSpatial()) }
-        launch { cardOffsetY.animateTo(0f, FranklinMotion.defaultSpatial()) }
+        // Scrim fades, the card rises into place on the standard curve: no scale, no overshoot.
+        launch { scrimAlpha.animateTo(1f, FranklinMotion.quick()) }
+        launch { cardAlpha.animateTo(1f, FranklinMotion.entrance(FranklinMotion.Duration.Quick)) }
+        launch { cardOffsetY.animateTo(0f, FranklinMotion.base()) }
     }
 
     Dialog(
@@ -150,8 +149,6 @@ fun FranklinDialog(
                     .heightIn(max = maxHeight)
                     .graphicsLayer {
                         alpha = cardAlpha.value
-                        scaleX = cardScale.value
-                        scaleY = cardScale.value
                         translationY = cardOffsetY.value
                     }
                     .clip(FranklinShapes.Dialog)
@@ -273,7 +270,7 @@ fun FranklinChoiceRow(
                     this.selected = selected
                 }
             }
-            .tvPointerClick(enabled = enabled, onClick = onClick),
+            .tvPointerClick(enabled = enabled, shape = franklinDialogRowShape(position, focused = false), onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(
             shape = franklinDialogRowShape(position, focused = false),
             focusedShape = franklinDialogRowShape(position, focused = true),

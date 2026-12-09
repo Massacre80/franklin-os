@@ -46,8 +46,9 @@ import kotlinx.coroutines.launch
  *
  * Position, width and corners are [Animatable]s read only inside the host's draw block, so a
  * slide is draw-phase work: no recomposition and no relayout per frame (Compose animation
- * performance guide: defer animated reads to draw). Springs are [FranklinMotion]'s quick ones,
- * and a new target mid-slide carries on from the current velocity instead of restarting.
+ * performance guide: defer animated reads to draw). The glide is [FranklinMotion.pillSpring]
+ * (the motion scale's one spring: a pill travelling between options), so a new target mid-slide
+ * carries on from the current velocity instead of restarting; colour and alpha are tweens.
  *
  * Use: [rememberFranklinSlideIndicator] + [franklinSlideIndicatorHost] on the row, and
  * [franklinSlideItem] on each item, which then draws no container of its own.
@@ -174,9 +175,9 @@ internal class SlideLayer {
             corners.forEachIndexed { i, c -> c.snapTo(radii[i]) }
             color.snapTo(target)
         } else {
-            launch { left.animateTo(rect.left, FranklinMotion.fastSpatial()) }
-            launch { width.animateTo(rect.width, FranklinMotion.fastSpatial()) }
-            corners.forEachIndexed { i, c -> launch { c.animateTo(radii[i], FranklinMotion.fastSpatial()) } }
+            launch { left.animateTo(rect.left, FranklinMotion.pillSpring()) }
+            launch { width.animateTo(rect.width, FranklinMotion.pillSpring()) }
+            corners.forEachIndexed { i, c -> launch { c.animateTo(radii[i], FranklinMotion.pillSpring()) } }
             launch { color.animateTo(target, FranklinMotion.fastEffects()) }
         }
         alpha.animateTo(1f, FranklinMotion.fastEffects())

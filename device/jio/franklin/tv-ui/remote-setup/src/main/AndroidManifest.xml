@@ -51,6 +51,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Preview of the wizard on a provisioned box, for checking screens: never HOME or
+             SETUP_WIZARD, never reads or writes the provisioning flags, and not exported (only
+             root / the system can start it):
+             am start -n com.jio.franklin.setup/.SetupPreviewActivity with string extra step=Wifi -->
+        <activity
+            android:name=".SetupPreviewActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|locale|layoutDirection"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:screenOrientation="landscape" />
+
         <!-- Standalone Bluetooth Remote Pairing entry (always enabled after OOBE) -->
         <activity
             android:name=".RemotePairingActivity"

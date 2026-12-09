@@ -27,13 +27,19 @@ class SettingChoiceSet(
  */
 object DisplaySoundChoices {
 
-    /** `Settings.Global.hdr_conversion_mode`. */
+    /**
+     * HDR output, applied through [android.hardware.display.DisplayManager.setHdrConversionMode].
+     * Values are [SystemTelemetry.hdrChoiceValue] encodings of (conversion mode, forced type).
+     * The Amlogic composer maps Match content to amvecm "follow source" (SDR menus stay SDR,
+     * HDR video switches the TV to HDR) and Auto to "follow sink" (menus converted to HDR).
+     */
     val hdrConversion = SettingChoiceSet(
-        defaultValue = 2,
+        defaultValue = SystemTelemetry.HDR_MATCH_CONTENT,
         options = listOf(
-            SettingChoice(2, "Auto", "System (Auto)", "Match TV HDR capabilities automatically"),
-            SettingChoice(1, "Passthrough", "Passthrough", "Send native HDR signal without conversion"),
-            SettingChoice(3, "SDR", "Force SDR", "Always output Standard Dynamic Range"),
+            SettingChoice(SystemTelemetry.HDR_MATCH_CONTENT, "Match content", "Match content", "HDR video plays in HDR; menus and SDR video stay SDR"),
+            SettingChoice(SystemTelemetry.HDR_FORCE_HDR10, "HDR10", "Always HDR10", "Everything is sent as HDR10, menus included"),
+            SettingChoice(SystemTelemetry.HDR_FORCE_SDR, "SDR", "Always SDR", "HDR video is converted to SDR"),
+            SettingChoice(SystemTelemetry.HDR_SYSTEM, "Auto", "Auto (system)", "The box decides; on HDR TVs menus are converted to HDR"),
         ),
     )
 

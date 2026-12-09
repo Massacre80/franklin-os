@@ -23,6 +23,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,6 +82,11 @@ object FranklinPosterAspect {
  *
  * Corners are concentric: chips sit [ContentInset] inside the tile, so their radius is the
  * tile's 16dp minus that inset.
+ *
+ * [drawContainer]: the surfaceContainer fill behind the artwork. An app whose [image] paints that
+ * colour itself while loading (placeholder) can pass false: the fill is otherwise hidden under
+ * the artwork but still shaded by the GPU on every frame (the tile's rounded clip makes the
+ * artwork draw blended, so the fill underneath is never culled).
  */
 @Composable
 fun FranklinPosterCard(
@@ -85,6 +100,7 @@ fun FranklinPosterCard(
     rating: String? = null,
     progress: Float? = null,
     badge: (@Composable () -> Unit)? = null,
+    drawContainer: Boolean = true,
     image: @Composable BoxScope.() -> Unit,
 ) {
     val colors = FranklinTheme.colors
@@ -127,7 +143,7 @@ fun FranklinPosterCard(
                 onClick { onClick(); true }
                 if (onLongClick != null) onLongClick { onLongClick(); true }
             }
-            .tvPointerClick(onClick = onClick)
+            .tvPointerClick(shape = shape, onClick = onClick)
             .drawWithCache {
                 val resting = Stroke(width = 1.dp.toPx())
                 val active = Stroke(width = 2.dp.toPx())
@@ -151,7 +167,7 @@ fun FranklinPosterCard(
                 }
             }
             .clip(shape)
-            .background(colors.surfaceContainer),
+            .then(if (drawContainer) Modifier.background(colors.surfaceContainer) else Modifier),
     ) {
         CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
             image()
@@ -163,15 +179,15 @@ fun FranklinPosterCard(
                 modifier = Modifier
                     .matchParentSize()
                     .drawWithCache {
+                        // The ramp is a small pre-rendered bitmap stretched with bilinear filtering
+                        // (one texture lookup per pixel instead of a gradient evaluated per pixel
+                        // on every frame, for a dozen-plus tiles on a weak TV GPU); same colours.
                         val top = size.height * 0.45f
-                        val brush = Brush.verticalGradient(
-                            0f to scrimColor.copy(alpha = 0f),
-                            1f to scrimColor.copy(alpha = 0.92f),
-                            startY = top,
-                            endY = size.height,
-                        )
+                        val ramp = posterScrimRamp(scrimColor)
+                        val dstOffset = IntOffset(0, top.roundToInt())
+                        val dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt() - dstOffset.y)
                         onDrawBehind {
-                            drawRect(brush, topLeft = Offset(0f, top), size = Size(size.width, size.height - top))
+                            drawImage(ramp, dstOffset = dstOffset, dstSize = dstSize, filterQuality = FilterQuality.Low)
                         }
                     }
             )
@@ -237,6 +253,20 @@ fun FranklinPosterCard(
             }
         }
     }
+}
+
+private var posterScrimCache: Pair<Color, ImageBitmap>? = null
+
+/** The tile scrim (surface 0% -> 92%, top to bottom) baked once per surface colour. */
+private fun posterScrimRamp(surface: Color): ImageBitmap {
+    posterScrimCache?.let { (color, bitmap) -> if (color == surface) return bitmap }
+    val bitmap = ImageBitmap(4, 128)
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(4f, 128f)) {
+        drawRect(Brush.verticalGradient(0f to surface.copy(alpha = 0f), 1f to surface.copy(alpha = 0.92f)))
+    }
+    bitmap.prepareToDraw()
+    posterScrimCache = surface to bitmap
+    return bitmap
 }
 
 /** Inset of the chips and text from the tile edge. */

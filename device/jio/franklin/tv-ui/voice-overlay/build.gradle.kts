@@ -40,4 +40,5 @@ dependencies {
     implementation(project(":core-ui"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.kotlinx.coroutines.android)
 }

@@ -93,7 +93,7 @@ fun FranklinGridCell(
         // A disabled cell (another month's day) is skipped by the D-pad, not just greyed out.
         modifier = modifier
             .focusProperties { canFocus = enabled }
-            .tvPointerClick(enabled = enabled, onClick = onClick),
+            .tvPointerClick(enabled = enabled, shape = shape, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) colors.surfaceContainerHighest else colors.surfaceContainerHigh,

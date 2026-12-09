@@ -81,6 +81,8 @@ import com.jio.franklin.ui.components.FranklinSlider
 import com.jio.franklin.ui.components.FranklinToggleRow
 import com.jio.franklin.ui.components.tvPointerClick
 import com.jio.franklin.ui.motion.FranklinMotion
+import com.jio.franklin.ui.motion.FranklinStaggerHost
+import com.jio.franklin.ui.motion.franklinEnter
 import com.jio.franklin.ui.motion.rememberMotionEnabled
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
@@ -222,6 +224,8 @@ internal fun QuickSettingsSheet(
                     },
                 ) { shown ->
                     val back = { page = QuickSettingsPage.Main }
+                    // Each page's blocks / rows arrive staggered as it steps in.
+                    FranklinStaggerHost {
                     when (shown) {
                         QuickSettingsPage.Main -> MainPage(
                             state = state,
@@ -244,6 +248,7 @@ internal fun QuickSettingsSheet(
                             actions = actions,
                             onBack = back,
                         )
+                    }
                     }
                 }
             }
@@ -297,10 +302,13 @@ private fun MainPage(
             .focusRestorer(entryFocus.getValue(QuickSettingsPage.Network)),
         verticalArrangement = Arrangement.spacedBy(BlockGap),
     ) {
-        MainHeader()
+        MainHeader(modifier = Modifier.franklinEnter())
 
         // Status grid: what is connected and how the picture and sound are set; each opens a page.
-        Column(verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap)) {
+        Column(
+            modifier = Modifier.franklinEnter(),
+            verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
+        ) {
             Row(horizontalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap)) {
                 val network = networkTile(state)
                 StatusTile(
@@ -350,7 +358,7 @@ private fun MainPage(
 
         // Sound: mute and volume as one connected control.
         Row(
-            modifier = Modifier.height(48.dp),
+            modifier = Modifier.franklinEnter().height(48.dp),
             horizontalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
         ) {
             val muted = state.display.mediaMuted
@@ -382,7 +390,10 @@ private fun MainPage(
         }
 
         // Places that leave the sheet.
-        Row(horizontalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap)) {
+        Row(
+            modifier = Modifier.franklinEnter(),
+            horizontalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
+        ) {
             val homeApp = state.launcherSettingsPackage != null
             if (homeApp) {
                 QuickCell(
@@ -412,7 +423,10 @@ private fun MainPage(
         Spacer(modifier = Modifier.weight(1f))
 
         // Power, in the sheet's bottom corners.
-        Column(verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap)) {
+        Column(
+            modifier = Modifier.franklinEnter(),
+            verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
+        ) {
             Row(horizontalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap)) {
                 val screensaver = state.screensaverAvailable
                 if (screensaver) {
@@ -474,7 +488,7 @@ private fun gridCell(row: Int, col: Int, rows: Int, cols: Int): Shape =
 
 /** Title on the left; weekday, date and time on the right, refreshed every 15 seconds. */
 @Composable
-private fun MainHeader() {
+private fun MainHeader(modifier: Modifier = Modifier) {
     val colors = FranklinTheme.colors
     val context = LocalContext.current
     val timeFormat = remember(context) { android.text.format.DateFormat.getTimeFormat(context) }
@@ -493,7 +507,7 @@ private fun MainHeader() {
     }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(MainHeaderHeight)
             .padding(horizontal = 4.dp),
@@ -616,7 +630,7 @@ private fun QuickCell(
                     Modifier
                 },
             )
-            .tvPointerClick(onClick = onClick),
+            .tvPointerClick(shape = shape, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = colors.surfaceContainerHigh,
@@ -1022,6 +1036,7 @@ private fun DisplaySoundPage(
                     modes.forEachIndexed { index, mode ->
                         FranklinSettingRow(
                             title = mode.label,
+                            subtitle = mode.subtitle,
                             showChevron = false,
                             position = FranklinShapes.groupPosition(index, modes.size),
                             onClick = { actions.selectDisplayMode(mode.modeId) },
@@ -1228,7 +1243,7 @@ private fun Modifier.fadeInOnArrival(arrived: Boolean): Modifier {
     LaunchedEffect(Unit) {
         alpha.animateTo(
             targetValue = 1f,
-            animationSpec = FranklinMotion.tween(FranklinMotion.Duration.Medium2, FranklinMotion.Easing.Standard),
+            animationSpec = FranklinMotion.entrance(),
         )
     }
     return this.graphicsLayer { this.alpha = alpha.value }
@@ -1245,7 +1260,7 @@ private fun rememberLoadingPulse(): () -> Float {
         initialValue = 0.45f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = FranklinMotion.tween(FranklinMotion.Duration.Pulse, FranklinMotion.Easing.Pulse),
+            animation = FranklinMotion.tween(FranklinMotion.Duration.Pulse, FranklinMotion.Ease.Pulse),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "loadingPulseAlpha",

@@ -123,6 +123,32 @@ class FranklinBluetoothController(
     private var scanInitRetries = 0
     private var destroyed = false
 
+    /**
+     * Every delayed scan restart (after an error, a timeout, Bluetooth turning on) goes through this
+     * one runnable, so a successful connection can cancel all of them. A stale restart used to fire
+     * after "Connected" and flip the phase back to Scanning, which cancelled the setup wizard's
+     * auto-advance and left it sitting on the remote step.
+     */
+    private val restartScan = Runnable {
+        if (!destroyed && _state.value.phase != PairingPhase.Connected) startScan()
+    }
+
+    /** The target (or, while auto-pairing, the bundled remote) is connected: settle on Connected. */
+    private fun markConnected(device: BluetoothDevice, name: String) {
+        handler.removeCallbacks(bondTimeoutRunnable)
+        handler.removeCallbacks(restartScan)
+        stopScan()
+        _state.update {
+            it.copy(
+                phase = PairingPhase.Connected,
+                activeDeviceName = name,
+                activeDeviceAddress = device.address,
+                confirmationPrompt = null,
+                statusDetail = null,
+            )
+        }
+    }
+
     private val bondTimeoutRunnable = Runnable {
         if (targetDevice != null && !destroyed) {
             Log.w(TAG, "Pairing timed out for ${targetDevice?.address}")
@@ -139,7 +165,7 @@ class FranklinBluetoothController(
                     statusDetail = "Timed out. Put the device in pairing mode and try again.",
                 )
             }
-            handler.postDelayed({ if (!destroyed) startScan() }, 2500L)
+            handler.postDelayed(restartScan, 2500L)
         }
     }
 
@@ -155,15 +181,7 @@ class FranklinBluetoothController(
                             isJioRemote(safeName(it), it.address)
                         }
                         if (existingJio != null) {
-                            stopScan()
-                            val name = safeName(existingJio).ifBlank { JIO_REMOTE_NAME }
-                            _state.update {
-                                it.copy(
-                                    phase = PairingPhase.Connected,
-                                    activeDeviceName = name,
-                                    activeDeviceAddress = existingJio.address,
-                                )
-                            }
+                            markConnected(existingJio, safeName(existingJio).ifBlank { JIO_REMOTE_NAME })
                         }
                     }
                     val target = targetDevice
@@ -224,7 +242,7 @@ class FranklinBluetoothController(
             }
             if (scanInitRetries < MAX_SCAN_INIT_RETRIES && !destroyed) {
                 scanInitRetries++
-                handler.postDelayed({ startScan() }, 1000L)
+                handler.postDelayed(restartScan, 1000L)
             } else {
                 _state.update {
                     it.copy(
@@ -249,7 +267,7 @@ class FranklinBluetoothController(
                         bindProxies()
                         refreshDeviceLists()
                         if (autoPairJioRemote) {
-                            handler.postDelayed({ startScan() }, 400L)
+                            handler.postDelayed(restartScan, 400L)
                         }
                     } else {
                         stopScan()
@@ -328,13 +346,19 @@ class FranklinBluetoothController(
                             }
                         }
                         BluetoothDevice.BOND_BONDED -> {
-                            _state.update {
-                                it.copy(
-                                    phase = PairingPhase.Connecting,
-                                    confirmationPrompt = null,
-                                )
+                            // HOGP can report the HID link before the bond broadcast arrives; a
+                            // connected device must not drop back to "Connecting".
+                            if (isConnected(device)) {
+                                markConnected(device, targetName ?: safeName(device))
+                            } else {
+                                _state.update {
+                                    it.copy(
+                                        phase = PairingPhase.Connecting,
+                                        confirmationPrompt = null,
+                                    )
+                                }
+                                handler.postDelayed({ connectProfiles(device) }, HID_CONNECT_DELAY_MS)
                             }
-                            handler.postDelayed({ connectProfiles(device) }, HID_CONNECT_DELAY_MS)
                         }
                         BluetoothDevice.BOND_NONE -> {
                             if (prevState == BluetoothDevice.BOND_BONDING) {
@@ -353,7 +377,7 @@ class FranklinBluetoothController(
                                             statusDetail = "Pairing failed. Reset the accessory and try again.",
                                         )
                                     }
-                                    handler.postDelayed({ if (!destroyed) startScan() }, 2500L)
+                                    handler.postDelayed(restartScan, 2500L)
                                 }
                             }
                         }
@@ -369,18 +393,9 @@ class FranklinBluetoothController(
                     val matchesTarget = targetDevice?.address == device.address
                     val isJio = isJioRemote(safeName(device), device.address)
                     if (connState == BluetoothProfile.STATE_CONNECTED && (matchesTarget || (autoPairJioRemote && isJio))) {
-                        handler.removeCallbacks(bondTimeoutRunnable)
-                        stopScan()
                         val connectedName = targetName
                             ?: safeName(device).ifBlank { if (isJio) JIO_REMOTE_NAME else device.address }
-                        _state.update {
-                            it.copy(
-                                phase = PairingPhase.Connected,
-                                activeDeviceName = connectedName,
-                                activeDeviceAddress = device.address,
-                                confirmationPrompt = null,
-                            )
-                        }
+                        markConnected(device, connectedName)
                     }
                 }
 
@@ -444,7 +459,7 @@ class FranklinBluetoothController(
             if (scanInitRetries < MAX_SCAN_INIT_RETRIES) {
                 scanInitRetries++
                 _state.update { it.copy(phase = PairingPhase.EnablingBluetooth) }
-                handler.postDelayed({ startScan() }, 500L * scanInitRetries)
+                handler.postDelayed(restartScan, 500L * scanInitRetries)
             } else {
                 _state.update {
                     it.copy(
@@ -669,14 +684,7 @@ class FranklinBluetoothController(
     private fun connectProfiles(device: BluetoothDevice) {
         if (destroyed) return
         if (isConnected(device)) {
-            handler.removeCallbacks(bondTimeoutRunnable)
-            _state.update {
-                it.copy(
-                    phase = PairingPhase.Connected,
-                    activeDeviceName = targetName ?: safeName(device),
-                    activeDeviceAddress = device.address,
-                )
-            }
+            markConnected(device, targetName ?: safeName(device))
             return
         }
         setConnectionPolicyPrivileged(hidProxy, device, CONNECTION_POLICY_ALLOWED)

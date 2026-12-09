@@ -1,6 +1,5 @@
 package com.jio.franklin.ime
 
-import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
@@ -88,6 +87,11 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateController = SavedStateRegistryController.create(this)
     private val kbState = MutableStateFlow(KeyboardState())
+    private val dictationUi = MutableStateFlow<DictationUi?>(null)
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val clearMessage = Runnable { if (dictationUi.value?.listening == false) dictationUi.value = null }
+    private var dictationPrefix = ""
+    private lateinit var dictation: Dictation
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
@@ -97,6 +101,39 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
         savedStateController.performAttach()
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        dictation = Dictation(
+            context = this,
+            onUi = { ui ->
+                dictationUi.value = ui
+                handler.removeCallbacks(clearMessage)
+                if (ui?.message != null) handler.postDelayed(clearMessage, 2500)
+            },
+            onPartial = { text ->
+                val ic = currentInputConnection
+                if (text.isEmpty()) { ic?.setComposingText("", 1); ic?.finishComposingText() }
+                else ic?.setComposingText(dictationPrefix + text, 1)
+            },
+            onFinal = { text ->
+                val ic = currentInputConnection
+                ic?.beginBatchEdit()
+                ic?.setComposingText("", 1)
+                ic?.commitText(dictationPrefix + text, 1)
+                ic?.endBatchEdit()
+            },
+        )
+    }
+
+    /** Keyboard mic key: start voice typing, or stop and type what was heard. */
+    private fun toggleDictation() {
+        if (dictation.active) { dictation.finish(); return }
+        val before = currentInputConnection?.getTextBeforeCursor(1, 0)
+        dictationPrefix = if (before.isNullOrEmpty() || before.last().isWhitespace()) "" else " "
+        dictation.start()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        dictation.cancel()
+        super.onFinishInputView(finishingInput)
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
@@ -163,8 +200,10 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
             setContent {
                 FranklinTvTheme {
                     val state by kbState.collectAsStateWithLifecycle()
+                    val voice by dictationUi.collectAsStateWithLifecycle()
                     FranklinKeyboardUi(
                         state = state,
+                        dictation = voice,
                         onKeyClick = { r, c ->
                             kbState.update { it.copy(row = r, col = c) }
                             activateKey(r, c)
@@ -181,6 +220,16 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
         }
         val cur = kbState.value
         val isRepeat = (event?.repeatCount ?: 0) > 0
+
+        // While typing by voice: OK stops and types, Back cancels, other keys wait.
+        if (dictation.active) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (!isRepeat) dictation.finish()
+                KeyEvent.KEYCODE_BACK -> if (!isRepeat) dictation.cancel()
+                else -> return super.onKeyDown(keyCode, event)
+            }
+            return true
+        }
 
         return when (keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -300,12 +349,7 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
 
         when (row) {
             0 -> when (col) {
-                0 -> runCatching {
-                    startActivity(
-                        Intent("com.jio.franklin.action.VOICE_OVERLAY")
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
+                0 -> toggleDictation()
                 11 -> currentInputConnection?.deleteSurroundingText(1, 0)
                 else -> commitChar(r1[col - 1], state)
             }
@@ -375,6 +419,8 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        dictation.destroy()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
     }
@@ -410,6 +456,7 @@ private fun actionIconFor(imeAction: Int): ImageVector = when (imeAction) {
 @Composable
 private fun FranklinKeyboardUi(
     state: KeyboardState,
+    dictation: DictationUi?,
     onKeyClick: (row: Int, col: Int) -> Unit,
 ) {
     val colors = FranklinTheme.colors
@@ -446,6 +493,8 @@ private fun FranklinKeyboardUi(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (dictation != null) DictationStrip(dictation)
+
             // Row 0: Mic(0) | 10 chars(1..10) | Backspace(11)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -457,7 +506,7 @@ private fun FranklinKeyboardUi(
                     focused = state.row == 0 && state.col == 0,
                     onClick = { onKeyClick(0, 0) },
                     width = 54.dp,
-                    container = colors.surfaceContainerHigh,
+                    container = if (dictation?.listening == true) VoiceRed else colors.surfaceContainerHigh,
                 )
                 row1.forEachIndexed { idx, ch ->
                     val label = if (state.isUppercase) ch.uppercase() else ch
@@ -656,6 +705,54 @@ private fun ImeKeyCell(
                 text = label,
                 style = if (focused) FranklinTheme.typography.rowTitleFocused else FranklinTheme.typography.rowTitle,
                 color = fg,
+            )
+        }
+    }
+}
+
+private val VoiceRed = Color(0xFFE83929)
+
+/** Voice typing status above the keys: red dot + level, the words so far, and how to finish. */
+@Composable
+private fun DictationStrip(ui: DictationUi) {
+    val colors = FranklinTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(colors.surfaceContainer)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (ui.listening) {
+            val pulse by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = 1f + 0.6f * ui.level,
+                animationSpec = androidx.compose.animation.core.tween(90),
+                label = "level",
+            )
+            Box(
+                Modifier
+                    .size(10.dp)
+                    .graphicsLayer { scaleX = pulse; scaleY = pulse }
+                    .background(VoiceRed, androidx.compose.foundation.shape.CircleShape),
+            )
+        }
+        Text(
+            text = ui.message ?: ui.partial.ifBlank { "Listening…" },
+            style = FranklinTheme.typography.rowTitle,
+            color = if (ui.message == null && ui.partial.isNotBlank()) colors.onSurface else colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (ui.listening) {
+            Text(
+                text = "OK to finish · Back to cancel",
+                style = FranklinTheme.typography.rowTitle,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
             )
         }
     }

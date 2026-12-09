@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Microphone access granted at first boot, as for the platform's own voice input: the remote's
+     mic key opens the assistant, and the keyboard's mic key types by voice. Neither shows a prompt. -->
+<exceptions>
+    <exception package="com.jio.franklin.voice">
+        <permission name="android.permission.RECORD_AUDIO" fixed="false" />
+    </exception>
+    <exception package="com.jio.franklin.ime">
+        <permission name="android.permission.RECORD_AUDIO" fixed="false" />
+    </exception>
+</exceptions>

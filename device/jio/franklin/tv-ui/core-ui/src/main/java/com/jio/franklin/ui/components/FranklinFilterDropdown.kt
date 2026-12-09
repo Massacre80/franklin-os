@@ -141,7 +141,7 @@ fun FranklinFilterDropdown(
                 anchorWidth = it.width
                 anchorHeight = it.height
             }
-            .tvPointerClick { onExpandedChange(!expanded) },
+            .tvPointerClick(shape = CircleShape) { onExpandedChange(!expanded) },
         shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container,
@@ -199,10 +199,11 @@ fun FranklinFilterDropdown(
             ) {
                 AnimatedVisibility(
                     visibleState = menuState,
+                    // A fold: the menu opens on the fold curve and closes a step faster.
                     enter = fadeIn(FranklinMotion.fastEffects()) +
-                        expandVertically(FranklinMotion.fastSpatial(), expandFrom = Alignment.Top),
+                        expandVertically(FranklinMotion.fold(), expandFrom = Alignment.Top),
                     exit = fadeOut(FranklinMotion.fastEffects()) +
-                        shrinkVertically(FranklinMotion.fastEffects(), shrinkTowards = Alignment.Top),
+                        shrinkVertically(FranklinMotion.tween(FranklinMotion.Duration.Instant, FranklinMotion.Ease.Fold), shrinkTowards = Alignment.Top),
                 ) {
                     DropdownPanel(
                         options = options,
@@ -292,8 +293,8 @@ private fun DropdownRow(
         modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
-            .tvPointerClick(onClick = onClick),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
+            .tvPointerClick(shape = DropdownRowShape, onClick = onClick),
+        shape = ClickableSurfaceDefaults.shape(shape = DropdownRowShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container,
             focusedContainerColor = container,
@@ -339,3 +340,5 @@ private fun DropdownRow(
         }
     }
 }
+
+private val DropdownRowShape = RoundedCornerShape(12.dp)

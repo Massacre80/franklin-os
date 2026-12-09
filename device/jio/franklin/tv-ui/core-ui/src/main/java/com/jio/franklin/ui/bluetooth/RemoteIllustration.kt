@@ -1,12 +1,12 @@
 package com.jio.franklin.ui.bluetooth
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import com.jio.franklin.ui.motion.FranklinMotion
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -32,25 +32,20 @@ fun FranklinRemoteIllustration(
     modifier: Modifier = Modifier,
 ) {
     val colors = FranklinTheme.colors
-    val infinite = rememberInfiniteTransition(label = "remotePulse")
-    val pulseScale by infinite.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.28f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pulseScale",
-    )
-    val pulseAlpha by infinite.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pulseAlpha",
-    )
+    // The ring pulses only while searching or pairing. Once connected (or on error) the loop is
+    // not composed at all, so nothing keeps the frame clock ticking on a finished screen.
+    val pulsing = phase == PairingPhase.Scanning || phase == PairingPhase.EnablingBluetooth || phase == PairingPhase.Pairing
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(pulsing) {
+        if (!pulsing) {
+            pulse.snapTo(0f)
+            return@LaunchedEffect
+        }
+        while (true) {
+            pulse.snapTo(0f)
+            pulse.animateTo(1f, tween(durationMillis = 1900, easing = LinearEasing))
+        }
+    }
 
     val ledColor by animateColorAsState(
         targetValue = when (phase) {
@@ -59,7 +54,7 @@ fun FranklinRemoteIllustration(
             PairingPhase.Error -> colors.error
             else -> colors.onSurfaceMuted
         },
-        animationSpec = tween(250),
+        animationSpec = FranklinMotion.quick(),
         label = "ledColor",
     )
 
@@ -69,7 +64,7 @@ fun FranklinRemoteIllustration(
             PairingPhase.Connected -> colors.surfaceContainerHigh
             else -> colors.primary
         },
-        animationSpec = tween(250),
+        animationSpec = FranklinMotion.quick(),
         label = "centerBtnColor",
     )
 
@@ -116,11 +111,13 @@ fun FranklinRemoteIllustration(
             val dpadCenter = Offset(cx, 88.dp.toPx())
             val dpadRadius = 36.dp.toPx()
 
-            if (phase == PairingPhase.Scanning || phase == PairingPhase.EnablingBluetooth || phase == PairingPhase.Pairing) {
+            if (pulsing) {
+                // Read in draw only: the pulse redraws this canvas, it never recomposes.
+                val t = FranklinMotion.Ease.Standard.transform(pulse.value)
                 drawCircle(
                     color = (if (phase == PairingPhase.Pairing) colors.secondary else colors.primary)
-                        .copy(alpha = pulseAlpha),
-                    radius = dpadRadius * pulseScale,
+                        .copy(alpha = 0.35f * (1f - t)),
+                    radius = dpadRadius * (0.92f + 0.36f * t),
                     center = dpadCenter,
                     style = Stroke(width = 1.5.dp.toPx()),
                 )

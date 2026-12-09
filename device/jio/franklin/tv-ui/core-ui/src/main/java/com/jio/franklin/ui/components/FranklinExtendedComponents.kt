@@ -11,6 +11,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import com.jio.franklin.ui.motion.FranklinMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,8 +93,9 @@ fun FranklinToastPill(
 
     AnimatedVisibility(
         visible = !message.isNullOrBlank(),
-        enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it },
-        exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it },
+        // Toasts: instant fade, the pill moves on the standard curve; the exit is the faster one.
+        enter = fadeIn(FranklinMotion.instant()) + slideInVertically(FranklinMotion.quick()) { -it },
+        exit = fadeOut(FranklinMotion.instant()) + slideOutVertically(FranklinMotion.instant()) { -it },
         modifier = modifier,
     ) {
         Row(
@@ -133,7 +136,7 @@ fun FranklinCard(
     if (onClick != null) {
         Surface(
             onClick = onClick,
-            modifier = modifier.tvPointerClick(onClick = onClick),
+            modifier = modifier.tvPointerClick(shape = FranklinShapes.Card, onClick = onClick),
             shape = ClickableSurfaceDefaults.shape(FranklinShapes.Card),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = colors.surfaceContainerLow,
@@ -182,7 +185,7 @@ fun FranklinChip(
         onClick = onClick,
         modifier = modifier
             .height(34.dp)
-            .tvPointerClick(onClick = onClick),
+            .tvPointerClick(shape = CircleShape, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(CircleShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) colors.surfaceContainerHigh else colors.surfaceContainerLow,
@@ -280,14 +283,16 @@ fun FranklinSlider(
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
     ) {
+        // Latest callback without restarting the tap detector on every recomposition.
+        val currentOnValueChange by rememberUpdatedState(onValueChange)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .pointerInput(onValueChange) {
+                .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         if (size.width > 0) {
-                            onValueChange((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
+                            currentOnValueChange((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
                         }
                     }
                 },

@@ -150,7 +150,7 @@ fun FranklinNavPill(
                         role = Role.Tab
                         this.selected = selected
                     }
-                    .tvPointerClick(onClick = { currentOnSelect(index) }),
+                    .tvPointerClick(shape = CircleShape, onClick = { currentOnSelect(index) }),
                 shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
                 colors = ClickableSurfaceDefaults.colors(
                     containerColor = Color.Transparent,
@@ -213,7 +213,7 @@ fun FranklinBarButton(
         modifier = modifier
             .height(FranklinLayout.TopBarHeight)
             .onFocusChanged { focused = it.isFocused }
-            .tvPointerClick(onClick = onClick),
+            .tvPointerClick(shape = CircleShape, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = FranklinNavPillDefaults.ContainerColor,

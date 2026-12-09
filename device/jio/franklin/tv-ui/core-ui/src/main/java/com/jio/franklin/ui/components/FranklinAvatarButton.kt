@@ -92,7 +92,7 @@ fun FranklinAvatarButton(
         onLongClick = onLongClick,
         enabled = enabled,
         interactionSource = source,
-        modifier = modifier.tvPointerClick(enabled = enabled, onClick = onClick),
+        modifier = modifier.tvPointerClick(enabled = enabled, shape = if (label == null) CircleShape else LabelledShape, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(if (label == null) CircleShape else LabelledShape),
         colors = clear,
         border = ClickableSurfaceDefaults.border(border = Border.None, focusedBorder = Border.None),

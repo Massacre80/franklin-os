@@ -2,6 +2,11 @@ package com.jio.franklin.setup
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +27,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,25 +41,38 @@ import androidx.compose.material.icons.rounded.NetworkWifi3Bar
 import androidx.compose.material.icons.rounded.SignalWifi0Bar
 import androidx.compose.material.icons.rounded.SignalWifi4Bar
 import androidx.compose.runtime.Composable
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -73,9 +90,14 @@ import com.jio.franklin.ui.components.FranklinStatusPill
 import com.jio.franklin.ui.components.FranklinToggleRow
 import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.motion.FranklinMotion
-import com.jio.franklin.ui.motion.franklinStaggerEntrance
+import com.jio.franklin.ui.motion.FranklinNoStagger
+import com.jio.franklin.ui.motion.FranklinStaggerHost
+import com.jio.franklin.ui.motion.franklinEnter
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
+import com.jio.franklin.ui.time.FranklinTimeZonePicker
+import com.jio.franklin.ui.time.TimeZones
+import com.jio.franklin.ui.time.rememberTimeZonePickerState
 import kotlinx.coroutines.delay
 
 /** Order follows Google TV setup: remote, welcome/language, network, account, privacy, done. */
@@ -85,6 +107,10 @@ data class SetupWizardUiState(
     val step: SetupStep = SetupStep.RemotePairing,
     val currentLanguage: LanguageChoice? = null,
     val languages: List<LanguageChoice> = emptyList(),
+    /** English (India): the box is sold in India, so it is offered first ("Recommended"). */
+    val recommendedLanguage: LanguageChoice? = null,
+    /** True once a language/region was chosen in this run (focus then returns to it). */
+    val languagePicked: Boolean = false,
     /** Set while the region list of one language is shown (TvSettings CountryPickerFragment). */
     val regionsFor: LanguageChoice? = null,
     val regions: List<LanguageChoice> = emptyList(),
@@ -94,6 +120,31 @@ data class SetupWizardUiState(
     val signedInAccount: String? = null,
     val googleSignInBusy: Boolean = false,
 )
+
+/**
+ * One screen of the wizard, sub-pages included (a language's region list, the time zone list).
+ * The page carries the data it shows, so a page that is sliding OUT keeps drawing what it showed
+ * instead of re-reading live state: picking a region used to flip the outgoing page back to the
+ * language list for the length of the transition, which read as the region step repeating.
+ */
+private data class SetupPage(
+    val step: SetupStep,
+    val regionParent: LanguageChoice? = null,
+    val regions: List<LanguageChoice> = emptyList(),
+    val pickingZone: Boolean = false,
+) {
+    /** Order in the flow; a page with a larger value is "forward". */
+    val depth: Int get() = step.ordinal * 2 + if (regionParent != null || pickingZone) 1 else 0
+}
+
+/** How far a page travels as it steps in (the outgoing one drifts half of it). */
+private val PageStepDistance = 48.dp
+
+/** Waits a frame (so a page that just entered is laid out), then focuses [requester]. */
+private suspend fun focusAfterLayout(requester: FocusRequester) {
+    withFrameNanos { }
+    runCatching { requester.requestFocus() }
+}
 
 @Composable
 fun SetupWizardScreen(
@@ -116,6 +167,7 @@ fun SetupWizardScreen(
     onToggleAutoTime: (Boolean) -> Unit,
     onFinishSetup: () -> Unit,
 ) {
+    val colors = FranklinTheme.colors
     // Steps shown with a number; Google sign-in only exists when GMS is installed.
     val flow = listOfNotNull(
         SetupStep.Language,
@@ -129,90 +181,168 @@ fun SetupWizardScreen(
     val step = wizardState.step
     val stepNumber = flow.indexOf(step) + 1
 
-    // Back goes to the previous step, as in Google TV setup.
+    // The time zone list is a sub-page of Location & time; leaving the step closes it.
+    var pickingZone by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(step) { if (step != SetupStep.Privacy) pickingZone = false }
+
+    val page = SetupPage(
+        step = step,
+        regionParent = wizardState.regionsFor.takeIf { step == SetupStep.Language },
+        regions = if (step == SetupStep.Language && wizardState.regionsFor != null) wizardState.regions else emptyList(),
+        pickingZone = pickingZone && step == SetupStep.Privacy,
+    )
+
+    // Back goes to the previous page, as in Google TV setup. (The time zone picker registers its
+    // own handlers for clearing a search or leaving a country; they run first.)
     BackHandler(enabled = step != SetupStep.RemotePairing) {
-        if (step == SetupStep.Language && wizardState.regionsFor != null) onCloseRegions()
-        else onGoToStep(previous(step))
+        when {
+            page.pickingZone -> pickingZone = false
+            page.regionParent != null -> onCloseRegions()
+            else -> onGoToStep(previous(step))
+        }
     }
 
-    AnimatedContent(
-        targetState = step,
-        transitionSpec = {
-            FranklinMotion.stepTransition(forward = targetState.ordinal >= initialState.ordinal)
-        },
-        label = "setupWizardStep",
-    ) { current ->
-        when (current) {
-            SetupStep.RemotePairing -> RemotePairingScreen(
-                state = btState,
-                isFirstBoot = true,
-                onPairDevice = onPairRemote,
-                onCancelPairing = onCancelRemotePair,
-                onRescan = onRescanRemote,
-                onConfirmPairing = onConfirmRemotePair,
-                onContinueOrSkip = { onGoToStep(SetupStep.Language) },
-            )
+    val transition = updateTransition(targetState = page, label = "setupPage")
+    val stepPx = with(LocalDensity.current) { PageStepDistance.roundToPx() }
 
-            SetupStep.Language -> LanguageStep(
-                stepNumber = stepNumber,
-                total = flow.size,
-                state = wizardState,
-                onSelect = onSelectLanguage,
-            )
+    // One opaque surface behind every page: the cross-fade between two pages never shows the
+    // window (black) through. While a page is moving, D-pad keys wait so focus never lands on the
+    // page that is leaving; Back still goes through.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.surface)
+            .onPreviewKeyEvent { transition.isRunning && it.key != Key.Back },
+    ) {
+        transition.AnimatedContent(
+            transitionSpec = {
+                FranklinMotion.pageStep(forward = targetState.depth >= initialState.depth, distancePx = stepPx) using null
+            },
+            contentKey = { it },
+        ) { shown ->
+            FranklinStaggerHost {
+                when (shown.step) {
+                    SetupStep.RemotePairing -> RemotePairingScreen(
+                        state = btState,
+                        isFirstBoot = true,
+                        onPairDevice = onPairRemote,
+                        onCancelPairing = onCancelRemotePair,
+                        onRescan = onRescanRemote,
+                        onConfirmPairing = onConfirmRemotePair,
+                        onContinueOrSkip = { onGoToStep(SetupStep.Language) },
+                    )
 
-            SetupStep.Wifi -> WifiStep(
-                stepNumber = stepNumber,
-                total = flow.size,
-                wifi = wifiState,
-                onVisible = onWifiVisible,
-                onScan = onScanWifi,
-                onConnect = onConnectWifi,
-                onClearFailure = onClearWifiFailure,
-                onContinue = { onGoToStep(next(SetupStep.Wifi)) },
-            )
+                    SetupStep.Language -> LanguageStep(
+                        page = shown,
+                        state = wizardState,
+                        onSelect = onSelectLanguage,
+                    )
 
-            SetupStep.GoogleSignIn -> GoogleStep(
-                stepNumber = stepNumber,
-                total = flow.size,
-                state = wizardState,
-                online = wifiState.internetValidated,
-                onSignIn = onLaunchGoogleSignIn,
-                onContinue = { onGoToStep(next(SetupStep.GoogleSignIn)) },
-            )
+                    SetupStep.Wifi -> WifiStep(
+                        wifi = wifiState,
+                        onVisible = onWifiVisible,
+                        onScan = onScanWifi,
+                        onConnect = onConnectWifi,
+                        onClearFailure = onClearWifiFailure,
+                        onContinue = { onGoToStep(next(SetupStep.Wifi)) },
+                    )
 
-            SetupStep.Privacy -> PrivacyStep(
-                stepNumber = stepNumber,
-                total = flow.size,
-                state = wizardState,
-                onToggleLocation = onToggleLocation,
-                onToggleAutoTime = onToggleAutoTime,
-                onBack = { onGoToStep(previous(SetupStep.Privacy)) },
-                onContinue = { onGoToStep(SetupStep.Ready) },
-            )
+                    SetupStep.GoogleSignIn -> GoogleStep(
+                        state = wizardState,
+                        online = wifiState.internetValidated,
+                        onSignIn = onLaunchGoogleSignIn,
+                        onContinue = { onGoToStep(next(SetupStep.GoogleSignIn)) },
+                    )
 
-            SetupStep.Ready -> ReadyStep(
-                stepNumber = stepNumber,
-                total = flow.size,
-                state = wizardState,
-                wifi = wifiState,
-                remotePaired = btState.activeDeviceName != null || btState.pairedDevices.isNotEmpty(),
-                onFinish = onFinishSetup,
-            )
+                    SetupStep.Privacy -> if (shown.pickingZone) {
+                        TimeZoneStep(
+                            country = wizardState.currentLanguage?.locale?.country.orEmpty(),
+                            onPicked = { pickingZone = false },
+                        )
+                    } else {
+                        PrivacyStep(
+                            state = wizardState,
+                            onToggleLocation = onToggleLocation,
+                            onToggleAutoTime = onToggleAutoTime,
+                            onPickZone = { pickingZone = true },
+                            onBack = { onGoToStep(previous(SetupStep.Privacy)) },
+                            onContinue = { onGoToStep(SetupStep.Ready) },
+                        )
+                    }
+
+                    SetupStep.Ready -> ReadyStep(
+                        state = wizardState,
+                        wifi = wifiState,
+                        remotePaired = btState.activeDeviceName != null || btState.pairedDevices.isNotEmpty(),
+                        onFinish = onFinishSetup,
+                    )
+                }
+            }
         }
+
+        // The progress header stays put across the numbered steps (it is not part of the moving
+        // page); only its fill advances.
+        AnimatedVisibility(
+            visible = stepNumber > 0,
+            enter = fadeIn(FranklinMotion.quick()),
+            exit = fadeOut(FranklinMotion.instant()),
+            modifier = Modifier.padding(start = SetupScreenMarginHorizontal, top = SetupScreenMarginVertical),
+        ) {
+            StepProgress(step = stepNumber.coerceAtLeast(1), total = flow.size)
+        }
+    }
+}
+
+/** "STEP n OF m" over a segmented bar; the fill moves on the standard curve, read in draw only. */
+@Composable
+private fun StepProgress(step: Int, total: Int) {
+    val colors = FranklinTheme.colors
+    val fill by animateFloatAsState(
+        targetValue = step.toFloat(),
+        animationSpec = FranklinMotion.base(),
+        label = "setupProgress",
+    )
+    Column(
+        modifier = Modifier
+            .width(SetupProgressWidth)
+            .height(SetupProgressHeight),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "STEP $step OF $total",
+            style = FranklinTheme.typography.monoTag,
+            color = colors.onSurfaceMuted,
+        )
+        val track = colors.surfaceContainerHigh
+        val active = colors.primary
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .drawBehind {
+                    val gap = 4.dp.toPx()
+                    val segW = (size.width - gap * (total - 1)) / total
+                    val r = CornerRadius(size.height / 2f)
+                    val f = fill
+                    for (i in 0 until total) {
+                        val x = i * (segW + gap)
+                        drawRoundRect(track, Offset(x, 0f), Size(segW, size.height), r)
+                        val part = (f - i).coerceIn(0f, 1f)
+                        if (part > 0f) drawRoundRect(active, Offset(x, 0f), Size(segW * part, size.height), r)
+                    }
+                },
+        )
     }
 }
 
 @Composable
 private fun LanguageStep(
-    stepNumber: Int,
-    total: Int,
+    page: SetupPage,
     state: SetupWizardUiState,
     onSelect: (LanguageChoice) -> Unit,
 ) {
-    val regionParent = state.regionsFor
+    val regionParent = page.regionParent
     SetupTwoPaneShell(
-        step = stepNumber,
-        total = total,
         icon = FranklinIcons.Globe,
         title = if (regionParent == null) "Welcome" else regionParent.label,
         description = if (regionParent == null) {
@@ -224,16 +354,26 @@ private fun LanguageStep(
         val current = state.currentLanguage
         val listState = rememberLazyListState()
         val focus = remember { FocusRequester() }
+        val recommendedCountry = TimeZones.RECOMMENDED_COUNTRY
 
-        // Rows: region list, or "Suggested" + "All languages" (Settings / Google TV setup sections).
+        // Rows: region list (India first as "Recommended"), or "Recommended" (English (India)) +
+        // "Suggested" + "All languages" (Settings / Google TV setup sections).
         val sections: List<Pair<String, List<LanguageChoice>>> = if (regionParent != null) {
-            listOf(regionParent.label to state.regions)
+            val india = page.regions.filter { it.locale.country == recommendedCountry }
+            listOf(
+                "Recommended" to india,
+                regionParent.label to page.regions.filterNot { it.locale.country == recommendedCountry },
+            )
         } else {
+            val recommended = state.recommendedLanguage?.takeIf { it.tag != current?.tag }
+            // LocaleStore suggests script variants of the same locale (ur-IN / ur-Arab-IN, ...)
+            // that read identically; one row each.
             val suggested = buildList {
                 current?.let { add(it) }
-                state.languages.filter { it.suggested && it.tag != current?.tag }.forEach { add(it) }
-            }
+                state.languages.filter { it.suggested && it.tag != current?.tag && it.tag != recommended?.tag }.forEach { add(it) }
+            }.distinctBy { it.label to it.subtitle }
             listOf(
+                "Recommended" to listOfNotNull(recommended),
                 "Suggested" to suggested,
                 "All languages" to state.languages.filterNot { it.suggested },
             )
@@ -248,10 +388,14 @@ private fun LanguageStep(
             }
         }
 
-        // Focus the current language (first row of "Suggested", or the current region).
-        val focusKey = sections.flatMap { it.second }.firstOrNull { isCurrent(it) }?.tag
-            ?: sections.firstOrNull { it.second.isNotEmpty() }?.second?.first()?.tag
-        LaunchedEffect(regionParent?.tag, state.languages.size) {
+        // Focus: until a language is chosen in this run, the recommended (India) row; after that,
+        // the current language / region. Otherwise the first row.
+        val all = sections.flatMap { it.second }
+        val recommendedRow = sections.firstOrNull { it.first == "Recommended" }?.second?.firstOrNull()
+        val focusKey = (if (!state.languagePicked) recommendedRow?.tag else null)
+            ?: all.firstOrNull { isCurrent(it) }?.tag
+            ?: all.firstOrNull()?.tag
+        LaunchedEffect(regionParent?.tag, state.languages.isEmpty()) {
             var index = 0
             run {
                 sections.forEach { (_, rows) ->
@@ -260,16 +404,16 @@ private fun LanguageStep(
                 }
             }
             runCatching { listState.scrollToItem((index - 1).coerceAtLeast(0)) }
-            delay(50)
-            runCatching { focus.requestFocus() }
+            focusAfterLayout(focus)
         }
 
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f, fill = false)
+                .setupListEdges()
                 .focusRestorer(),
-            contentPadding = PaddingValues(vertical = 8.dp),
+            contentPadding = SetupListPadding,
             verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
         ) {
             sections.forEach { (title, rows) ->
@@ -296,19 +440,50 @@ private fun LanguageStep(
                     )
                 }
             }
-            if (state.languages.isEmpty() && regionParent == null) {
+            if (state.languages.isEmpty() && regionParent == null && all.isEmpty()) {
                 item(key = "loading") {
                     FranklinSettingRow(
-                        title = current?.label ?: "Loading languages…",
+                        title = "Loading languages…",
                         position = FranklinShapes.GroupPosition.Single,
                         showChevron = false,
-                        onClick = { current?.let(onSelect) },
+                        onClick = {},
+                        modifier = Modifier.focusRequester(focus),
                     )
                 }
             }
         }
     }
 }
+
+/** The screen's side margin. */
+private val SetupScreenMarginHorizontal = 58.dp
+
+/** The persistent progress header: "STEP n OF m" (14sp line) + 8dp + 4dp bar. */
+private val SetupProgressWidth = 156.dp
+private val SetupProgressHeight = 26.dp
+
+/** The screen's top and bottom margin (outside the lists, which scroll into it). */
+private val SetupScreenMarginVertical = 48.dp
+
+/** A list's padding: it starts and ends at the screen margin, but scrolls on to the screen edge. */
+private val SetupListPadding = PaddingValues(top = SetupScreenMarginVertical, bottom = SetupScreenMarginVertical)
+
+/** Fades a list out at the top and bottom screen edges, so rows scroll away instead of being cut. */
+private fun Modifier.setupListEdges(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val h = size.height
+        if (h <= 0f) return@drawWithContent
+        val top = (32.dp.toPx() / h).coerceAtMost(0.3f)
+        val bottom = (56.dp.toPx() / h).coerceAtMost(0.3f)
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Transparent, top to Color.Black, 1f - bottom to Color.Black, 1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 private fun LazyListScope.listHeader(title: String, trailing: String? = null) {
     item(key = "header/$title") {
@@ -336,8 +511,6 @@ private fun LazyListScope.listHeader(title: String, trailing: String? = null) {
 
 @Composable
 private fun WifiStep(
-    stepNumber: Int,
-    total: Int,
     wifi: WifiUiState,
     onVisible: (Boolean) -> Unit,
     onScan: () -> Unit,
@@ -349,6 +522,7 @@ private fun WifiStep(
     var promptNet by remember { mutableStateOf<WifiOption?>(null) }
     var confirmSkip by remember { mutableStateOf(false) }
     val firstRowFocus = remember { FocusRequester() }
+    val continueFocus = remember { FocusRequester() }
     var initialFocusDone by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
@@ -368,18 +542,21 @@ private fun WifiStep(
 
     val online = wifi.internetValidated || wifi.ethernetConnected
     val hasRows = wifi.networks.isNotEmpty() || wifi.ethernetConnected
+    // Focus on arrival: the first network, or (while the scan has found nothing yet) the
+    // Continue / Skip button, so OK always does something. When networks appear later, focus moves
+    // to the first one once.
     LaunchedEffect(hasRows) {
-        if (hasRows && !initialFocusDone) {
+        if (initialFocusDone) return@LaunchedEffect
+        if (hasRows) {
             initialFocusDone = true
-            delay(50)
-            runCatching { firstRowFocus.requestFocus() }
+            focusAfterLayout(firstRowFocus)
+        } else {
+            focusAfterLayout(continueFocus)
         }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         SetupTwoPaneShell(
-            step = stepNumber,
-            total = total,
             icon = FranklinIcons.Wifi,
             title = "Connect to Wi-Fi",
             description = "Connect to the internet to sign in with Google, install apps from Play Store, and stream.",
@@ -387,8 +564,10 @@ private fun WifiStep(
             LazyColumn(
                 modifier = Modifier
                     .weight(1f, fill = false)
+                    .setupListEdges()
                     .focusRestorer(),
-                contentPadding = PaddingValues(vertical = 8.dp),
+                // Buttons follow this list: they keep the screen's bottom margin below them.
+                contentPadding = PaddingValues(top = SetupScreenMarginVertical, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
             ) {
                 listHeader("Available networks")
@@ -454,7 +633,7 @@ private fun WifiStep(
                 }
             }
 
-            FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
+            FranklinButtonGroup(modifier = Modifier.fillMaxWidth().padding(bottom = SetupScreenMarginVertical)) {
                 FranklinConnectedButton(
                     text = "Rescan",
                     leadingIcon = FranklinIcons.Refresh,
@@ -466,7 +645,9 @@ private fun WifiStep(
                     text = if (online) "Continue" else "Skip for now",
                     position = FranklinShapes.GroupPosition.Last,
                     onClick = { if (online) onContinue() else confirmSkip = true },
-                    modifier = Modifier.weight(1.2f),
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .focusRequester(continueFocus),
                 )
             }
         }
@@ -632,17 +813,20 @@ private fun WifiPasswordDialog(
 
 @Composable
 private fun GoogleStep(
-    stepNumber: Int,
-    total: Int,
     state: SetupWizardUiState,
     online: Boolean,
     onSignIn: () -> Unit,
     onContinue: () -> Unit,
 ) {
     val colors = FranklinTheme.colors
+    val primaryFocus = remember { FocusRequester() }
+    val skipFocus = remember { FocusRequester() }
+    // Focus: Sign in when it can be used, otherwise Continue / Skip.
+    val signInUsable = state.signedInAccount == null && online && !state.googleSignInBusy
+    LaunchedEffect(state.signedInAccount != null, signInUsable) {
+        focusAfterLayout(if (state.signedInAccount != null || signInUsable) primaryFocus else skipFocus)
+    }
     SetupTwoPaneShell(
-        step = stepNumber,
-        total = total,
         icon = FranklinIcons.Account,
         title = "Sign in with Google",
         description = "Sign in to get apps from Google Play, sync your subscriptions, and get recommendations.",
@@ -688,7 +872,9 @@ private fun GoogleStep(
                     text = "Continue",
                     position = FranklinShapes.GroupPosition.Single,
                     onClick = onContinue,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(primaryFocus),
                 )
             } else {
                 FranklinConnectedButton(
@@ -696,13 +882,17 @@ private fun GoogleStep(
                     position = FranklinShapes.GroupPosition.First,
                     enabled = online && !state.googleSignInBusy,
                     onClick = onSignIn,
-                    modifier = Modifier.weight(1.3f),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .focusRequester(primaryFocus),
                 )
                 FranklinConnectedButton(
                     text = "Skip",
                     position = FranklinShapes.GroupPosition.Last,
                     onClick = onContinue,
-                    modifier = Modifier.weight(0.7f),
+                    modifier = Modifier
+                        .weight(0.7f)
+                        .focusRequester(skipFocus),
                 )
             }
         }
@@ -711,37 +901,19 @@ private fun GoogleStep(
 
 @Composable
 private fun PrivacyStep(
-    stepNumber: Int,
-    total: Int,
     state: SetupWizardUiState,
     onToggleLocation: (Boolean) -> Unit,
     onToggleAutoTime: (Boolean) -> Unit,
+    onPickZone: () -> Unit,
     onBack: () -> Unit,
     onContinue: () -> Unit,
 ) {
-    val context = LocalContext.current
-    var zone by remember { mutableStateOf(TimeZones.current()) }
-    var pickingZone by remember { mutableStateOf(false) }
+    // Read when the page is composed: TimeZones.set updates this process's zone at once, so
+    // coming back from the picker shows the zone just chosen.
+    val zone = remember { TimeZones.current() }
     val zoneRow = remember { FocusRequester() }
-    if (pickingZone) {
-        BackHandler { pickingZone = false }
-        TimeZoneStep(
-            stepNumber = stepNumber,
-            total = total,
-            currentId = zone?.id,
-            country = state.currentLanguage?.locale?.country.orEmpty(),
-            onPick = { id ->
-                runCatching { TimeZones.set(context, id) }
-                zone = TimeZones.current()
-                pickingZone = false
-            },
-        )
-        return
-    }
-    LaunchedEffect(Unit) { if (zone != null) runCatching { zoneRow.requestFocus() } }
+    LaunchedEffect(Unit) { focusAfterLayout(zoneRow) }
     SetupTwoPaneShell(
-        step = stepNumber,
-        total = total,
         icon = FranklinIcons.Shield,
         title = "Location & time",
         description = "You can change these anytime in Settings.",
@@ -767,7 +939,7 @@ private fun PrivacyStep(
                 subtitle = zone?.subtitle,
                 value = zone?.title,
                 position = FranklinShapes.GroupPosition.Last,
-                onClick = { pickingZone = true },
+                onClick = onPickZone,
                 modifier = Modifier.focusRequester(zoneRow),
             )
         }
@@ -789,95 +961,49 @@ private fun PrivacyStep(
     }
 }
 
-/** Time zones, the language's country first ("Suggested"), as in the Language step. */
+/** The time zone list (shared with Settings): Recommended (India), countries A–Z, search. */
 @Composable
 private fun TimeZoneStep(
-    stepNumber: Int,
-    total: Int,
-    currentId: String?,
     country: String,
-    onPick: (String) -> Unit,
+    onPicked: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val picker = rememberTimeZonePickerState()
+    val currentId = remember { TimeZones.current()?.id }
+    // Registered after the wizard's Back: clears the search or leaves a country first.
+    BackHandler(enabled = picker.canGoBack) { picker.back() }
     SetupTwoPaneShell(
-        step = stepNumber,
-        total = total,
         icon = FranklinIcons.Globe,
         title = "Time zone",
         description = "Choose where this TV is, so the clock and TV guide show your local time.",
     ) {
-        val all by produceState(emptyList<TimeZoneChoice>()) {
-            value = withContext(Dispatchers.Default) { TimeZones.all() }
-        }
-        val suggestedIds = remember(country) { TimeZones.forCountry(country).toSet() }
-        val sections = listOf(
-            "Suggested" to all.filter { it.id in suggestedIds || it.id == currentId },
-            "All time zones" to all,
-        ).filter { it.second.isNotEmpty() }
-        val listState = rememberLazyListState()
-        val focus = remember { FocusRequester() }
-        val focusKey = "Suggested/${currentId ?: suggestedIds.firstOrNull()}".takeIf { sections.firstOrNull()?.first == "Suggested" }
-            ?: sections.firstOrNull()?.let { (t, rows) -> "$t/${(rows.firstOrNull { it.id == currentId } ?: rows.first()).id}" }
-        LaunchedEffect(all.size) {
-            if (all.isEmpty()) return@LaunchedEffect
-            if (focusKey?.startsWith("All") == true) {
-                val idx = all.indexOfFirst { "All time zones/${it.id}" == focusKey }
-                runCatching { listState.scrollToItem((idx + 1).coerceAtLeast(0)) }
-            }
-            delay(50)
-            runCatching { focus.requestFocus() }
-        }
-        LazyColumn(
-            state = listState,
+        FranklinTimeZonePicker(
+            currentId = currentId,
+            suggestedCountry = country,
+            onPick = { id ->
+                runCatching { TimeZones.set(context, id) }
+                onPicked()
+            },
+            state = picker,
             modifier = Modifier
                 .weight(1f, fill = false)
+                .setupListEdges()
                 .focusRestorer(),
-            contentPadding = PaddingValues(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
-        ) {
-            sections.forEach { (title, rows) ->
-                listHeader(title)
-                itemsIndexed(rows, key = { _, it -> "$title/${it.id}" }) { idx, tz ->
-                    FranklinSettingRow(
-                        title = tz.title,
-                        subtitle = tz.subtitle,
-                        position = FranklinShapes.groupPosition(idx, rows.size),
-                        showChevron = false,
-                        onClick = { onPick(tz.id) },
-                        modifier = if ("$title/${tz.id}" == focusKey) Modifier.focusRequester(focus) else Modifier,
-                        trailingContent = if (tz.id == currentId) {
-                            { focused ->
-                                Icon(
-                                    imageVector = FranklinIcons.CheckCircle,
-                                    contentDescription = "Current time zone",
-                                    modifier = Modifier.size(17.dp),
-                                    tint = if (focused) FranklinTheme.colors.onPrimary else FranklinTheme.colors.primary,
-                                )
-                            }
-                        } else null,
-                    )
-                }
-            }
-        }
+            contentPadding = SetupListPadding,
+        )
     }
 }
 
 @Composable
 private fun ReadyStep(
-    stepNumber: Int,
-    total: Int,
     state: SetupWizardUiState,
     wifi: WifiUiState,
     remotePaired: Boolean,
     onFinish: () -> Unit,
 ) {
     val startFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        delay(50)
-        runCatching { startFocus.requestFocus() }
-    }
+    LaunchedEffect(Unit) { focusAfterLayout(startFocus) }
     SetupTwoPaneShell(
-        step = stepNumber,
-        total = total,
         icon = FranklinIcons.CheckCircle,
         title = "You're all set",
         description = "Your TV is ready to use.",
@@ -913,10 +1039,13 @@ private fun ReadyStep(
     }
 }
 
+/**
+ * The numbered steps' layout: header on the left (space reserved for the persistent progress
+ * header drawn by [SetupWizardScreen]), content on the right. The page itself slides as one; in
+ * it, the icon, the title and the content arrive one after another (staggered entrance).
+ */
 @Composable
 private fun SetupTwoPaneShell(
-    step: Int,
-    total: Int,
     icon: ImageVector,
     title: String,
     description: String,
@@ -926,48 +1055,23 @@ private fun SetupTwoPaneShell(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.surface)
-            .padding(horizontal = 58.dp, vertical = 48.dp),
+            .padding(horizontal = SetupScreenMarginHorizontal),
         horizontalArrangement = Arrangement.spacedBy(56.dp),
     ) {
         Column(
             modifier = Modifier
                 .width(344.dp)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .padding(vertical = SetupScreenMarginVertical),
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .width(156.dp)
-                    .franklinStaggerEntrance(index = 0, key = step),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "STEP $step OF $total",
-                    style = FranklinTheme.typography.monoTag,
-                    color = colors.onSurfaceMuted,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (i in 1..total) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(if (i <= step) colors.primary else colors.surfaceContainerHigh),
-                        )
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.height(SetupProgressHeight))
 
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Box(
                     modifier = Modifier
+                        .franklinEnter()
                         .size(48.dp)
-                        .franklinStaggerEntrance(index = 1, key = step)
                         .clip(RoundedCornerShape(16.dp))
                         .background(colors.surfaceContainer),
                     contentAlignment = Alignment.Center,
@@ -980,7 +1084,7 @@ private fun SetupTwoPaneShell(
                     )
                 }
                 Column(
-                    modifier = Modifier.franklinStaggerEntrance(index = 2, key = step),
+                    modifier = Modifier.franklinEnter(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
@@ -997,13 +1101,23 @@ private fun SetupTwoPaneShell(
             }
         }
 
+        // No vertical margin here: lists run to the screen edge and fade out there (setupListEdges,
+        // SetupListPadding) instead of stopping short with their last row cut by the margin.
+        // The right side arrives as one block (its rows don't stagger on their own).
         Column(
             modifier = Modifier
+                .franklinEnter()
                 .weight(1f)
-                .fillMaxHeight()
-                .franklinStaggerEntrance(index = 2, key = step),
+                .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
-            content = rightContent,
-        )
+        ) {
+            FranklinNoStagger {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+                    content = rightContent,
+                )
+            }
+        }
     }
 }

@@ -11,7 +11,7 @@ import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import com.jio.franklin.ui.components.setFranklinContent
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
@@ -121,15 +121,17 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         bluetoothController = FranklinBluetoothController(context = this)
+        observeDisplayChanges(this) { refreshDisplayAsync() }
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
             bluetoothController.start(autoScan = false)
         }
 
-        setContent {
+        setFranklinContent {
             FranklinTvTheme {
                 val state by uiState.collectAsStateWithLifecycle()
                 val bluetooth by bluetoothController.state.collectAsStateWithLifecycle()
                 QuickSettingsSheet(state = state, bluetooth = bluetooth, actions = this)
+                DisplayModeConfirmDialog(this@QuickSettingsActivity) { refreshDisplayAsync() }
             }
         }
     }
@@ -308,9 +310,9 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
     }
 
     override fun selectDisplayMode(modeId: Int) {
-        val option = uiState.value.display.supportedModes.firstOrNull { it.modeId == modeId } ?: return
+        val option = uiState.value.display.let { it.supportedModes + it.moreModes }.firstOrNull { it.modeId == modeId } ?: return
         uiState.update { it.copy(display = it.display.copy(currentModeId = modeId, currentModeLabel = option.label)) }
-        SystemTelemetry.applyDisplayMode(this, modeId)
+        DisplayModeGuard.apply(this, modeId) { refreshDisplayAsync() }
         refreshDisplayAsync()
     }
 

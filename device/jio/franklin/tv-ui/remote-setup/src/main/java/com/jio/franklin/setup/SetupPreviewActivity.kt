@@ -1,7 +1,7 @@
 package com.jio.franklin.setup
 
 /**
- * Debug-only preview of the wizard on a provisioned device:
+ * Preview of the wizard on a provisioned device (not exported; start it as root):
  *   am start -n com.jio.franklin.setup/.SetupPreviewActivity --es step Wifi [--ez sample_states true]
  * `sample_states` appends fake rows showing every inline Wi-Fi status, so they can be checked on
  * screen without touching the real network.

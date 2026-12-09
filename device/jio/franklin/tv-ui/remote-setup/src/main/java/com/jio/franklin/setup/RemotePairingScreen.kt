@@ -17,7 +17,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
+import com.jio.franklin.ui.components.tvPointerClick
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +58,11 @@ internal fun neutralRemoteName(name: String?): String {
 
 private val BRANDED_REMOTE = Regex("\\bjio\\b", RegexOption.IGNORE_CASE)
 
+/** How long "Remote connected" shows before the wizard moves on by itself. */
+private const val CONNECTED_CONFIRM_MS = 1200L
+
+private val AccessoryRowShape = RoundedCornerShape(16.dp)
+
 /**
  * Exact Jetpack Compose for TV implementation of Paper `02 · Remote Pairing`
  * (`01 Searching`, `02 Pairing`, `03 Connected`).
@@ -71,14 +80,30 @@ fun RemotePairingScreen(
     val colors = FranklinTheme.colors
     val primaryActionFocus = remember { FocusRequester() }
 
-    LaunchedEffect(state.phase) {
-        if (state.phase == PairingPhase.Connected) {
-            runCatching { primaryActionFocus.requestFocus() }
-            delay(1800L)
-            onContinueOrSkip()
-        } else if (state.phase == PairingPhase.Scanning || state.phase == PairingPhase.Error) {
-            runCatching { primaryActionFocus.requestFocus() }
-        }
+    // Once a remote has connected, this screen stays on "Remote connected": later Bluetooth
+    // updates (a stale scan restart, the bond broadcast arriving after the HID link) used to flip
+    // the phase back for a moment, which restarted, or cancelled, the auto-advance below and left
+    // the wizard sitting on a "connected" screen.
+    // A plain latch, not state: setting it is idempotent and needs no extra recomposition.
+    val latch = remember { BooleanArray(1) }
+    if (state.phase == PairingPhase.Connected) latch[0] = true
+    val connected = latch[0]
+    val phase = if (connected) PairingPhase.Connected else state.phase
+    val currentOnContinue by rememberUpdatedState(onContinueOrSkip)
+
+    // Every phase has exactly one primary action (Skip, Cancel, Scan again or Continue), so it
+    // always holds focus: a remote's OK works even before scanning starts (Idle, enabling BT).
+    // Waits one frame so the phase's new button is laid out before it is focused.
+    LaunchedEffect(phase) {
+        withFrameNanos { }
+        runCatching { primaryActionFocus.requestFocus() }
+    }
+
+    // Connected: confirm briefly with Continue focused, then move on by itself (OK moves on now).
+    LaunchedEffect(connected) {
+        if (!connected) return@LaunchedEffect
+        delay(CONNECTED_CONFIRM_MS)
+        currentOnContinue()
     }
 
     Box(
@@ -99,7 +124,7 @@ fun RemotePairingScreen(
                     .fillMaxHeight(),
                 contentAlignment = Alignment.Center,
             ) {
-                FranklinRemoteIllustration(phase = state.phase)
+                FranklinRemoteIllustration(phase = phase)
             }
 
             Spacer(modifier = Modifier.width(36.dp))
@@ -111,7 +136,7 @@ fun RemotePairingScreen(
             ) {
                 // Heading + subtitle
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val heading = when (state.phase) {
+                    val heading = when (phase) {
                         PairingPhase.Pairing, PairingPhase.Connecting -> "Pairing your remote"
                         PairingPhase.Connected -> "Remote connected"
                         else -> "Pair your remote"
@@ -121,7 +146,7 @@ fun RemotePairingScreen(
                         style = FranklinTheme.typography.displayTitle,
                         color = colors.onSurface,
                     )
-                    when (state.phase) {
+                    when (phase) {
                         PairingPhase.Pairing, PairingPhase.Connecting -> {
                             Text(
                                 text = "Keep your remote nearby while it connects.",
@@ -190,14 +215,14 @@ fun RemotePairingScreen(
                 // Accessories status / picker card
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (state.phase == PairingPhase.Connected) "Paired Accessories" else "Nearby Accessories",
+                        text = if (phase == PairingPhase.Connected) "Paired Accessories" else "Nearby Accessories",
                         style = FranklinTheme.typography.sectionTitle,
                         color = colors.onSurface,
                     )
 
-                    when (state.phase) {
+                    when (phase) {
                         PairingPhase.Pairing, PairingPhase.Connecting -> {
-                            val label = if (state.phase == PairingPhase.Connecting) "Connecting..." else "Pairing..."
+                            val label = if (phase == PairingPhase.Connecting) "Connecting..." else "Pairing..."
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -288,7 +313,7 @@ fun RemotePairingScreen(
                                         tint = colors.secondary,
                                     )
                                     Text(
-                                        text = if (state.phase == PairingPhase.EnablingBluetooth) {
+                                        text = if (phase == PairingPhase.EnablingBluetooth) {
                                             "Enabling Bluetooth..."
                                         } else {
                                             "Searching for remotes..."
@@ -304,8 +329,9 @@ fun RemotePairingScreen(
                                             onClick = { onPairDevice(accessory) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(54.dp),
-                                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(16.dp)),
+                                                .height(54.dp)
+                                                .tvPointerClick(shape = AccessoryRowShape) { onPairDevice(accessory) },
+                                            shape = ClickableSurfaceDefaults.shape(AccessoryRowShape),
                                             colors = ClickableSurfaceDefaults.colors(
                                                 containerColor = colors.surfaceContainerLow,
                                                 contentColor = colors.onSurface,
@@ -352,7 +378,7 @@ fun RemotePairingScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    when (state.phase) {
+                    when (phase) {
                         PairingPhase.Pairing, PairingPhase.Connecting -> {
                             FranklinPillButton(
                                 text = "Cancel",

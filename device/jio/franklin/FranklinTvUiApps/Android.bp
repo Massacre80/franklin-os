@@ -40,6 +40,7 @@ android_app_import {
         "androidx.window.extensions",
         "androidx.window.sidecar",
     ],
+    required: ["default-permissions-franklin-voice.xml"],
 }
 
 android_app_import {
@@ -57,6 +58,7 @@ android_app_import {
         "androidx.window.extensions",
         "androidx.window.sidecar",
     ],
+    required: ["default-permissions-franklin-voice.xml"],
 }
 
 android_app_import {
@@ -66,6 +68,9 @@ android_app_import {
         "TvSampleLeanbackLauncher",
         "Launcher3",
         "Launcher3QuickStep",
+        // Its "Art and clock" dream (config_dreamsDefaultComponent) replaces both other dreams.
+        "Backdrop",
+        "BasicDreams",
     ],
     certificate: "platform",
     privileged: true,
@@ -102,6 +107,13 @@ prebuilt_etc {
 prebuilt_etc {
     name: "default-permissions-franklin-settings.xml",
     src: "default-permissions-franklin-settings.xml",
+    sub_dir: "default-permissions",
+    system_ext_specific: true,
+}
+
+prebuilt_etc {
+    name: "default-permissions-franklin-voice.xml",
+    src: "default-permissions-franklin-voice.xml",
     sub_dir: "default-permissions",
     system_ext_specific: true,
 }

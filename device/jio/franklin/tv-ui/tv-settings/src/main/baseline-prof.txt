@@ -1,0 +1,4 @@
+# Franklin TV Settings: every method of the app is hot at startup or on the first pane/sheet
+# (Compose UI code), so AOT-compile all of it (speed-profile via the ROM's dex_preopt profile).
+HSPLcom/jio/franklin/settings/**->**(**)**
+Lcom/jio/franklin/settings/**;

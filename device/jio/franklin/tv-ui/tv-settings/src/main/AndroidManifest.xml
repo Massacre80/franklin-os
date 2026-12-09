@@ -20,6 +20,7 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.MODIFY_HDR_CONVERSION_MODE" />
     <uses-permission android:name="android.permission.SET_TIME_ZONE" />
     <uses-permission android:name="android.permission.MANAGE_APP_OPS_MODES" />
     <uses-permission android:name="android.permission.GET_APP_OPS_STATS" />
@@ -66,7 +67,7 @@
         <!-- Main M3E Two-Panel TV Settings -->
         <activity
             android:name=".TvSettingsActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode"
             android:exported="true"
             android:launchMode="singleTop"
             android:screenOrientation="landscape"
@@ -134,7 +135,7 @@
         <!-- M3E Quick Settings Side Sheet (true translucent overlay over ANY app) -->
         <activity
             android:name=".QuickSettingsActivity"
-            android:configChanges="fontScale|keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
+            android:configChanges="fontScale|keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="Quick Settings"

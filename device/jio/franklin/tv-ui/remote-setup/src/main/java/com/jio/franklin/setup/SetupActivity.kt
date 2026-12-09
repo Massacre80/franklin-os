@@ -1,5 +1,6 @@
 package com.jio.franklin.setup
 
+import com.jio.franklin.ui.time.TimeZones
 import android.Manifest
 import android.accounts.AccountManager
 import android.content.ComponentName
@@ -12,7 +13,7 @@ import android.os.UserHandle
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import com.jio.franklin.ui.components.setFranklinContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
  * First-boot setup wizard. Replaces SetupWraith's UI; Google sign-in still goes through GMS via
@@ -73,7 +75,7 @@ open class SetupActivity : ComponentActivity() {
         detectGappsAndAccounts()
         loadLanguages()
 
-        setContent {
+        setFranklinContent {
             FranklinTvTheme {
                 val wiz by wizardState.collectAsStateWithLifecycle()
                 val wifi by wifiController.state.collectAsStateWithLifecycle()
@@ -142,8 +144,11 @@ open class SetupActivity : ComponentActivity() {
 
     private fun loadLanguages() {
         lifecycleScope.launch {
-            val list = withContext(Dispatchers.Default) { SetupLocales.languages(applicationContext) }
-            wizardState.update { it.copy(languages = list) }
+            val (list, recommended) = withContext(Dispatchers.Default) {
+                SetupLocales.languages(applicationContext) to
+                    SetupLocales.choiceFor(Locale.forLanguageTag(RECOMMENDED_LOCALE))
+            }
+            wizardState.update { it.copy(languages = list, recommendedLanguage = recommended) }
         }
     }
 
@@ -168,21 +173,26 @@ open class SetupActivity : ComponentActivity() {
     }
 
     private fun applyLanguage(choice: LanguageChoice) {
-        SetupLocales.apply(this, choice.locale)
-        // A region with a single time zone (India: Asia/Kolkata) sets it straight away; nothing can
-        // detect it on this box. Regions with several zones are chosen on the Location & time step.
-        TimeZones.forCountry(choice.locale.country).singleOrNull()?.let { id ->
-            runCatching { TimeZones.set(this, id) }.onFailure { Log.w(TAG, "setTimeZone failed", it) }
-        }
+        // The wizard moves on at once; the system-wide locale change (a binder call that makes
+        // every process reconfigure) runs off the main thread so it cannot stall the transition.
         wizardState.update {
             it.copy(
                 // Region rows carry only the country name; keep the full native name.
                 currentLanguage = SetupLocales.choiceFor(choice.locale),
+                languagePicked = true,
                 regionsFor = null,
                 regions = emptyList(),
                 step = SetupStep.Wifi,
             )
         }
+        // A region with a single time zone (India: Asia/Kolkata) sets it straight away; nothing can
+        // detect it on this box. Regions with several zones are chosen on the Location & time step.
+        // TimeZones.set also updates this process's zone at once, so later steps show it.
+        TimeZones.forCountry(choice.locale.country).singleOrNull()?.let { id ->
+            runCatching { TimeZones.set(this, id) }.onFailure { Log.w(TAG, "setTimeZone failed", it) }
+        }
+        val locale = choice.locale
+        lifecycleScope.launch(Dispatchers.IO) { SetupLocales.apply(applicationContext, locale) }
     }
 
     /** LocationManager.setLocationEnabledForUser (@SystemApi), as TvSettings LocationFragment does. */
@@ -277,6 +287,8 @@ open class SetupActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "FranklinSetup"
+        /** The box is sold in India: English (India) is offered first. */
+        private const val RECOMMENDED_LOCALE = "en-IN"
         // Settings.Secure.USER_SETUP_COMPLETE / TV_USER_SETUP_COMPLETE are hidden constants.
         private const val USER_SETUP_COMPLETE = "user_setup_complete"
         private const val TV_USER_SETUP_COMPLETE = "tv_user_setup_complete"

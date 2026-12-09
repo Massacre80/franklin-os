@@ -1,5 +1,6 @@
 package com.jio.franklin.settings
 
+import kotlin.math.abs
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
@@ -13,6 +14,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.hardware.display.HdrConversionMode
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbManager
 import android.location.LocationManager
@@ -31,6 +33,7 @@ import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.provider.Settings
 import android.system.Os
+import android.util.Log
 import android.view.Display
 import android.view.InputDevice
 import android.view.accessibility.AccessibilityManager
@@ -140,12 +143,16 @@ data class StorageSnapshot(
 data class DisplayModeOption(
     val modeId: Int,
     val label: String,
+    val subtitle: String? = null,
 )
 
 data class DisplaySnapshot(
     val currentModeId: Int = 0,
     val currentModeLabel: String = "—",
+    /** Short list: "Best available", then one row per common resolution at its ~60 Hz rate. */
     val supportedModes: List<DisplayModeOption> = emptyList(),
+    /** Every other mode the display offers (other refresh rates, monitor timings). */
+    val moreModes: List<DisplayModeOption> = emptyList(),
     val hdrSupported: String = "SDR",
     val hdrConversionMode: Int = DisplaySoundChoices.hdrConversion.defaultValue,
     val matchFrameRateMode: Int = DisplaySoundChoices.matchFrameRate.defaultValue,
@@ -780,26 +787,41 @@ object SystemTelemetry {
 
     fun readDisplay(context: Context, display: Display?): DisplaySnapshot {
         val activeMode = display?.mode
-        // Highest resolution first, then highest refresh rate.
+        // Largest picture first, then highest refresh rate; one row per label (59.94 Hz stays
+        // separate from 60 Hz, which film/NTSC content needs).
         val supported = display?.supportedModes.orEmpty()
             .sortedWith(
-                compareByDescending<Display.Mode> { it.physicalHeight }
+                compareByDescending<Display.Mode> { it.physicalWidth * it.physicalHeight }
                     .thenByDescending { it.refreshRate },
             )
-            .map { m ->
-                val res = when {
-                    m.physicalHeight >= 2160 -> "4K"
-                    m.physicalHeight >= 1080 -> "1080p"
-                    m.physicalHeight >= 720 -> "720p"
-                    else -> "${m.physicalWidth}×${m.physicalHeight}"
-                }
-                DisplayModeOption(m.modeId, "$res ${refreshRateLabel(m.refreshRate)}")
-            }
+            .map { m -> DisplayModeOption(m.modeId, modeLabel(m)) }
             .distinctBy { it.label }
 
-        val activeLabel = supported.firstOrNull { it.modeId == activeMode?.modeId }?.label
-            ?: activeMode?.let { "${it.physicalWidth}×${it.physicalHeight} ${refreshRateLabel(it.refreshRate)}" }
-            ?: "—"
+        val activeLabel = activeMode?.let(::modeLabel) ?: "—"
+        // "Best available" heads the list: no saved preference, so the framework picks the
+        // display's best mode on every connect (see bestMode). Ticked while no mode is pinned.
+        val best = bestMode(display?.supportedModes.orEmpty().toList())
+        val auto = readGlobalDisplayMode(context) == null
+        val autoRow = best?.let { DisplayModeOption(AUTO_MODE_ID, "Best available · ${modeLabel(it)}", "Recommended") }
+        // If the active mode's row was folded into a duplicate label, tick that row.
+        val activeOptionId = if (auto && autoRow != null) AUTO_MODE_ID
+            else supported.firstOrNull { it.label == activeLabel }?.modeId ?: activeMode?.modeId ?: 0
+        // Short list: one row per common resolution, at the rate closest to 60 Hz (60 before
+        // 59.94). Other rates (50/30/24 Hz) are for video, which "Match frame rate" switches to by
+        // itself; they and monitor-only timings go under "Show all modes". A pinned mode that is
+        // not in the short list joins it so its tick stays visible.
+        val common = display?.supportedModes.orEmpty()
+            .filter { (it.physicalWidth to it.physicalHeight) in COMMON_RESOLUTIONS && it.refreshRate >= 49.5f }
+            .groupBy { it.physicalWidth to it.physicalHeight }
+            .values.map { group ->
+                group.minWithOrNull(compareBy<Display.Mode> { abs(it.refreshRate - 60f) }.thenByDescending { it.refreshRate })!!
+            }
+            .sortedByDescending { it.physicalWidth * it.physicalHeight }
+            .map { m -> DisplayModeOption(m.modeId, modeLabel(m)) }
+        val pinned = supported.firstOrNull { it.modeId == activeOptionId && it.label !in common.map(DisplayModeOption::label) }
+        val shortList = common + listOfNotNull(pinned)
+        val shortLabels = shortList.map { it.label }.toSet()
+        val more = supported.filter { it.label !in shortLabels }
 
         val hdrTypes = runCatching { display?.mode?.supportedHdrTypes?.toList().orEmpty() }.getOrDefault(emptyList())
         val hdrLabel = if (hdrTypes.isEmpty()) "SDR" else buildList {
@@ -823,10 +845,7 @@ object SystemTelemetry {
         val sounds = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.SOUND_EFFECTS_ENABLED, 0) == 1
         }.getOrDefault(false)
-        val hdrDefault = DisplaySoundChoices.hdrConversion.defaultValue
-        val hdrConv = runCatching {
-            Settings.Global.getInt(context.contentResolver, "hdr_conversion_mode", hdrDefault)
-        }.getOrDefault(hdrDefault)
+        val hdrConv = readHdrChoice(context)
         val fpsDefault = DisplaySoundChoices.matchFrameRate.defaultValue
         val matchFps = runCatching {
             Settings.Secure.getInt(context.contentResolver, "match_content_frame_rate", fpsDefault)
@@ -853,9 +872,10 @@ object SystemTelemetry {
         }.getOrDefault(emptyList())
 
         return DisplaySnapshot(
-            currentModeId = activeMode?.modeId ?: 0,
+            currentModeId = activeOptionId,
             currentModeLabel = activeLabel,
-            supportedModes = supported,
+            supportedModes = listOfNotNull(autoRow) + shortList,
+            moreModes = more,
             hdrSupported = hdrLabel,
             hdrConversionMode = hdrConv,
             matchFrameRateMode = matchFps,
@@ -869,6 +889,23 @@ object SystemTelemetry {
     }
 
     /** "60Hz", "59.94Hz", "23.98Hz": whole rates without decimals, fractional (NTSC) rates with two. */
+    /** "4K 30Hz", "1440p 60Hz", "1080p 50Hz", "1680×1050 60Hz": exact sizes, never rounded down. */
+    fun modeLabel(m: Display.Mode): String {
+        val w = m.physicalWidth
+        val h = m.physicalHeight
+        val res = when {
+            w == 3840 && h == 2160 -> "4K"
+            w == 4096 && h == 2160 -> "4K DCI"
+            w == 2560 && h == 1440 -> "1440p"
+            w == 1920 && h == 1080 -> "1080p"
+            w == 1280 && h == 720 -> "720p"
+            w == 720 && h == 576 -> "576p"
+            w == 720 && h == 480 -> "480p"
+            else -> "$w×$h"
+        }
+        return "$res ${refreshRateLabel(m.refreshRate)}"
+    }
+
     private fun refreshRateLabel(hz: Float): String {
         val whole = Math.round(hz)
         return if (kotlin.math.abs(hz - whole) < 0.01f) "${whole}Hz" else String.format(Locale.US, "%.2fHz", hz)
@@ -885,6 +922,36 @@ object SystemTelemetry {
         activity.window.attributes = lp
     }
 
+    /** Row id for "Best available": clears the pinned mode instead of setting one. */
+    const val AUTO_MODE_ID = -1
+    private val COMMON_RESOLUTIONS = setOf(3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720)
+
+    /**
+     * The mode a display is driven at when no mode is pinned. Keep in sync with
+     * LocalDisplayAdapter.findBestModeRecordLocked (frameworks/base patch): largest picture at
+     * >= 50 Hz, then the rate closest to 60 Hz (60 before 59.94 before 50). 4K30 on a monitor
+     * whose native 1440p runs at 60 Hz therefore loses to 1440p60.
+     */
+    fun bestMode(modes: List<Display.Mode>): Display.Mode? = modes
+        .filter { it.refreshRate >= 49.5f }
+        .maxWithOrNull(
+            compareBy<Display.Mode> { it.physicalWidth.toLong() * it.physicalHeight }
+                .thenByDescending { abs(it.refreshRate - 60f) },
+        )
+
+    /** The pinned (user-preferred) mode, or null when the display follows [bestMode]. */
+    fun readGlobalDisplayMode(context: Context): Display.Mode? = runCatching {
+        val dm = context.getSystemService(DisplayManager::class.java)
+        DisplayManager::class.java.getMethod("getGlobalUserPreferredDisplayMode").invoke(dm) as Display.Mode?
+    }.getOrNull()
+
+    /** Unpins the mode; the framework then switches to the best mode of the connected display. */
+    fun clearGlobalDisplayMode(context: Context): Boolean = runCatching {
+        val dm = context.getSystemService(DisplayManager::class.java)
+        DisplayManager::class.java.getMethod("clearGlobalUserPreferredDisplayMode").invoke(dm)
+        true
+    }.getOrDefault(false)
+
     fun setGlobalDisplayMode(context: Context, display: Display?, modeId: Int): Boolean {
         val dm = context.getSystemService(DisplayManager::class.java) ?: return false
         val targetMode = display?.supportedModes?.firstOrNull { it.modeId == modeId } ?: return false
@@ -896,11 +963,42 @@ object SystemTelemetry {
         }.getOrDefault(false)
     }
 
-    fun setHdrConversionMode(context: Context, mode: Int) {
-        runCatching {
-            Settings.Global.putInt(context.contentResolver, "hdr_conversion_mode", mode)
-        }
+    const val HDR_MATCH_CONTENT = HdrConversionMode.HDR_CONVERSION_PASSTHROUGH
+    const val HDR_SYSTEM = HdrConversionMode.HDR_CONVERSION_SYSTEM
+    const val HDR_FORCE_SDR = HdrConversionMode.HDR_CONVERSION_FORCE
+    const val HDR_FORCE_HDR10 = HdrConversionMode.HDR_CONVERSION_FORCE * 10 + Display.HdrCapabilities.HDR_TYPE_HDR10
+
+    /** One settings value per (conversion mode, forced output type); forcing INVALID means SDR. */
+    fun hdrChoiceValue(mode: HdrConversionMode): Int = when (mode.conversionMode) {
+        HdrConversionMode.HDR_CONVERSION_FORCE ->
+            if (mode.preferredHdrOutputType == Display.HdrCapabilities.HDR_TYPE_INVALID) HDR_FORCE_SDR
+            else HdrConversionMode.HDR_CONVERSION_FORCE * 10 + mode.preferredHdrOutputType
+        else -> mode.conversionMode
     }
+
+    // getHdrConversionModeSetting / setHdrConversionMode are @SystemApi; this platform-signed
+    // app holds MODIFY_HDR_CONVERSION_MODE and reaches them the same way as setGlobalDisplayMode.
+    fun readHdrChoice(context: Context): Int = runCatching {
+        val dm = context.getSystemService(DisplayManager::class.java)
+        val mode = DisplayManager::class.java.getMethod("getHdrConversionModeSetting").invoke(dm) as HdrConversionMode
+        hdrChoiceValue(mode)
+    }.getOrDefault(DisplaySoundChoices.hdrConversion.defaultValue)
+
+    /**
+     * Applies an HDR output choice through DisplayManager, which hands it to the composer
+     * (setHdrConversionStrategy) and persists it. Writing Settings.Global.hdr_conversion_mode
+     * directly is only read at boot, so it has no effect on the running display.
+     */
+    fun setHdrConversionMode(context: Context, choice: Int): Boolean = runCatching {
+        val mode = when {
+            choice == HDR_FORCE_SDR -> HdrConversionMode(HdrConversionMode.HDR_CONVERSION_FORCE, Display.HdrCapabilities.HDR_TYPE_INVALID)
+            choice > 10 -> HdrConversionMode(HdrConversionMode.HDR_CONVERSION_FORCE, choice % 10)
+            else -> HdrConversionMode(choice)
+        }
+        val dm = context.getSystemService(DisplayManager::class.java)
+        DisplayManager::class.java.getMethod("setHdrConversionMode", HdrConversionMode::class.java).invoke(dm, mode)
+        true
+    }.onFailure { Log.w("FranklinSettings", "setHdrConversionMode($choice) failed", it) }.getOrDefault(false)
 
     fun setMatchFrameRateMode(context: Context, mode: Int) {
         runCatching {

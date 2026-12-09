@@ -44,7 +44,7 @@ fun FranklinIconButton(
                 this.contentDescription = contentDescription
                 role = Role.Button
             }
-            .tvPointerClick(enabled = enabled, onClick = onClick),
+            .tvPointerClick(enabled = enabled, shape = CircleShape, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = colors.surfaceContainerHigh,

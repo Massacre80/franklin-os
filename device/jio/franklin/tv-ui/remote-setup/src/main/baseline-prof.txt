@@ -1,0 +1,3 @@
+# Franklin setup wizard / remote pairing: all app code is on the first-run path.
+HSPLcom/jio/franklin/setup/**->**(**)**
+Lcom/jio/franklin/setup/**;

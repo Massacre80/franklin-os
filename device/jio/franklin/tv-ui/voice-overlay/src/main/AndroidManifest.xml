@@ -3,30 +3,86 @@
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Reading other apps' global-search suggestion providers (launcher, YouTube, ...). Privileged. -->
+    <uses-permission android:name="android.permission.GLOBAL_SEARCH" />
+    <!-- Resolving installed apps by name ("open YouTube") and their search providers. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEARCH" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
         android:banner="@mipmap/ic_launcher_voice"
         android:icon="@mipmap/ic_launcher_voice"
         android:roundIcon="@mipmap/ic_launcher_voice"
-        android:label="Franklin Voice"
+        android:label="Assistant"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar.TranslucentDecor">
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
-        <activity
-            android:name=".VoiceOverlayActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
-            android:excludeFromRecents="true"
+        <!-- The system assistant (holder of android.app.role.ASSISTANT). The remote's mic key
+             (KEYCODE_ASSIST) reaches it through SystemUI's AssistManager -> showSession. -->
+        <service
+            android:name=".system.FranklinAssistantService"
             android:exported="true"
-            android:launchMode="singleTop"
-            android:screenOrientation="landscape">
+            android:label="Assistant"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/franklin_voice_interaction_service" />
             <intent-filter>
-                <action android:name="com.jio.franklin.action.VOICE_OVERLAY" />
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".system.FranklinSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <!-- Required by VoiceInteractionService. Delegates to the system speech recognizer and is
+             never offered as the default recognizer itself. -->
+        <service
+            android:name=".system.FranklinRecognitionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/franklin_recognition_service" />
+        </service>
+
+        <!-- Entry for everything that isn't the assist key: the launcher's mic button
+             (com.jio.franklin.action.VOICE_OVERLAY), voice-search intents from apps.
+             It never draws; it asks the assistant service to show its session and finishes. -->
+        <activity
+            android:name=".VoiceOverlayActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
+                <action android:name="com.jio.franklin.action.VOICE_OVERLAY" />
                 <action android:name="android.intent.action.VOICE_COMMAND" />
+                <action android:name="android.speech.action.WEB_SEARCH" />
+                <action android:name="android.intent.action.VOICE_ASSIST" />
+                <action android:name="android.intent.action.ASSIST" />
+                <action android:name="android.intent.action.SEARCH_LONG_PRESS" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

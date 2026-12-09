@@ -1,5 +1,6 @@
 package com.jio.franklin.settings
 
+import com.jio.franklin.ui.time.TimeZones
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -97,6 +98,8 @@ import kotlinx.coroutines.delay
 import com.jio.franklin.ui.components.tvPointerClick
 import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.motion.FranklinMotion
+import com.jio.franklin.ui.motion.FranklinStaggerHost
+import com.jio.franklin.ui.motion.franklinEnter
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 
@@ -356,10 +359,13 @@ fun TvSettingsRoot(
                                         ok
                                     } else false
                                 }
-                                .tvPointerClick(onClick = {
-                                    if (!isSubpageActive) {
-                                        if (uiState.selectedCategory != category) onSelectCategory(category)
-                                        enterPaneNonce++
+                                // A click focuses the item (tvPointerClick) and opens its category;
+                                // focus stays on the sidebar, as it does for D-pad moves. (Entering
+                                // the pane from here raced the category change: the pane-entry
+                                // counter is keyed on the category and was reset by it.)
+                                .tvPointerClick(shape = FranklinShapes.SidebarItem, onClick = {
+                                    if (!isSubpageActive && uiState.selectedCategory != category) {
+                                        onSelectCategory(category)
                                     }
                                 }),
                             shape = ClickableSurfaceDefaults.shape(FranklinShapes.SidebarItem),
@@ -418,11 +424,15 @@ fun TvSettingsRoot(
                     LocalSettingsToast provides { msg, tone -> showToast(msg, tone) },
                     LocalPinGate provides pinGate,
                 ) {
+                // Category to category: a quick cross-fade in place, then the new pane's sections
+                // arrive staggered (layer translation + alpha only).
                 AnimatedContent(
                     targetState = uiState.selectedCategory,
-                    transitionSpec = { fadeIn(tween(90)) togetherWith fadeOut(tween(60)) },
+                    transitionSpec = { FranklinMotion.paneTransition() using null },
+                    contentAlignment = Alignment.TopStart,
                     label = "settingsCategoryPane",
                 ) { category ->
+                FranklinStaggerHost {
                 when (category) {
                     SettingsCategory.Network -> NetworkPane(
                         network = uiState.network,
@@ -615,6 +625,7 @@ fun TvSettingsRoot(
                 }
                 }
                 }
+                }
             }
         }
 
@@ -765,6 +776,8 @@ fun TvSettingsRoot(
     }
 }
 
+private val BackButtonShape = RoundedCornerShape(12.dp)
+
 @Composable
 internal fun SettingsSubpageHeader(
     title: String,
@@ -773,7 +786,7 @@ internal fun SettingsSubpageHeader(
 ) {
     val colors = FranklinTheme.colors
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.franklinEnter().fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -781,8 +794,8 @@ internal fun SettingsSubpageHeader(
             onClick = onBack,
             modifier = Modifier
                 .size(38.dp)
-                .tvPointerClick(onClick = onBack),
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                .tvPointerClick(shape = BackButtonShape, onClick = onBack),
+            shape = ClickableSurfaceDefaults.shape(BackButtonShape),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = colors.surfaceContainerLow,
                 contentColor = colors.onSurface,
@@ -855,7 +868,8 @@ private fun NetworkPane(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        when (subpage) {
+        SettingsPages(subpage, { it.ordinal }, "networkSubpage") { shownPage ->
+        when (shownPage) {
             NetworkSubpage.Ethernet -> {
                 val eth = network.ethernet
                 val firstFocus = remember { FocusRequester() }
@@ -1229,6 +1243,7 @@ private fun NetworkPane(
                 }
             }
         }
+        }
 
         promptSavedAction?.let { (ssid, netId) ->
             BackHandler { promptSavedAction = null }
@@ -1380,15 +1395,14 @@ private fun DisplaySoundPane(
         subpage = DisplaySubpage.Main
     }
 
-    AnimatedContent(
-        targetState = subpage,
-        transitionSpec = { FranklinMotion.paneTransition() },
-        label = "displaySubpage",
-    ) { activePage ->
+    SettingsPages(subpage, { it.ordinal }, "displaySubpage") { activePage ->
         when (activePage) {
             DisplaySubpage.Resolution -> {
                 val firstFocus = remember { FocusRequester() }
-                val focusIdx = display.supportedModes.indexOfFirst { it.modeId == display.currentModeId }.coerceAtLeast(0)
+                // "Show all modes" opens by itself when the active mode is one of the extra ones.
+                var showAll by remember { mutableStateOf(display.moreModes.any { it.modeId == display.currentModeId }) }
+                val rows = if (showAll) display.supportedModes + display.moreModes else display.supportedModes
+                val focusIdx = rows.indexOfFirst { it.modeId == display.currentModeId }.coerceAtLeast(0)
                 LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
                 LazyColumn(
                     modifier = Modifier.focusRestorer(),
@@ -1397,17 +1411,18 @@ private fun DisplaySoundPane(
                 ) {
                     item {
                         SettingsSubpageHeader(
-                            title = "Resolution & Refresh Rate",
-                            subtitle = "Active output: ${display.currentModeLabel} · ${display.supportedModes.size} supported HDMI modes",
+                            title = "Resolution",
+                            subtitle = "Now: ${display.currentModeLabel}. Videos switch to their own frame rate when Match frame rate is on.",
                             onBack = { subpage = DisplaySubpage.Main },
                         )
                     }
                     item {
-                        FranklinSection(title = "HDMI Output Modes") {
-                            display.supportedModes.forEachIndexed { idx, mode ->
+                        FranklinSection(title = "Resolution") {
+                            rows.forEachIndexed { idx, mode ->
                                 FranklinSettingRow(
                                     title = mode.label,
-                                    position = FranklinShapes.groupPosition(idx, display.supportedModes.size),
+                                    subtitle = mode.subtitle,
+                                    position = FranklinShapes.groupPosition(idx, rows.size),
                                     showChevron = false,
                                     onClick = { onSelectDisplayMode(mode.modeId) },
                                     modifier = if (idx == focusIdx) Modifier.focusRequester(firstFocus) else Modifier,
@@ -1421,6 +1436,19 @@ private fun DisplaySoundPane(
                                             )
                                         }
                                     } else null,
+                                )
+                            }
+                        }
+                    }
+                    if (display.moreModes.isNotEmpty()) {
+                        item {
+                            FranklinSection(title = "More") {
+                                FranklinSettingRow(
+                                    title = if (showAll) "Show fewer modes" else "Show all modes",
+                                    subtitle = if (showAll) null else "${display.moreModes.size} more: other refresh rates and monitor timings",
+                                    position = FranklinShapes.groupPosition(0, 1),
+                                    showChevron = false,
+                                    onClick = { showAll = !showAll },
                                 )
                             }
                         }
@@ -1573,8 +1601,8 @@ private fun DisplaySoundPane(
                     item {
                         FranklinSection(title = "Display & HDMI") {
                             FranklinSettingRow(
-                                title = "Resolution & Refresh Rate",
-                                subtitle = "${display.supportedModes.size} supported HDMI modes",
+                                title = "Resolution",
+                                subtitle = if (display.currentModeId == SystemTelemetry.AUTO_MODE_ID) "Best available" else "Set manually",
                                 value = display.currentModeLabel,
                                 valueMonospace = true,
                                 position = FranklinShapes.GroupPosition.First,
@@ -1744,8 +1772,8 @@ private fun AppsPane(
 
     BackHandler(enabled = stack.isNotEmpty()) { pop() }
 
-    val top = stack.lastOrNull()
-    val depth = stack.size
+    // Main page or the top of the back stack; the outgoing page keeps its own route while it leaves.
+    SettingsPages(page = stack.size to stack.lastOrNull(), depth = { it.first }, label = "appsPages") { (depth, top) ->
     if (top != null) key(depth, top) {
         when (top) {
             AppsRoute.DefaultApps -> {
@@ -2022,6 +2050,7 @@ private fun AppsPane(
                 }
             }
         }
+    }
     }
 }
 
@@ -2343,7 +2372,7 @@ private fun FranklinRecentAppCard(
         modifier = modifier
             .height(64.dp)
             .onFocusChanged { focused = it.isFocused }
-            .tvPointerClick(onClick = onClick),
+            .tvPointerClick(shape = shape, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = colors.surfaceContainerLow,
@@ -2407,7 +2436,7 @@ private fun FranklinAppListRow(
             .fillMaxWidth()
             .height(58.dp)
             .onFocusChanged { focused = it.isFocused }
-            .tvPointerClick(onClick = onClick),
+            .tvPointerClick(shape = shape, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = colors.surfaceContainerLow,
@@ -2507,7 +2536,8 @@ private fun StoragePane(
         subpage = StorageSubpage.Main
     }
 
-    when (subpage) {
+    SettingsPages(subpage, { it.ordinal }, "storageSubpage") { shownPage ->
+    when (shownPage) {
         StorageSubpage.ExternalDrives -> {
             LazyColumn(
                 modifier = Modifier.focusRestorer(),
@@ -2551,7 +2581,7 @@ private fun StoragePane(
                     }
                 }
             }
-            return
+            return@SettingsPages
         }
 
         StorageSubpage.UsbPeripherals -> {
@@ -2597,7 +2627,7 @@ private fun StoragePane(
                     }
                 }
             }
-            return
+            return@SettingsPages
         }
 
         StorageSubpage.Main -> {
@@ -2699,6 +2729,7 @@ private fun StoragePane(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -2792,64 +2823,45 @@ private fun SystemPane(
         }
     }
 
-    if (showZoneSubpage) {
+    val systemPage = when {
+        showZoneSubpage -> 1
+        showLanguageSubpage -> 2
+        showImeSubpage -> 3
+        else -> 0
+    }
+    SettingsPages(page = systemPage, depth = { if (it == 0) 0 else 1 }, label = "systemPages") { shownSystemPage ->
+    if (shownSystemPage == 1) {
         BackHandler { showZoneSubpage = false }
-        val firstFocus = remember { FocusRequester() }
-        // Every place's zone (no SIM or location provider on this box can detect it), by UTC offset.
-        val zones by androidx.compose.runtime.produceState(emptyList<TimeZoneChoice>()) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { TimeZones.all() }
-        }
-        val activeIdx = zones.indexOfFirst { it.id == zone?.id }
-        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        LaunchedEffect(zones.size) {
-            if (zones.isEmpty()) return@LaunchedEffect
-            runCatching { listState.scrollToItem((activeIdx + 1).coerceAtLeast(0)) }
-            runCatching { firstFocus.requestFocus() }
-        }
-        LazyColumn(
-            state = listState,
+        val picker = com.jio.franklin.ui.time.rememberTimeZonePickerState()
+        // Registered after the page's Back: clears the search or leaves a country first.
+        BackHandler(enabled = picker.canGoBack) { picker.back() }
+        com.jio.franklin.ui.time.FranklinTimeZonePicker(
+            currentId = zone?.id,
+            suggestedCountry = java.util.Locale.getDefault().country,
+            onPick = { id ->
+                runCatching { TimeZones.set(context, id) }
+                zone = TimeZones.current()
+                showZoneSubpage = false
+            },
+            state = picker,
             modifier = Modifier.focusRestorer(),
             contentPadding = PaddingValues(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
-        ) {
-            item(key = "header") {
-                Box(Modifier.padding(bottom = 13.dp)) {
-                    SettingsSubpageHeader(
-                        title = "Time Zone",
-                        subtitle = zone?.let { "Current: ${it.title} · ${it.subtitle}" } ?: "Choose where this TV is",
-                        onBack = { showZoneSubpage = false },
-                    )
+            header = {
+                item(key = "header") {
+                    Box(Modifier.padding(bottom = 13.dp)) {
+                        SettingsSubpageHeader(
+                            title = "Time Zone",
+                            subtitle = zone?.let { "Current: ${it.title} · ${it.subtitle}" } ?: "Choose where this TV is",
+                            onBack = { showZoneSubpage = false },
+                        )
+                    }
                 }
-            }
-            itemsIndexed(zones, key = { _, tz -> tz.id }) { idx, tz ->
-                FranklinSettingRow(
-                    title = tz.title,
-                    subtitle = tz.subtitle,
-                    position = FranklinShapes.groupPosition(idx, zones.size),
-                    showChevron = false,
-                    onClick = {
-                        runCatching { TimeZones.set(context, tz.id) }
-                        zone = TimeZones.current()
-                        showZoneSubpage = false
-                    },
-                    trailingContent = if (idx == activeIdx) {
-                        { focused ->
-                            Icon(
-                                imageVector = FranklinIcons.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = if (focused) colors.onPrimary else colors.success,
-                            )
-                        }
-                    } else null,
-                    modifier = if (idx == activeIdx.coerceAtLeast(0)) Modifier.focusRequester(firstFocus) else Modifier,
-                )
-            }
-        }
-        return
+            },
+        )
+        return@SettingsPages
     }
 
-    if (showLanguageSubpage) {
+    if (shownSystemPage == 2) {
         BackHandler { showLanguageSubpage = false }
         val firstFocus = remember { FocusRequester() }
         // Every language the system image ships resources for (what AOSP LocalePicker offers).
@@ -2907,10 +2919,10 @@ private fun SystemPane(
                 )
             }
         }
-        return
+        return@SettingsPages
     }
 
-    if (showImeSubpage) {
+    if (shownSystemPage == 3) {
         BackHandler { showImeSubpage = false }
         val firstFocus = remember { FocusRequester() }
         val activeIdx = prefs.installedImes.indexOfFirst { it.id == prefs.activeImeId }.coerceAtLeast(0)
@@ -2955,7 +2967,7 @@ private fun SystemPane(
                 }
             }
         }
-        return
+        return@SettingsPages
     }
 
     LazyColumn(
@@ -3027,6 +3039,7 @@ private fun SystemPane(
                 FranklinSettingRow("Kernel", FranklinShapes.GroupPosition.Last, {}, value = about.kernelVersion, valueMonospace = true, showChevron = false)
             }
         }
+    }
     }
 }
 
@@ -3311,7 +3324,8 @@ private fun AboutPane(
         }
     }
 
-    if (showStatusSubpage) {
+    SettingsPages(page = showStatusSubpage, depth = { if (it) 1 else 0 }, label = "aboutPages") { shownStatus ->
+    if (shownStatus) {
         BackHandler { showStatusSubpage = false }
         val firstFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
@@ -3337,7 +3351,7 @@ private fun AboutPane(
                 }
             }
         }
-        return
+        return@SettingsPages
     }
 
     LazyColumn(
@@ -3417,6 +3431,7 @@ private fun AboutPane(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -3440,8 +3455,9 @@ private fun AccountsPane(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (selectedAccount != null) {
-            val acc = selectedAccount!!
+        SettingsPages(page = selectedAccount, depth = { if (it != null) 1 else 0 }, label = "accountPages") { shownAccount ->
+        if (shownAccount != null) {
+            val acc = shownAccount
             val firstFocus = remember { FocusRequester() }
             LaunchedEffect(acc.name) { runCatching { firstFocus.requestFocus() } }
             LazyColumn(
@@ -3542,6 +3558,7 @@ private fun AccountsPane(
                 }
             }
         }
+        }
 
         confirmRemove?.let { acc ->
             BackHandler { confirmRemove = null }
@@ -3628,11 +3645,12 @@ private fun PrivacySecurityPane(
     BackHandler(enabled = stack.isNotEmpty() && showPinDialog == null) { pop() }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (stack.isNotEmpty()) {
-            val depth = stack.size
-            key(depth, stack.last()) {
+        SettingsPages(page = stack.size to stack.lastOrNull(), depth = { it.first }, label = "privacyPages") { (depth, route) ->
+        if (route != null) {
+
+            key(depth, route) {
                 AccessRouteScreen(
-                    route = stack.last(),
+                    route = route,
                     onNavigate = { stack.add(it) },
                     onBack = { pop() },
                     focusKey = focusKeys[depth],
@@ -3755,6 +3773,7 @@ private fun PrivacySecurityPane(
                 }
             }
         }
+        }
 
         showPinDialog?.let { mode ->
             val pinFocus = remember { FocusRequester() }
@@ -3871,7 +3890,8 @@ private fun AccessibilityPane(
         onSubpageActiveChange(showFontScaleSubpage)
     }
 
-    if (showFontScaleSubpage) {
+    SettingsPages(page = showFontScaleSubpage, depth = { if (it) 1 else 0 }, label = "a11yPages") { shownFontScale ->
+    if (shownFontScale) {
         BackHandler { showFontScaleSubpage = false }
         val firstFocus = remember { FocusRequester() }
         LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
@@ -3907,7 +3927,7 @@ private fun AccessibilityPane(
                 }
             }
         }
-        return
+        return@SettingsPages
     }
 
     LazyColumn(
@@ -3989,6 +4009,7 @@ private fun AccessibilityPane(
                 }
             }
         }
+    }
     }
 
     confirmService?.let { (svc, enable) ->

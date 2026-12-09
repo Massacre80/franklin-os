@@ -1,212 +1,258 @@
 package com.jio.franklin.ui.motion
 
+import android.os.SystemClock
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.TweenSpec
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlin.math.min
 
 /**
- * Material 3 Expressive Motion System for Franklin TV OS.
+ * The Franklin motion scale: the same curves and durations as the web UI's `lib/motion.ts`
+ * (krudo), named for what they are FOR so a call site picks a role, not a number.
  *
- * Mirrors official Android Jetpack Compose MotionScheme architecture:
- * - Spatial springs (underdamped): organic physical settle for position & scale.
- * - Effects springs (critically damped, dampingRatio = 1.0f): zero-overshoot alpha/color.
- * - All continuous transforms are read inside Modifier.graphicsLayer { } so Android's
- *   GPU RenderThread updates native RenderNodes directly with zero per-frame recomposition
- *   or layout passes (60fps on Amlogic S905X2 Mali-G31 MP2).
+ * - Curves: [Ease.Standard] for things that move (sheets, panels, pages), [Ease.Entrance] for
+ *   content arriving (rows, stagger), [Ease.Fold] for expand/collapse.
+ * - Durations: [Duration.Instant] 160, [Duration.Quick] 200 (default), [Duration.Base] 250
+ *   (sheets, panels), [Duration.Slow] 350 (full-screen movement only). Nothing routine is longer.
+ * - Exits run a step faster than the matching entrance.
+ * - Springs only for a pill sliding between options ([pillSpring]); everything else is a tween,
+ *   so nothing overshoots.
+ *
+ * Every animated value here is read inside `graphicsLayer { }` / draw lambdas by the callers, so a
+ * running animation only re-records layer properties (no recomposition, no layout) — what the
+ * Mali-G31 needs. All tweens follow the system animator duration scale.
  */
 object FranklinMotion {
 
-    // Spatial specs — position, translation, scale
-    fun <T> fastSpatial(): SpringSpec<T> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 700f,
-    )
+    /** Curves (krudoEase). */
+    object Ease {
+        /** Chrome that moves: sheets, panels, pages, a highlight changing place. cubic-bezier(0.32, 0.72, 0, 1). */
+        val Standard: Easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
-    fun <T> defaultSpatial(): SpringSpec<T> = spring(
-        dampingRatio = 0.82f,
-        stiffness = 420f,
-    )
+        /** Content arriving: rows landing, staggered sections. Long settle. cubic-bezier(0.22, 1, 0.36, 1). */
+        val Entrance: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-    fun <T> gentleSpatial(): SpringSpec<T> = spring(
-        dampingRatio = 0.86f,
-        stiffness = 280f,
-    )
+        /** Something folding open or shut (CSS ease-out). cubic-bezier(0, 0, 0.58, 1). */
+        val Fold: Easing = CubicBezierEasing(0f, 0f, 0.58f, 1f)
 
-    // Effects specs — opacity, color (critically damped so alpha never overshoots 1.0f)
-    fun <T> fastEffects(): SpringSpec<T> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 1400f,
-    )
-
-    fun <T> defaultEffects(): SpringSpec<T> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 650f,
-    )
-
-    /**
-     * Directional horizontal step transition for multi-step flows (Setup Wizard).
-     */
-    fun stepTransition(forward: Boolean): ContentTransform {
-        val dir = if (forward) 1 else -1
-        val enter = fadeIn(animationSpec = defaultEffects()) +
-            slideInHorizontally(animationSpec = defaultSpatial<IntOffset>()) { fullWidth ->
-                (fullWidth * 0.06f * dir).toInt()
-            }
-        val exit = fadeOut(animationSpec = fastEffects()) +
-            slideOutHorizontally(animationSpec = fastSpatial<IntOffset>()) { fullWidth ->
-                (-fullWidth * 0.04f * dir).toInt()
-            }
-        return enter togetherWith exit
+        /** Looping pulses only (symmetric in-out); not for transitions. */
+        val Pulse: Easing = CubicBezierEasing(0.37f, 0f, 0.63f, 1f)
     }
 
-    // region Tween tokens (M3 Expressive easing and duration scale; same values as the launcher)
-    //
-    // For things that must never overshoot: sheets and overlays sliding in from an edge, pages
-    // stepping inside a sheet, fades and loading pulses. Springs above stay for focus and scale.
-    // Every tween here follows the system animator duration scale (Compose reads
-    // ANIMATOR_DURATION_SCALE), so "Remove animations" makes them instant.
-
-    /** M3 easing curves. */
-    object Easing {
-        /** Most on-screen movement and fades (also the launcher's "emphasized"). */
-        val Standard: androidx.compose.animation.core.Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-
-        /** Something arriving on screen: fast start, long gentle settle. */
-        val EmphasizedDecelerate: androidx.compose.animation.core.Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
-
-        /** Something leaving the screen along the way it came: slow start, quick exit. */
-        val EmphasizedAccelerate: androidx.compose.animation.core.Easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-
-        /** Fades that go out of view. */
-        val StandardAccelerate: androidx.compose.animation.core.Easing = CubicBezierEasing(0.3f, 0f, 1f, 1f)
-
-        /** Symmetric in-out, for looping pulses. */
-        val Pulse: androidx.compose.animation.core.Easing = CubicBezierEasing(0.37f, 0f, 0.63f, 1f)
-    }
-
-    /** M3 duration tokens, in milliseconds. */
+    /** Durations in milliseconds (krudoDuration). */
     object Duration {
-        /** Small fades: content leaving during a page step. */
-        const val Short3: Int = 150
+        /** Toasts, colour/alpha under focus or the pointer, exits of small things. */
+        const val Instant: Int = 160
 
-        /** Exits of large surfaces (a sheet leaving) and short fades in. */
-        const val Short4: Int = 200
+        /** The default: most enter/exit and colour work. */
+        const val Quick: Int = 200
 
-        /** Page steps inside a surface; rows fading in. */
-        const val Medium2: Int = 300
+        /** Larger surfaces: sheets, panels, a page stepping in. */
+        const val Base: Int = 250
 
-        /** Large surfaces arriving from a screen edge (the launcher's overlay duration). */
-        const val Medium4: Int = 400
+        /** The ceiling. Full-screen movement only. */
+        const val Slow: Int = 350
 
-        /** One half-cycle of a loading pulse (the launcher's shimmer duration is a full 1200). */
+        /** One half-cycle of a loading pulse (a loop, not a transition). */
         const val Pulse: Int = 900
     }
 
-    /** A tween with the given duration and easing; no overshoot. */
-    fun <T> tween(durationMillis: Int, easing: androidx.compose.animation.core.Easing, delayMillis: Int = 0): TweenSpec<T> =
+    /** Staggered entrance: small steps, few items, then everything else is simply there. */
+    object Stagger {
+        /** Delay between consecutive items. */
+        const val StepMs: Int = 25
+
+        /** Items past this index arrive together with it (8 items at most are staggered). */
+        const val MaxIndex: Int = 7
+
+        /** Only items composed this soon after their page appeared animate (not on scroll). */
+        const val WindowMs: Long = 350L
+
+        /** How far an arriving item rises. */
+        val Rise: Dp = 10.dp
+    }
+
+    /** A tween on the scale; defaults to the standard curve. */
+    fun <T> tween(durationMillis: Int, easing: Easing = Ease.Standard, delayMillis: Int = 0): TweenSpec<T> =
         androidx.compose.animation.core.tween(durationMillis = durationMillis, delayMillis = delayMillis, easing = easing)
 
-    /** Large surface (sheet, panel) arriving from a screen edge. */
-    fun <T> surfaceEnter(): TweenSpec<T> = tween(Duration.Medium4, Easing.EmphasizedDecelerate)
+    fun <T> instant(): TweenSpec<T> = tween(Duration.Instant)
+    fun <T> quick(): TweenSpec<T> = tween(Duration.Quick)
+    fun <T> base(): TweenSpec<T> = tween(Duration.Base)
+    fun <T> slow(): TweenSpec<T> = tween(Duration.Slow)
 
-    /** The same surface leaving along the same path. */
-    fun <T> surfaceExit(): TweenSpec<T> = tween(Duration.Short4, Easing.EmphasizedAccelerate)
+    /** Content arriving (entrance curve), [Duration.Base] by default so the settle has room. */
+    fun <T> entrance(durationMillis: Int = Duration.Base, delayMillis: Int = 0): TweenSpec<T> =
+        tween(durationMillis, Ease.Entrance, delayMillis)
 
-    /**
-     * Horizontal shared-axis step between pages of one surface (M3): the old page fades out
-     * quickly while drifting away, the new one drifts in by [distancePx] and fades in after it.
-     * No overshoot. [forward] slides towards the start (deeper); back slides towards the end.
-     */
-    fun sharedAxisX(forward: Boolean, distancePx: Int): ContentTransform {
-        val dir = if (forward) 1 else -1
-        val enter = fadeIn(animationSpec = tween(Duration.Medium2 - Duration.Short3 / 2, Easing.Standard, delayMillis = Duration.Short3 / 2)) +
-            slideInHorizontally(animationSpec = tween(Duration.Medium2, Easing.EmphasizedDecelerate)) { distancePx * dir }
-        val exit = fadeOut(animationSpec = tween(Duration.Short3 / 2 + 15, Easing.StandardAccelerate)) +
-            slideOutHorizontally(animationSpec = tween(Duration.Medium2, Easing.EmphasizedAccelerate)) { -distancePx * dir / 2 }
-        return enter togetherWith exit
-    }
+    /** Expand / collapse. */
+    fun <T> fold(): TweenSpec<T> = tween(Duration.Quick, Ease.Fold)
+
+    /** The one spring: a pill / highlight travelling between options (stiffness 380, damping 32). */
+    fun <T> pillSpring(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 380f)
+
+    // region Role names used across the apps, now on the scale (no springs, no overshoot)
+
+    /** Colour / alpha that follows focus or the pointer. */
+    fun <T> fastEffects(): TweenSpec<T> = instant()
+
+    /** Fades of content and small surfaces. */
+    fun <T> defaultEffects(): TweenSpec<T> = quick()
+
+    /** Small movement (a toast, a highlight). */
+    fun <T> fastSpatial(): TweenSpec<T> = quick()
+
+    /** Panel-sized movement. */
+    fun <T> defaultSpatial(): TweenSpec<T> = base()
+
+    /** Full-screen movement. */
+    fun <T> gentleSpatial(): TweenSpec<T> = slow()
+
+    /** A sheet or panel arriving from a screen edge. */
+    fun <T> surfaceEnter(): TweenSpec<T> = base()
+
+    /** The same surface leaving along the same path (a step faster). */
+    fun <T> surfaceExit(): TweenSpec<T> = quick()
 
     // endregion
 
+    /** How long the outgoing page has faded before the incoming one starts to show. */
+    private const val PageOverlapMs = 60
+
     /**
-     * Subtle vertical pane transition for Settings detail panes.
+     * The one page step, shared by the setup wizard, Settings sub-pages and the Quick Settings
+     * sheet. Forward: the new page comes in from the end side by [distancePx] while the old one
+     * drifts half that towards the start; back mirrors it. Only translation and alpha (layer
+     * properties), no scale, and the exit is shorter than the entrance. The host must draw an
+     * opaque background behind the pages so the cross-fade never shows the window through.
      */
-    fun paneTransition(): ContentTransform {
-        val enter = fadeIn(animationSpec = defaultEffects()) +
-            slideInVertically(animationSpec = defaultSpatial<IntOffset>()) { fullHeight ->
-                (fullHeight * 0.035f).toInt()
-            }
-        val exit = fadeOut(animationSpec = fastEffects()) +
-            slideOutVertically(animationSpec = fastSpatial<IntOffset>()) { fullHeight ->
-                (-fullHeight * 0.02f).toInt()
-            }
+    fun pageStep(forward: Boolean, distancePx: Int): ContentTransform {
+        val dir = if (forward) 1 else -1
+        val enter = fadeIn(tween(Duration.Quick, Ease.Entrance, delayMillis = PageOverlapMs)) +
+            slideInHorizontally(tween(Duration.Base, Ease.Standard)) { distancePx * dir }
+        val exit = fadeOut(tween(Duration.Instant - PageOverlapMs, Ease.Standard)) +
+            slideOutHorizontally(tween(Duration.Instant, Ease.Standard)) { -distancePx * dir / 2 }
         return enter togetherWith exit
+    }
+
+    /** Same as [pageStep] (kept for the Quick Settings sheet's call site). */
+    fun sharedAxisX(forward: Boolean, distancePx: Int): ContentTransform = pageStep(forward, distancePx)
+
+    /**
+     * Swapping one pane for another in place (Settings categories): a quick cross-fade only; the
+     * new pane's sections supply the movement with their staggered entrance.
+     */
+    fun paneTransition(): ContentTransform =
+        fadeIn(tween(Duration.Quick, Ease.Entrance)) togetherWith fadeOut(tween(Duration.Instant - PageOverlapMs))
+}
+
+/**
+ * Hands out stagger slots to the items of one page, in composition order. Created by
+ * [FranklinStaggerHost] when the page appears; items composed after [FranklinMotion.Stagger.WindowMs]
+ * (scrolled in later, or loaded late) get no slot and are simply drawn.
+ */
+@Stable
+class FranklinStaggerScope internal constructor(private val startedAt: Long) {
+    private var next = 0
+
+    internal fun claim(): Int? {
+        if (SystemClock.uptimeMillis() - startedAt > FranklinMotion.Stagger.WindowMs) return null
+        return next++
+    }
+}
+
+/** The stagger scope of the page being composed; null where nothing should stagger. */
+val LocalFranklinStagger = staticCompositionLocalOf<FranklinStaggerScope?> { null }
+
+/** Starts a staggered entrance for the [franklinEnter] items of the page inside it. */
+@Composable
+fun FranklinStaggerHost(content: @Composable () -> Unit) {
+    val scope = remember { FranklinStaggerScope(SystemClock.uptimeMillis()) }
+    CompositionLocalProvider(LocalFranklinStagger provides scope, content = content)
+}
+
+/** Children of this (e.g. the rows of a section that arrives as one block) do not stagger. */
+@Composable
+fun FranklinNoStagger(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalFranklinStagger provides null, content = content)
+}
+
+/**
+ * Staggered arrival of one item inside a [FranklinStaggerHost]: it rises [rise] and fades in on
+ * the entrance curve ([FranklinMotion.Duration.Base]), [FranklinMotion.Stagger.StepMs] after the
+ * item before it, capped at [FranklinMotion.Stagger.MaxIndex]. Outside a host, or once the page's
+ * entrance window has passed, this is a no-op. Only layer properties animate; alpha is modulated
+ * per draw (no offscreen buffer).
+ */
+@Composable
+fun Modifier.franklinEnter(rise: Dp = FranklinMotion.Stagger.Rise): Modifier {
+    val scope = LocalFranklinStagger.current ?: return this
+    val index = remember(scope) { scope.claim() } ?: return this
+    val progress = remember(scope) { Animatable(0f) }
+    LaunchedEffect(scope) {
+        progress.animateTo(
+            1f,
+            FranklinMotion.entrance(delayMillis = min(index, FranklinMotion.Stagger.MaxIndex) * FranklinMotion.Stagger.StepMs),
+        )
+    }
+    val risePx = with(LocalDensity.current) { rise.toPx() }
+    return this.graphicsLayer {
+        val p = progress.value
+        alpha = p
+        translationY = (1f - p) * risePx
+        compositingStrategy = CompositingStrategy.ModulateAlpha
     }
 }
 
 /**
- * GPU-accelerated staggered entrance animation using Modifier.graphicsLayer { }.
- *
- * Skips Composition and Layout phases during animation frames by updating the native
- * Android RenderNode directly on the RenderThread.
- *
- * @param index Item stagger index (capped at 6 so long lists remain immediate).
- * @param key Re-triggers entrance when screen/step/category key changes.
- * @param slideDp Vertical travel distance in dp.
- * @param stepDelayMs Stagger delay per index in milliseconds.
+ * Staggered entrance with an explicit [index], re-run whenever [key] changes (a setup step
+ * header, say). Same curve, timing and cap as [franklinEnter].
  */
 fun Modifier.franklinStaggerEntrance(
     index: Int,
     key: Any = Unit,
-    slideDp: Dp = 16.dp,
-    stepDelayMs: Long = 38L,
+    slideDp: Dp = FranklinMotion.Stagger.Rise,
+    stepDelayMs: Int = FranklinMotion.Stagger.StepMs,
 ): Modifier = composed {
-    val density = LocalDensity.current
-    val initialOffsetPx = with(density) { slideDp.toPx() }
-    val alphaAnim = remember(key) { Animatable(0f) }
-    val offsetAnim = remember(key) { Animatable(initialOffsetPx) }
-
+    val risePx = with(LocalDensity.current) { slideDp.toPx() }
+    val progress = remember(key) { Animatable(0f) }
     LaunchedEffect(key) {
-        val waitMs = index.coerceIn(0, 6) * stepDelayMs
-        if (waitMs > 0L) delay(waitMs)
-        launch {
-            alphaAnim.animateTo(1f, animationSpec = FranklinMotion.defaultEffects())
-        }
-        launch {
-            offsetAnim.animateTo(0f, animationSpec = FranklinMotion.defaultSpatial())
-        }
+        progress.animateTo(
+            1f,
+            FranklinMotion.entrance(delayMillis = index.coerceIn(0, FranklinMotion.Stagger.MaxIndex) * stepDelayMs),
+        )
     }
-
     graphicsLayer {
-        alpha = alphaAnim.value
-        translationY = offsetAnim.value
+        val p = progress.value
+        alpha = p
+        translationY = (1f - p) * risePx
+        compositingStrategy = CompositingStrategy.ModulateAlpha
     }
 }
 

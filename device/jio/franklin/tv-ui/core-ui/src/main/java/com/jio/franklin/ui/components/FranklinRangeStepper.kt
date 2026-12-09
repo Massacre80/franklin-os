@@ -73,7 +73,7 @@ fun FranklinRangeStepper(
                 stateDescription = label
                 if (contentDescription != null) this.contentDescription = contentDescription
             }
-            .tvPointerClick { onClick?.invoke() },
+            .tvPointerClick(shape = CircleShape) { onClick?.invoke() },
         shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = colors.surfaceContainerHigh,

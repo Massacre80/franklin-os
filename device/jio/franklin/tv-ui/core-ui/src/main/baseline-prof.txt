@@ -1,0 +1,4 @@
+# Shared Franklin TV UI (components, motion, theme, Bluetooth, time zones): used on every
+# app's first frame.
+HSPLcom/jio/franklin/ui/**->**(**)**
+Lcom/jio/franklin/ui/**;
