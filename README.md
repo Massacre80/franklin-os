@@ -125,7 +125,8 @@ sha256sum franklin-aosp17-tv-20261209_r6-super.zip franklin-aosp17-boot-20261209
 
 ## Install
 
-**You need:** a JHSD200 that already has TWRP as its recovery, a computer with `adb`, and the two files above.
+**You need:** a JHSD200 that already has [TWRP](https://github.com/Massacre80/franklin-twrp) as its recovery, a **USB mouse or
+keyboard** (the Jio remote does not work in TWRP), a computer with `adb`, and the two files above.
 Installing **erases all data** on the box.
 
 1. **Start TWRP.** Unplug the box, hold the **reset button**, plug it back in and keep holding until TWRP appears.
