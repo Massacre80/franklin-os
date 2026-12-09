@@ -316,3 +316,132 @@ boot DTB dts, A17 SF dump). Stock power HAL = power.aidl-service.droidlogic +
 powerhint.json (Phase 3 port target). Stock fstab: /data plaintext, zram 640 MB,
 /mnt/vendor/tee ext4 (TA storage — needed for Widevine L1 phase).
 HARDWARE.md v2 (device/jio/franklin/ + Mac jistb/) = full hardware source of truth.
+## 2026-12-08 — Every HDMI mode, rendered at real resolution
+
+Problem: a 2560x1440 monitor only got 1080p/2160p30 modes, and every mode was drawn at
+1920x1080 and upscaled by the VPU.
+
+Three caps, each removed at its own layer:
+
+1. **HWC mode whitelist** (`vendor/amlogic/g12-common/.../hw/hwcomposer.amlogic.so`). The blob
+   drops every DRM connector mode not in a hard-coded TV list, which loses all VESA timings
+   (kernel names end in `V`: `2560x1440p60hzV`, `1680x1050p60hzV`...). Fixed with three
+   branch patches made by `scripts/patch_hwc_modes.py`. The script checks the original
+   sha256 `adacdf3b…` and the bytes before it writes; the result is `1e353142…`, and the
+   binary diff is in `patches/vendor_amlogic_g12-common.patch`. The kernel connector
+   already filters modes by EDID and the TX limits, so nothing unsafe is added. 16:10
+   timings also need `persist.vendor.filter.non16_9=false` (franklin `vendor.prop`).
+2. **SurfaceFlinger framebuffer cap**. `ro.surface_flinger.max_graphics_*` was 1920x1080
+   in `device/amlogic/common/vendor.prop`, and is now optional (`?=`,
+   `patches/device_amlogic_common.patch`). franklin `vendor.prop` sets 3840x2160.
+3. **WindowManager UI cap**. ATV `TvFrameworkOverlay` sets `config_maxUiWidth=1920`
+   (xhdpi). `FrameworksResOverlayFranklinProduct` sets 3840. A dynamic or fabricated
+   overlay does not reach system_server's resources; it has to be a static product RRO.
+
+Density comes from `default_television.xml`, so the layout stays 960x540 dp at every
+size: 1080p is 320 dpi, 1440p is 427, 4K is 640.
+
+Tested live by bind-mounting the patched HWC: 2560x1440p60hzV, 1680x1050, 1600x900,
+1280x800 and 480p/576p all listed, and 1440p60 switched with
+`/sys/class/display/vinfo` showing `2560x1440p60hzV`.
+
+Note: systemcontrol writes the chosen mode (`outputmode`, `hdmimode`, colour attribute)
+to `/dev/block/env` on every mode change. This is stock behaviour and unchanged here.
+
+tv-settings: labels use exact sizes (1440p was shown as "1080p" and merged into it).
+A mode change now asks "Keep this resolution?" and reverts after 15 s unless confirmed
+(`DisplayModeGuard`). `density` was added to configChanges so the screens don't relaunch.
+
+## 2026-12-08 — HDR output and HDMI colour format
+
+**HDR: Match content by default.** Android's default HDR conversion mode is SYSTEM, which the
+droidlogic composer maps to amvecm `hdr_policy=0` (follow sink): on any HDR-capable sink the SDR
+UI was re-encoded as HDR10 PQ (washed-out menus) and every switch between a CEA mode (HDR) and a
+VESA mode (SDR) made the monitor resync. `FrameworksResFranklinProduct` now sets
+`config_enableDefaultHdrConversionPassthrough=true` (PASSTHROUGH → `hdr_policy=1`, follow
+source): menus SDR, HDR video switches the sink to HDR10. Same policy as LineageOS Amlogic
+(`hdr_policy=1`). The composer persists the choice through systemcontrol (stock path).
+
+**Settings → HDR format** now calls `DisplayManager.setHdrConversionMode` (system API, platform
+cert + `MODIFY_HDR_CONVERSION_MODE`) instead of writing `Settings.Global.hdr_conversion_mode`,
+which is only read at boot. Options: Match content (default), Always HDR10, Always SDR, Auto.
+
+**Colour format** (`scripts/patch_mode_policy_color.py`, libmeson_mode_policy.so): the HDR
+candidate lists are reordered rgb,10bit → 444,10bit → 422,12bit (was 422,12bit first: chroma-
+subsampled UI, soft text). 10-bit is required for HDR (hdmitx20 clears hdr_info at 8-bit); RGB
+first because hdmitx20 forces VESA timings (e.g. 2560x1440p60hzV) to RGB 8-bit when given YUV.
+2160p falls back to 422,12bit by the policy's own bandwidth check.
+
+Verified on an LG HDR QHD monitor:
+
+| Mode | Menus | HDR10 clip |
+|---|---|---|
+| 2560x1440p60 (VESA) | SDR rgb,10bit | HDR10 rgb,10bit |
+| 1080p60 | SDR rgb,10bit | HDR capable |
+| 2160p30 | 422,12bit | HDR capable |
+
+Settings also re-reads the display on every DisplayListener change, so the picker no longer
+shows the old mode after the confirm dialog reverts.
+
+## 2026-12-08 — Best available resolution on connect
+
+`scripts/apply_auto_best_mode.py` (frameworks/base LocalDisplayAdapter): with no user-pinned
+mode, the default mode is the display's best one — largest picture at >= 50 Hz, then the rate
+closest to 60 Hz — on first connect, on hotplug of a different display, when the old default
+disappears, and when the user picks Settings > Resolution > "Best available" (clears the pin).
+Stock used the active/HWC-preferred mode; the Amlogic HWC best-mode policy only ranks CEA
+timings, so an LG QHD monitor (native 2560x1440p60, a VESA timing) came up at 1080p60. A pinned
+mode still wins while the connected display supports it. Settings' `SystemTelemetry.bestMode`
+uses the same rule to label the row ("Best available · 1440p 60Hz").
+
+## 2026-12-08 — 1440p at the real 60 Hz, no frozen picture, no lost audio after the assistant
+
+Kernel patches (kernel-5.15 tree on falcon, applied by idempotent scripts; boot image
+`franklin-aosp17-boot-20261208-r2.img`, sha256 63b1792f…03d2a; modules in super):
+
+- `scripts/patch_hdmitx_vesa_10bit.py` (hdmitx20): VESA 2560x1440p60 had no 10-bit HPLL entry, so
+  the PLL kept the 1080p clock (148.35 MHz) and 1440p ran at 36.8 Hz (vsync 27 ms, every app
+  janky). Adds the 10-bit entry (HPLL 3018.75 MHz, pixel 241.5 MHz), the G12A PLL case and the
+  3G PHY setting for VESA links above 2.7 Gbps. Verify: clkmsr cts_encp_clk = 241500000.
+- `scripts/patch_heap_fb_1440.py` (franklin DTS): heap-fb 56 MiB (Amlogic's 1080p size) ->
+  104 MiB (1080p base + 3 x 16 MiB 1440p client targets). With 56 MiB a 1080p -> 1440p switch
+  left 2 x 1080p + 1 x 1440p buffers and the next 1440p allocation failed ("heap-fb: Out of
+  memory", dequeueBuffer -12 every frame): the picture froze until reboot. Reusable CMA, so the
+  memory serves movable pages while idle.
+- `scripts/patch_tdm_mclk_refs.py` (amlogic-snd-soc.ko, auge tdm.c): per-direction mclk
+  reference. A VOICE_RECOGNITION AudioRecord with the remote's mic path inactive (Google speech
+  after the assistant) lands on IN_BUILTIN_MIC = TDM-B capture, the TDM that drives HDMI audio.
+  Its hw_params failed every ~65 ms and each hw_free dropped an mclk reference it never took,
+  stopping the playback clock: pcm_write "Device or resource busy" until audioserver restarted.
+  A capture also no longer retimes the clock under a running playback.
+
+Device: `vendor.prop` ro.surface_flinger.max_graphics = 2560x1440 (was 3840x2160): a 4K client
+target (3 x 33 MiB) cannot fit heap-fb; on a 4K TV the UI is composed at 1440p and scaled by the
+VPU, video planes stay 4K.
+
+Diagnosis notes: AudioFlinger "Frames written" keeps counting while the HAL drops writes, so test
+audio with the HAL error count (`logcat | grep -c "cannot prepare"`), not frame counters.
+
+## 2026-12-08 — UI drawn at 1080p, scaled sharply; simpler Resolution list
+
+Reverses the "real output resolution" UI change above (measured on 2560x1440p60, Mali-G31):
+
+| UI render size | HWC composition | Janky frames | Median frame |
+|---|---|---|---|
+| 2560x1440 (config_maxUiWidth 3840) | CLIENT: SurfaceFlinger GPU-copies every frame | 99% | 89 ms |
+| 1920x1080, OSD-scaled to 1440p | DEVICE (scanout) | 43% | 48 ms |
+
+The Amlogic HWC will not scan out a 2560-wide layer, so a native 1440p UI costs the app's
+1440p render plus a full-screen GPU composite per frame. Now: `config_maxUiWidth` 1920 in every
+density bucket (FrameworksResFranklinProduct), `ro.surface_flinger.max_graphics_*` 1920x1080.
+The HDMI mode stays the best available one, so video planes keep the full resolution.
+
+OSD scaler: g12-common `init.amlogic.board.rc` forces `aml_drm.osdscaler_v_filter_mode=9`
+(pixel repeat) "to avoid a 1px line at the bottom"; on 1080->1440 it duplicates every third
+line and text looks jagged. `init.amlogic.target.rc` sets bicubic (1) at boot and again at
+boot_completed (+ `osdscaler_force_update`).
+
+Settings > Display > Resolution: "Best available · <mode>" (Recommended), then one row per
+common resolution (4K, 1440p, 1080p, 720p) at its ~60 Hz rate; other rates and monitor
+timings sit under "Show all modes" (Match frame rate switches video to 24/25/50 Hz by itself).
+Quick Settings shows the short list only.

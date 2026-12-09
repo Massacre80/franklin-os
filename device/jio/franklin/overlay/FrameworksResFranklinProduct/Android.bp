@@ -1,0 +1,7 @@
+// franklin framework resource overlay (static, product). Values that the Google TV
+// ATVOverlay (/product, priority 1337) also sets: product overlays always win over vendor
+// ones, so these must live on /product with a higher priority.
+runtime_resource_overlay {
+    name: "FrameworksResOverlayFranklinProduct",
+    product_specific: true,
+}

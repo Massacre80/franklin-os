@@ -12,6 +12,8 @@
 *.img
 !device/jio/franklin/prebuilt/kernel/*
 *.zip
+# Boot animation: kept in Git LFS (see .gitattributes); device.mk copies it into the image.
+!device/jio/franklin/media/bootanimation.zip
 __pycache__/
 *.pyc
 

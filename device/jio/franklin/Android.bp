@@ -1,2 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 soong_namespace {}
+
+// Franklin OS debloat: an image without the packages below (see debloat/franklin-debloat.txt).
+// Soong "overrides" keeps a module out of the image when this one is installed; prebuilt_etc
+// (unlike phony) carries overrides through to the Make side as well.
+prebuilt_etc {
+    name: "franklin_debloat",
+    src: "debloat/franklin-debloat.txt",
+    filename: "franklin-debloat.txt",
+    system_ext_specific: true,
+    overrides: [
+        "Katniss",
+        "GoogleCalendarSyncAdapter",
+        "CalendarProvider",
+        "ManagedProvisioning",
+        "DynamicSystemInstallationService",
+        "SecureElement",
+        "CameraExtensionsProxy",
+        "DfuService",
+        "TvFeedbackConsent",
+        "GoogleFeedback",
+    ],
+}

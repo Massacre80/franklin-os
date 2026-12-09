@@ -23,6 +23,17 @@ index 43e5ffc..938f79d 100644
                  "libevent",
                  "libvendor_c2componentstore",
                  "libvendor_c2common",
+diff --git a/proprietary/vendor/lib/hw/hwcomposer.amlogic.so b/proprietary/vendor/lib/hw/hwcomposer.amlogic.so
+index 804c5f737a81ab998cc2c6ab078f688b2952b807..751ad14257aec68ae1cd8aadc61871b3c31745e0 100644
+GIT binary patch
+delta 90
+zcmcck)%oIA=Y|%>7N!>FEi8ZDF!4WV|M!Lkh*^P{4T#yd|9itxl)@zZV0%#@ryLUt
+iqe6ju`;=f#Am##MZXo6XVqPHT17iN|Q-TF-mjeK<fhTJK
+
+delta 90
+zcmcck)%oIA=Y|%>7N!>FEi8ZDFjZ`9|M!Lkh*^P{4T#yd|9itxl)^M)<MyIJPB|u)
+if~^xav`-1<1Y#~A<_2OOAm#;PJ|O1bJ|$Sdb~ykC<|&8(
+
 diff --git a/proprietary/vendor/lib/libcodec2_aml_video_decoder.so b/proprietary/vendor/lib/libcodec2_aml_video_decoder.so
 index 3ca8496af297151c88441dc0a3528a2b5bfa1f74..4d0ae70c7c2609eb22dfb5ebc1542b5830e96b61 100644
 GIT binary patch
@@ -31,4 +42,13 @@ wcmbQyuRNn)xnT?A+kMQ5hGy*__Avr66A&{4F$)m00x=s9vv2>fk7ES~09^MN>;M1&
 
 delta 49
 wcmbQyuRNn)xnT?A+kMRWxvA|R_Avr66A&{4F$)m00x=s9vv2>fk7ES~0BzbCWdHyG
+
+diff --git a/proprietary/vendor/lib/libmeson_mode_policy.so b/proprietary/vendor/lib/libmeson_mode_policy.so
+index 6536dbe7fc18fdd31a3d03aa3165a488eb5ad39f..4d8ab345221af7c6ec9514fcf8e87646d0492fad 100644
+GIT binary patch
+delta 56
+ucmexxkMYAj#tlA6To>dS7%DUv7&0_Ahb5IUBJn3*OAbTgZZ=D?;syXDy%7!o
+
+delta 56
+scmexxkMYAj#tlA6Tp1b+3>83pL4I>sQW+x>fAY2DFeL6~vlJ_C02|d24gdfE
 

@@ -13,9 +13,20 @@ on boot
     # (18.1 PATCHES 12) - keep the SoC out of deep suspend. Screen-off/CEC standby still works.
     write /sys/power/wake_lock franklin_tv_standby
 
+    # OSD scaler: the 1080p frame is stretched once, after the blender, to the output mode
+    # (kernel-patches/0001, like stock meson-fb free_scale). g12-common forces the vertical filter
+    # to 9 (pixel repeat), which duplicates every third line on 1080->1440 and makes text jagged.
+    # -1 = no override: the driver's own bicubic, the same as horizontal. Written again at
+    # boot_completed: g12-common writes 9 in its own 'on boot' and the import order decides who
+    # runs last.
+    write /sys/module/aml_drm/parameters/osdscaler_v_filter_mode -1
+    write /sys/module/aml_drm/parameters/osdscaler_force_update 1
+
 on property:sys.boot_completed=1
     write /sys/class/leds/sys_led/trigger none
     write /sys/class/leds/sys_led/brightness 255
+    write /sys/module/aml_drm/parameters/osdscaler_v_filter_mode -1
+    write /sys/module/aml_drm/parameters/osdscaler_force_update 1
 
 # Awake/asleep status LEDs. DisplayPowerController publishes the display state in
 # debug.tracing.screen_state on every change (android.view.Display: 1 off, 2 on, 3/4 doze).

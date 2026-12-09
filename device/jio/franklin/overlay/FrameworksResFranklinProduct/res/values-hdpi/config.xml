@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TvFrameworkOverlay sets config_maxUiWidth per density (tvdpi 1280, xhdpi 1920), and a
+     density-qualified value beats an unqualified one from a higher-priority overlay. Repeat
+     the value for every density bucket so the 1920 in values/ always applies. -->
+<resources>
+    <integer name="config_maxUiWidth">1920</integer>
+</resources>

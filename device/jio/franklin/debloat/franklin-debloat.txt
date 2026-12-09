@@ -1,0 +1,13 @@
+Franklin OS: packages left out of the image (module franklin_debloat, Soong "overrides").
+Each was checked on the box first (pm disable-user, reboot, launcher / Calendar / Play Store / voice key).
+
+Katniss                          Google Assistant for TV; the mic key opens Franklin Voice, speech comes from GoogleTTS
+GoogleCalendarSyncAdapter        Google Calendar sync; nothing on the TV uses the system calendar
+CalendarProvider                 system calendar (the launcher's Calendar tab is its own episode schedule)
+ManagedProvisioning             enterprise / work-profile provisioning
+DynamicSystemInstallationService DSU (booting GSIs from /data)
+SecureElement                    no secure element / NFC hardware
+CameraExtensionsProxy            no camera
+DfuService                       firmware updates for Google-made remotes
+TvFeedbackConsent                Google feedback consent prompt
+GoogleFeedback                   Google feedback reports

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Default holder of the Assistant role: the box's own assistant (ATVOverlay names
+         Katniss, which this ROM removes). Its VoiceInteractionService (supportsAssist) gets the
+         remote's mic key (ASSIST) as an overlay session over the playing app. Users can change
+         it in Settings > Apps > Default apps. -->
+    <string name="config_defaultAssistant" translatable="false">com.jio.franklin.voice</string>
+    <!-- Lay out the UI at 1920x1080 on every output mode; the OSD scaler (bicubic, see
+         init.franklin.rc) stretches it to the mode. Measured 2026-12-08 on 2560x1440p60: a
+         native 1440p UI is a 2560-wide layer the Amlogic HWC will not scan out, so
+         SurfaceFlinger GPU-composed every frame on top of the app's own 1440p render (Mali-G31:
+         99% janky frames, median 89 ms). At 1920 the app layer is DEVICE/scanout (43%, 48 ms
+         before launcher work). Video planes still use the full output mode. The density mapping
+         (default_television.xml) gives 320 dpi = 960x540 dp, the same layout as before. -->
+    <integer name="config_maxUiWidth">1920</integer>
+    <!-- HDR output defaults to Match content (HdrConversionMode PASSTHROUGH). The Amlogic composer
+         maps it to amvecm hdr_policy "follow source": the SDR UI is sent as SDR and HDR video
+         switches the TV to HDR. Android's default (SYSTEM) maps to "follow sink", which re-encodes
+         the SDR UI as HDR10 PQ on any HDR-capable TV (washed-out menus, and a full HDR<->SDR
+         resync on every mode change). Same choice as LineageOS Amlogic (hdr_policy=1). -->
+    <bool name="config_enableDefaultHdrConversionPassthrough">true</bool>
+    <!-- Default screensaver: the launcher's "Art and clock" dream (artwork from the Calendar,
+         Continue watching, your teams and popular titles, with the clock between the background
+         and the subject). ATVOverlay names Google's Backdrop; this overlay outranks it (1400 >
+         1337). SettingsProvider copies it into Settings.Secure.screensaver_default_component
+         when /data is first created; the dream is used whenever screensaver_components is unset.
+         Check on the box: cmd overlay lookup android android:string/config_dreamsDefaultComponent -->
+    <string name="config_dreamsDefaultComponent" translatable="false">com.franklin.tv/com.nuvio.tv.screensaver.ArtDreamService</string>
+</resources>

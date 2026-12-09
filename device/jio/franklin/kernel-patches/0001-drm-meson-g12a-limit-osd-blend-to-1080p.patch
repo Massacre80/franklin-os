@@ -1,0 +1,37 @@
+diff --git a/drivers/drm/meson_vpu_pipeline_traverse.c b/drivers/drm/meson_vpu_pipeline_traverse.c
+index cf66ee4..391cbb2 100644
+--- a/drivers/drm/meson_vpu_pipeline_traverse.c
++++ b/drivers/drm/meson_vpu_pipeline_traverse.c
+@@ -548,6 +548,32 @@ int vpu_pipeline_scaler_check(int *combination, int num_planes,
+ 
+ 	vpu_pipeline_recalc_global_scaler(osdblend_crtc_idx, mvps);
+ 
++	/*
++	 * franklin: chips without max_osdblend_width (G12A/G12B/SM1) blend OSD
++	 * layers at no more than 1920x1080. A path that feeds the blender more
++	 * (a plane scaled up before the blend, or a bigger plane blended as is)
++	 * shows the top-left of the picture zoomed, or line garbage, on 1440p
++	 * and 2160p outputs. Reject it, so the path through the post-blend OSD1
++	 * scaler is used: blend at 1080p and scale once, like stock meson-fb
++	 * free_scale.
++	 */
++	if (ret == 0 && !mvps->pipeline->priv->vpu_data->max_osdblend_width) {
++		for (i = 0; i < MESON_MAX_OSDS; i++) {
++			if (!mvps->plane_info[i].enable)
++				continue;
++			osd_index = mvps->plane_index[i];
++			if (mvps->osd_scope_pre[osd_index].h_end + 1 > 1920 ||
++			    mvps->osd_scope_pre[osd_index].v_end + 1 > 1080) {
++				MESON_DRM_TRAVERSE("osd%d blend scope %ux%u over 1920x1080\n",
++						   osd_index + 1,
++						   mvps->osd_scope_pre[osd_index].h_end + 1,
++						   mvps->osd_scope_pre[osd_index].v_end + 1);
++				ret = -1;
++				break;
++			}
++		}
++	}
++
+ 	if (ret == 0 && mvps->num_plane > 0 &&
+ 	    mvps->pipeline->osd_version <= OSD_V2)
+ 		vpu_osd_shift_recalc(mvps);

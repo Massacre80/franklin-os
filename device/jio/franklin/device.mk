@@ -67,7 +67,9 @@ $(call inherit-product, device/amlogic/g12-common/g12.mk)
 ## Status LED input feedback (led_feedback/) and framework/SystemUI resource overlays (overlay/)
 PRODUCT_PACKAGES += \
     franklin_led_feedback \
+    franklin_debloat \
     FrameworksResOverlayFranklin \
+    FrameworksResOverlayFranklinProduct \
     SystemUIOverlayFranklin
 
 ## Stage 2: Native Vulkan RenderEngine (Mali-G31 r47p0: 179->0 GPU missed frames, 24ms->1ms GPU)
@@ -113,3 +115,8 @@ PRODUCT_PACKAGES += \
     FranklinTvSettings \
     FranklinKeyboard \
     FranklinVoiceOverlay
+
+# Boot animation: Pixel "Gemini Intelligence" animation re-cut for 1920x1080
+# (centre kept pixel-exact, edge glow widened to 16:9, frames trimmed via trim.txt).
+PRODUCT_COPY_FILES += \
+    device/jio/franklin/media/bootanimation.zip:$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip

@@ -1,3 +1,26 @@
+diff --git a/cmds/bootanimation/bootanimation_main.cpp b/cmds/bootanimation/bootanimation_main.cpp
+index 5ed73787157a..ccd1e9b0935e 100644
+--- a/cmds/bootanimation/bootanimation_main.cpp
++++ b/cmds/bootanimation/bootanimation_main.cpp
+@@ -20,6 +20,7 @@
+ #include <inttypes.h>
+ 
+ #include <binder/ProcessState.h>
++#include <unistd.h>
+ #include <binder/IServiceManager.h>
+ #include <cutils/properties.h>
+ #include <sys/resource.h>
+@@ -51,6 +52,10 @@ int main()
+         ALOGV("Boot animation starting.");
+         boot->run();
+         ALOGV("Boot animation finished.");
++        // The binder thread pool is still running and is never stopped. Returning would run
++        // static destructors under it, and a late callback then locks a destroyed mutex
++        // (FORTIFY abort on every boot). Nothing is left to clean up: leave without them.
++        _exit(0);
+     }
+     return 0;
+ }
 diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
 index f94ff44039c9..275e0c30ac22 100644
 --- a/services/core/java/com/android/server/audio/AudioService.java
@@ -36,6 +59,101 @@ index f94ff44039c9..275e0c30ac22 100644
  
      private MyHdmiControlStatusChangeListenerCallback mHdmiControlStatusChangeListenerCallback =
              new MyHdmiControlStatusChangeListenerCallback();
+diff --git a/services/core/java/com/android/server/display/LocalDisplayAdapter.java b/services/core/java/com/android/server/display/LocalDisplayAdapter.java
+index b1aa894e01c9..cca95cea76c4 100644
+--- a/services/core/java/com/android/server/display/LocalDisplayAdapter.java
++++ b/services/core/java/com/android/server/display/LocalDisplayAdapter.java
+@@ -510,22 +510,26 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+             }
+ 
+             // For a new display, we need to initialize the default mode ID.
++            // Franklin: best available mode replaces "currently active" in all three cases.
+             if (mDefaultModeId == INVALID_MODE_ID) {
+                 mDefaultModeId = activeRecord.mMode.getModeId();
+                 mDefaultModeGroup = mActiveSfDisplayMode.group;
+                 mActiveRenderFrameRate = renderFrameRate;
++                useBestModeAsDefaultLocked();
+             } else if (modesAdded && activeModeChanged) {
+                 Slog.d(TAG, "New display modes are added and the active mode has changed, "
+-                        + "use active mode as default mode.");
++                        + "use best available mode as default mode.");
+                 mDefaultModeId = activeRecord.mMode.getModeId();
+                 mDefaultModeGroup = mActiveSfDisplayMode.group;
+                 mActiveRenderFrameRate = renderFrameRate;
++                useBestModeAsDefaultLocked();
+             } else if (findSfDisplayModeIdLocked(mDefaultModeId, mDefaultModeGroup) < 0) {
+-                Slog.w(TAG, "Default display mode no longer available, using currently"
+-                        + " active mode as default.");
++                Slog.w(TAG, "Default display mode no longer available, using best available"
++                        + " mode as default.");
+                 mDefaultModeId = activeRecord.mMode.getModeId();
+                 mDefaultModeGroup = mActiveSfDisplayMode.group;
+                 mActiveRenderFrameRate = renderFrameRate;
++                useBestModeAsDefaultLocked();
+             }
+ 
+             // Determine whether the display mode specs' base mode is still there.
+@@ -572,6 +576,49 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+             return mDisplayDeviceConfig;
+         }
+ 
++        // Franklin: best available mode. Largest picture at >= 50 Hz, then the rate closest to
++        // 60 Hz. Used as the default mode whenever the user has not pinned one.
++        private DisplayModeRecord findBestModeRecordLocked() {
++            DisplayModeRecord best = null;
++            for (int i = 0; i < mSupportedModes.size(); i++) {
++                DisplayModeRecord record = mSupportedModes.valueAt(i);
++                Display.Mode mode = record.mMode;
++                if (mode.getParentModeId() != INVALID_MODE_ID || mode.getRefreshRate() < 49.5f) {
++                    continue;
++                }
++                if (best == null || isBetterDefaultMode(mode, best.mMode)) {
++                    best = record;
++                }
++            }
++            return best;
++        }
++
++        private static boolean isBetterDefaultMode(Display.Mode a, Display.Mode b) {
++            long areaA = (long) a.getPhysicalWidth() * a.getPhysicalHeight();
++            long areaB = (long) b.getPhysicalWidth() * b.getPhysicalHeight();
++            if (areaA != areaB) {
++                return areaA > areaB;
++            }
++            return Math.abs(a.getRefreshRate() - 60f) < Math.abs(b.getRefreshRate() - 60f);
++        }
++
++        /** Sets the default mode to the best available one; false if there is none. */
++        private boolean useBestModeAsDefaultLocked() {
++            DisplayModeRecord best = findBestModeRecordLocked();
++            if (best == null) {
++                return false;
++            }
++            for (SurfaceControl.DisplayMode sfMode : mSfDisplayModes) {
++                if (best.hasMatchingMode(sfMode)) {
++                    mDefaultModeId = best.mMode.getModeId();
++                    mDefaultModeGroup = sfMode.group;
++                    Slog.i(TAG, "Default mode: best available " + best.mMode);
++                    return true;
++                }
++            }
++            return false;
++        }
++
+         private int getPreferredModeId() {
+             return mUserPreferredModeId != INVALID_MODE_ID
+                     ? mUserPreferredModeId
+@@ -1177,6 +1224,10 @@ final class LocalDisplayAdapter extends DisplayAdapter {
+             if (userPreferredMode == null && mSystemPreferredModeId != INVALID_MODE_ID) {
+                 mDefaultModeId = mSystemPreferredModeId;
+             }
++            // Franklin: best available mode when the user un-pins the resolution.
++            if (userPreferredMode == null) {
++                useBestModeAsDefaultLocked();
++            }
+             Display.Mode matchingSupportedMode = findMatchingSupportedMode(userPreferredMode);
+             if (matchingSupportedMode != null) {
+                 mUserPreferredMode = matchingSupportedMode;
 diff --git a/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java b/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java
 index 31fae269b0f6..26a0f73aef7c 100644
 --- a/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java
