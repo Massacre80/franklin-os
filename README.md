@@ -124,11 +124,19 @@ Check the files before flashing:
 sha256sum franklin-aosp17-tv-20261209_r6-super.zip franklin-aosp17-boot-20261209-r3.img
 ```
 
-## Install
+## Prerequisites
 
-**You need:** a JHSD200 that already has [TWRP](https://github.com/Massacre80/franklin-twrp) as its recovery, a **USB mouse or
-keyboard** (the Jio remote does not work in TWRP), a computer with `adb`, and the two files above.
-Installing **erases all data** on the box.
+- **Device:** Jio JHSD200 (`franklin`) only. Do not use these images on another Jio or Amlogic device.
+- **Bootloader and recovery:** the bootloader must already be unlocked and [TWRP](https://github.com/Massacre80/franklin-twrp)
+  must already be installed. Unlocking is outside this guide; if the bootloader is locked, stop.
+- **Host and controls:** a computer with Android Platform Tools (`adb`), a USB data cable, and a USB mouse or keyboard
+  for TWRP (the Jio remote does not work there).
+- **Files:** use the r6 `super` ZIP and its paired r3 boot image from the same release. Verify both SHA-256 values
+  shown above before installing; never mix files from different releases.
+- **Data and risk:** back up anything you need first. Installation formats `/data` and permanently erases user data.
+  Jio boxes have no unbrick path; do not proceed unless you accept that risk.
+
+## Install
 
 1. **Start TWRP.** Unplug the box, hold the **reset button**, plug it back in and keep holding until TWRP appears.
 2. **Format Data.** *Wipe → Format Data*, type `yes`.

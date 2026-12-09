@@ -3,7 +3,7 @@
 # Writes nothing else: boot/vbmeta/dtbo/recovery/env are hashed before and after and must be unchanged.
 set -euo pipefail
 Z="$1"
-A="adb -s RFLSBBGD2163813"
+A="adb ${ADB_SERIAL:+-s $ADB_SERIAL}"   # set ADB_SERIAL if more than one device is connected
 ZSHA=$(sha256sum "$Z" | cut -d' ' -f1)
 wait_rec() { for i in $(seq 1 60); do $A get-state 2>/dev/null | grep -q recovery && $A shell 'test -e /sbin/twrp -o -e /system/bin/twrp' 2>/dev/null && return 0; sleep 3; done; echo "no recovery"; exit 1; }
 hashes() { $A shell 'for p in boot vbmeta dtbo recovery env; do echo "$p $(sha256sum /dev/block/by-name/$p | cut -d" " -f1)"; done'; }
