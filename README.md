@@ -21,6 +21,7 @@
   <a href="#download">Download</a> ·
   <a href="#install">Install</a> ·
   <a href="#build-from-source">Build from source</a> ·
+  <a href="#no-content-included">No content included</a> ·
   <a href="#status-and-known-limitations">Known limitations</a> ·
   <a href="#credits">Credits</a>
 </p>
@@ -63,7 +64,7 @@
 
 | | |
 |---|---|
-| **Home screen** | Nuvio-based launcher: Home, Discover, Library, Calendar, Live TV, Sports and Apps, with Stremio-style addons (Cinemeta by default) |
+| **Home screen** | Nuvio-based launcher: Home, Discover, Library, Calendar, Live TV, Sports and Apps, with Stremio-style add-ons (only the metadata add-ons Cinemeta and OpenSubtitles are preinstalled) |
 | **Live TV** | Programme guide, live preview, favourites and channel groups for your own IPTV playlist |
 | **Screensaver** | "Art and clock": popular films and your Continue Watching, with the subject cut out on the box (U²-Net) and a clock, font and title placement chosen per picture |
 | **Google** | Play Store and Google services (MindTheGapps Android TV, minimal: no Google TV launcher or ads) |
@@ -72,6 +73,20 @@
 | **HDMI & audio** | HDMI-CEC, HDMI audio selection, volume and key sounds |
 | **Speed** | Every Franklin app is compiled ahead of time at build time (ART speed-profile), so nothing compiles on first boot |
 | **Hardware** | Amlogic S905X2 (G12A), Mali-G31, 2 GB RAM, 8 GB eMMC. See [HARDWARE.md](docs/HARDWARE.md) |
+
+## No content included
+
+Franklin OS ships **no streams, no add-ons that provide video, no IPTV playlists and no content of any kind**.
+It is a clean system and an empty player: you add your own sources.
+
+- The only add-ons installed by default are the official, metadata-only **Cinemeta** (titles, posters and
+  artwork) and **OpenSubtitles** (subtitles). Neither provides video.
+- Live TV starts with no playlist. It plays the M3U/XMLTV playlists *you* add from a provider you're entitled to use.
+- The screensaver shows artwork and titles from Cinemeta's public catalogue and your own Continue Watching.
+- The screenshots above come from our own box, with sources we added ourselves. Those sources are not part of the ROM.
+
+We do not provide, link to or endorse sources of pirated content. Use the box only with content you have the
+right to watch.
 
 ## Download
 
@@ -217,15 +232,43 @@ MindTheGapps full). Both share the device tree and kernel and differ only in the
 
 ## Credits
 
-- [AOSP](https://source.android.com/) — Android 17 (`android-17.0.0_r2`).
-- [LineageOS](https://github.com/LineageOS) — Amlogic G12 device, kernel and hardware trees;
-  [TheMuppets](https://github.com/TheMuppets) — G12 vendor blobs.
-- [MindTheGapps](https://github.com/MindTheGapps) — Google apps for Android TV.
-- [NuvioTV](https://github.com/NuvioMedia/NuvioTV) and [NuvioPlusIPTV](https://github.com/homelessbrian/NuvioPlusIPTV)
-  — the home screen this launcher is built on (GPL-3.0).
-- [U²-Net](https://github.com/xuebinqin/U-2-Net) (Apache-2.0) on [LiteRT](https://ai.google.dev/edge/litert) — the
-  screensaver's subject cut-outs.
-- [TWRP](https://twrp.me/) — recovery.
+**Home screen**
+
+- [Nuvio + IPTV](https://github.com/homelessbrian/NuvioPlusIPTV) by homelessbrian (GPL-3.0): the direct base of the
+  Franklin home screen (Live TV guide, Multiview, Sports hub, Calendar and recordings).
+- [NuvioTV](https://github.com/NuvioMedia/NuvioTV) by NuvioMedia (GPL-3.0): the original Nuvio TV app that
+  Nuvio + IPTV is built on.
+
+**ROM base**
+
+- [Android Open Source Project](https://source.android.com/): Android 17 TV (`android-17.0.0_r2`).
+- [LineageOS](https://github.com/LineageOS): the Amlogic G12 device trees
+  ([common](https://github.com/LineageOS/android_device_amlogic_common),
+  [g12-common](https://github.com/LineageOS/android_device_amlogic_g12-common)) and the
+  [Amlogic 5.15 kernel](https://github.com/LineageOS/android_kernel_amlogic_kernel-5.15), with its
+  [common drivers](https://github.com/LineageOS/android_kernel_amlogic_common_drivers) and
+  [media modules](https://github.com/LineageOS/android_kernel_amlogic_media-modules).
+- [TheMuppets](https://github.com/TheMuppets/proprietary_vendor_amlogic_g12-common): Amlogic G12 vendor files.
+- [MindTheGapps](https://github.com/MindTheGapps/vendor_gapps_tv): Google apps for Android TV.
+- [TWRP](https://twrp.me/): recovery.
+
+**Libraries and assets used by the home screen**
+
+- [AndroidX Media3 / ExoPlayer](https://github.com/androidx/media) and
+  [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android): playback.
+- [Coil](https://github.com/coil-kt/coil): images.
+- [Haze](https://github.com/chrisbanes/haze): blur effects.
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [Silero VAD](https://github.com/snakers4/silero-vad):
+  on-device speech for subtitle sync.
+- [Comskip](https://github.com/erikkaashoek/Comskip): commercial detection in recordings.
+- [tv-logos](https://github.com/tv-logo/tv-logos): channel logos.
+- [U²-Net](https://github.com/xuebinqin/U-2-Net) (Apache-2.0) and [LiteRT](https://github.com/google-ai-edge/LiteRT):
+  screensaver cut-outs.
+
+**Fonts**
+
+- [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), [Inter](https://github.com/rsms/inter) and
+  [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), all under the SIL Open Font License.
 
 ## License and disclaimer
 
