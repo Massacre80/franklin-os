@@ -10,9 +10,46 @@ Private development repository tracking our clean AOSP 17 TV (`CP4A.261205.010`)
 | `vendor/jio/franklin/` | Device vendor blobs (Mali-G31 `r47p0`, `libchrome_a16` for `c2.amlogic`) |
 | `kernel/vendor/jio/franklin-build/` | Kleaf `BUILD.bazel`, `build.config.franklin`, `franklin.fragment`, `modules.bzl` |
 | `kernel/dts/` | `g12a_s905x2_u212_franklin.dts` and verbatim stock `partition_mbox_franklin.dtsi` |
-| `patches/` | Exact `git diff` patches against `device/amlogic/common`, `device/amlogic/g12-common`, `frameworks/base`, `frameworks/native`, `frameworks/opt/net/wifi`, `external/wpa_supplicant_8`, `vendor/amlogic/g12-common` (binary, `git apply`), `kernel-5.15/vendor/amlogic/common_drivers` and `kernel-5.15/vendor/amlogic/media-modules` (G12A encoder firmware fix) |
-| `scripts/` | Build, kernel import, DTS generation, and ELF/init audit scripts |
+| `device/lineage/sepolicy/` | LineageOS sepolicy pieces (libperfmgr, libion) the Amlogic trees include; not in any manifest, so kept here |
+| `patches/` | Exact patches against the manifest revisions, applied with `scripts/apply_patches.sh`: `device/amlogic/common`, `device/amlogic/g12-common`, `vendor/amlogic/g12-common` (binary), `frameworks/base`, `frameworks/native`, `frameworks/opt/net/wifi`, `external/wpa_supplicant_8`, `hardware/realtek`, `vendor/gapps_tv` (MindTheGapps AOT profiles), `kernel-5.15/vendor/amlogic/common_drivers` (franklin DTS, HDMI-TX, DRM pipeline, TDM audio) and `kernel-5.15/vendor/amlogic/media-modules` |
+| `manifests/` | `franklin.xml` + `kernel-5.15.xml` (local manifests, branch-tracking) and `snapshot-r6.xml` (every project pinned to the commit r6 was built from) |
+| `release/boot/` | The r3 boot image flashed with r5/r6 (kernel + DTB loader), and its header |
+| `scripts/` | Build, kernel import, DTS generation, and ELF/init audit scripts; `scripts/build/` the falcon build / package / flash scripts; `scripts/apply_patches.sh` |
 | `docs/` | Verified hardware reference (`HARDWARE.md` v3), lean roadmap (`PLAN_LEAN.md`), A17 patch notes (`PATCHES_A17.md`), jank fix report (`JANK_FIX_20261204.md`) |
+
+## Rebuilding r6 exactly (nuvio)
+
+What is flashed on the box (r6, 2026-12-09): the super-only ZIP built from this branch plus the r3 boot image in
+`release/boot/` (SHA-256 `ceb65068db27decfeab521a88ba978b69c964cdc22378660a4415eb04b2a9215`). The launcher APK in
+`device/jio/franklin/FranklinTvUiApps/` is built from github.com/Massacre80/franklin-nuvio-launcher (branch `franklin`).
+
+```
+# 1. Sync AOSP 17 + the franklin projects at the exact r6 commits
+mkdir aosp17 && cd aosp17
+repo init -u https://android.googlesource.com/platform/manifest -b android-17.0.0_r2
+cp <this repo>/manifests/snapshot-r6.xml .repo/manifests/franklin-r6.xml
+repo init -m franklin-r6.xml && repo sync -c -j8
+
+# 2. Franklin trees (not in any manifest)
+cp -r <this repo>/device/jio  device/jio
+cp -r <this repo>/device/lineage  device/lineage
+cp -r <this repo>/vendor/jio  vendor/jio
+cp -r <this repo>/kernel/vendor/jio  kernel/platform/kernel-5.15/vendor/jio
+cp <this repo>/scripts/build/*.sh ~/aosp17_work/      # scripts expect ~/aosp17 and ~/aosp17_work
+git lfs pull                                          # in this repo first: the APKs are LFS objects
+
+# 3. Patches (also links common_drivers into the kernel tree)
+<this repo>/scripts/apply_patches.sh ~/aosp17
+
+# 4. Build super + package the TWRP ZIP (super only)
+bash ~/aosp17_work/build_full.sh
+bash ~/aosp17_work/package_super_zip.sh <tag>
+```
+
+The kernel itself is prebuilt in `device/jio/franklin/prebuilt/kernel/` (r3); to rebuild it run
+`scripts/build/build_kernel.sh` (Kleaf, `//vendor/jio/franklin-build:franklin_dist`) and `scripts/import_kernel.sh`.
+Flash with `scripts/build/flash_final.sh <zip>`: super only, boot/vbmeta/dtbo/recovery/env hashed before and after,
+`/data` formatted. Never flash vbmeta, dtbo, recovery, bootloader or env.
 
 ## Branches
 | Branch | HOME launcher | GApps |

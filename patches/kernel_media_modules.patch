@@ -20,3 +20,17 @@ index eebbfed..437bc3d 100644
  		(get_cpu_major_id() == AM_MESON_CPU_MAJOR_ID_TL1) ||
  		(get_cpu_major_id() == AM_MESON_CPU_MAJOR_ID_SM1)) {
  		return false;
+diff --git a/drivers/frame_provider/decoder_v4l/mpeg4/vmpeg4_multi.c b/drivers/frame_provider/decoder_v4l/mpeg4/vmpeg4_multi.c
+index f8ad415..f1b6c57 100644
+--- a/drivers/frame_provider/decoder_v4l/mpeg4/vmpeg4_multi.c
++++ b/drivers/frame_provider/decoder_v4l/mpeg4/vmpeg4_multi.c
+@@ -2739,7 +2739,8 @@ static void vmpeg4_local_init(struct vdec_mpeg4_hw_s *hw)
+ 			CODEC_MM_FLAGS_CMA_CLEAR |
+ 			CODEC_MM_FLAGS_FOR_VDECODER | tvp_flag,
+ 			BMMU_ALLOC_FLAGS_WAIT);
+-	if (hw->mm_blk_handle) {
++	/* Report NO_MEM only when the bmmu box allocation actually failed (was inverted). */
++	if (!hw->mm_blk_handle) {
+ 		vdec_v4l_post_error_event(ctx, DECODER_EMERGENCY_NO_MEM);
+ 	}
+ 

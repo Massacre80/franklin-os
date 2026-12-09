@@ -105,8 +105,11 @@
 		dmaheap_fb_reserved:heap-fb {
 			compatible = "shared-dma-pool";
 			reusable;
-			/* 1080p STB androidT size 56M */
-			size = <0x0 0x3800000>;
+			/* Franklin: 2560x1440 UI. 1080p base 56M + 2560x1440x4x3
+			 * (3 x 16M, 4M aligned) = 104M. Room for the old 1080p client
+			 * targets while 1440p ones are allocated on a mode switch.
+			 */
+			size = <0x0 0x6800000>;
 			alignment = <0x0 0x400000>;
 		};
 		dmaheap_cma_reserved:heap-gfx {

@@ -1,0 +1,20 @@
+boot magic: ANDROID!
+kernel_size: 13636119
+kernel load address: 0x01080000
+ramdisk size: 2165429
+ramdisk load address: 0xfff88000
+second bootloader size: 70903
+second bootloader load address: 0xffe88000
+kernel tags load address: 0xfef88100
+page size: 2048
+os version: 17.0.0
+os patch level: 2026-12
+boot image header version: 2
+product name: 
+command line args: androidboot.dynamic_partitions=true androidboot.boot_devices=ffe07000.emmc console=null androidboot.dtbo_idx=0 hdr_policy=1 otg_device=1
+additional command line args: 
+recovery dtbo size: 0
+recovery dtbo offset: 0x0000000000000000
+boot header size: 1660
+dtb size: 70903
+dtb address: 0x0000000001f00000
