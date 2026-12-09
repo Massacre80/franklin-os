@@ -112,10 +112,11 @@ right to watch.
 | `franklin-aosp17-tv-20261209_r6-super.zip` (system, TWRP installer, writes `super` only) | 853 MiB | `db4ddc3e3b98090830979da9ee4b96a8ba5f8364adc51d7ca647f2040de8470e` |
 | `franklin-aosp17-boot-20261209-r3.img` (kernel, paired with r6) | 15.2 MiB | `ceb65068db27decfeab521a88ba978b69c964cdc22378660a4415eb04b2a9215` |
 
-**SourceForge:** `<!-- TODO: SourceForge link -->` *(link coming soon)*
-
+**Download from [GitHub Releases → r6](https://github.com/Massacre80/franklin-os/releases/tag/r6).**
 The boot image is also in this repository at [`release/boot/`](release/boot/). Use these two files together:
 never pair a super ZIP with a boot image from another release.
+
+TWRP for this box is in its own repository: [franklin-twrp](https://github.com/Massacre80/franklin-twrp/releases).
 
 Check the files before flashing:
 
