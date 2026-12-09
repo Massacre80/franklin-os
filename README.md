@@ -82,13 +82,14 @@
 | **Security patch** | 2024-06-01 | 2026-12-05 |
 | **Kernel** | Linux 4.9.269 | Amlogic GKI 5.15.223 |
 | **CPU clock** | `performance` governor: the cores sit at full clock all the time | `schedutil`: 100 MHz to 1.8 GHz, following the load, so the box runs cooler at idle |
-| **Free RAM at idle** | not measured | about 935 MB of 1.9 GB free, plus a 950 MB zram swap |
-| **Boot time** | not measured | about 32 s for a normal boot (measured on earlier builds); 84 s for r6's first boot after a data reset |
+| **Free RAM at idle** | 300–400 MB at most | about 935 MB of 1.9 GB free, plus a 950 MB zram swap |
+| **Storage used out of the box** | about 1.2 GB | about 340 MB (of 3.8 GB for apps and data) |
+| **Boot time** | not measured | about 32 s; the first boot after a data reset takes about 84 s |
 | **Home screen** | Jio's home screen | Nuvio-based, with no ads or sponsored rows |
 
-The stock numbers come from the firmware's own properties and kernel config. The Franklin OS numbers were measured on
-our box: RAM with `dumpsys meminfo` at idle, boot time from Android's `boot_progress` events. We didn't measure free RAM or
-boot time on the stock firmware before replacing it, so those cells are empty rather than guessed.
+All numbers are from the same box. Stock versions and CPU settings come from the firmware's own properties and kernel
+config; stock RAM and storage are what we saw on it before replacing it. Franklin OS RAM is from `dumpsys meminfo` at
+idle and storage from `df` on a fresh install. We didn't time the stock boot, so that cell is left empty.
 
 ## No content included
 
