@@ -208,8 +208,8 @@ The ROM build re-signs the APK with the platform key and compiles it ahead of ti
   Other remotes, HDMI sinks and streaming apps have had little testing.
 - **SELinux is enforcing.** Security patch level 2026-12-05. `userdebug` build with test keys.
 - **`/data` is not encrypted.** File-based encryption is off, as on the stock Jio firmware.
-- **DRM is unverified.** OP-TEE and Widevine components are present, but streaming-app playback and certification
-  are not verified.
+- **Widevine L1 is reported, streaming apps are untested.** The box reports Widevine security level L1, but
+  playback in Netflix, Prime Video, Disney+ and other DRM streaming apps has not been verified yet.
 - **Earlier builds** reported open items in the automated verifier (kernel / DTB-loader layout checks,
   `LeanbackIME` and `TvSampleLeanbackLauncher` absent, FBE off). They are being worked through.
 
