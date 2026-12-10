@@ -1,0 +1,2 @@
+user=_app isPrivApp=true name=com.google.android.apps.mediashell domain=mediashell type=privapp_data_file levelFrom=user
+user=_app isPrivApp=true name=com.google.android.apps.mediashell:* domain=mediashell type=privapp_data_file levelFrom=user

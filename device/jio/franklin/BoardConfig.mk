@@ -64,6 +64,8 @@ BOARD_WPA_SUPPLICANT_PRIVATE_LIB_SOONG := //hardware/realtek/wlan:lib_driver_cmd
 
 ## SELinux: franklin vendor additions (te_macros: rw_dir_file used by g12 sepolicy)
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
+SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/system_ext/public
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/system_ext/private
 
 ## Apps render through Skia Vulkan (HWUI), like SurfaceFlinger's RenderEngine already does.
 ## Sets ro.hwui.use_vulkan=true in vendor/build.prop (build/make/core/sysprop_config.mk).
