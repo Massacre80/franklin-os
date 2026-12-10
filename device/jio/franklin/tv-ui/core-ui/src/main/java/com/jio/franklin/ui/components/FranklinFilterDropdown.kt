@@ -14,8 +14,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -69,6 +72,7 @@ data class FranklinDropdownOption(
     val label: String,
     val value: String,
     val trailing: String? = null,
+    val leadingIcon: ImageVector? = null,
 )
 
 /**
@@ -190,10 +194,26 @@ fun FranklinFilterDropdown(
         }
 
         if (expanded || !menuState.isIdle || menuState.currentState) {
-            val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
+            val density = LocalDensity.current
+            val gap = with(density) { 6.dp.roundToPx() }
+            val margin = with(density) { com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal.roundToPx() }
+            // Under the pill, left edges lined up; a menu wider than the room to the right of the
+            // pill slides left so it stays inside the screen margin (the View pill sits at the edge).
+            val position = remember(gap, margin) {
+                object : androidx.compose.ui.window.PopupPositionProvider {
+                    override fun calculatePosition(
+                        anchorBounds: androidx.compose.ui.unit.IntRect,
+                        windowSize: androidx.compose.ui.unit.IntSize,
+                        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                        popupContentSize: androidx.compose.ui.unit.IntSize,
+                    ): IntOffset {
+                        val maxX = windowSize.width - margin - popupContentSize.width
+                        return IntOffset(anchorBounds.left.coerceAtMost(maxX).coerceAtLeast(margin.coerceAtMost(anchorBounds.left)), anchorBounds.bottom + gap)
+                    }
+                }
+            }
             Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(0, anchorHeight + gap),
+                popupPositionProvider = position,
                 onDismissRequest = { onExpandedChange(false) },
                 properties = PopupProperties(focusable = true),
             ) {
@@ -307,13 +327,30 @@ private fun DropdownRow(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxHeight()
-                .padding(horizontal = 14.dp),
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 40.dp)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (option.leadingIcon != null) {
+                Box(
+                    modifier = Modifier.size(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = option.leadingIcon,
+                        contentDescription = null,
+                        tint = if (focused) colors.onPrimary else colors.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
             Text(
                 text = option.label,
-                style = typography.body.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                style = typography.sidebarLabel.copy(
+                    fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
+                ),
                 color = content,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -324,18 +361,19 @@ private fun DropdownRow(
                 Text(
                     text = it,
                     style = typography.caption,
-                    color = if (focused) colors.onPrimary.copy(alpha = 0.62f) else colors.onSurfaceMuted,
+                    color = if (focused) colors.onPrimary.copy(alpha = 0.68f) else colors.onSurfaceMuted,
                     maxLines = 1,
                 )
-                Spacer(Modifier.width(8.dp))
             }
             if (selected) {
-                Icon(
-                    imageVector = FranklinHugeIcons.Check,
-                    contentDescription = null,
-                    tint = content,
-                    modifier = Modifier.size(14.dp),
-                )
+                Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = FranklinHugeIcons.Check,
+                        contentDescription = null,
+                        tint = content,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
         }
     }
