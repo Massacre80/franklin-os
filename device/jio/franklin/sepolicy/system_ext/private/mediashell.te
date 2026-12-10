@@ -1,13 +1,13 @@
 # Google Cast built-in receiver (com.google.android.apps.mediashell).
-# Mirrors priv_app_36 permissions while presenting the standard "mediashell"
+# Mirrors priv_app_36 permissions while presenting the stock Franklin "mediashell_app"
 # SELinux domain expected by stock Widevine WVCdm for Cast signRSA.
-typeattribute mediashell coredomain;
+typeattribute mediashell_app coredomain;
 
-app_domain(mediashell)
-net_domain(mediashell)
-bluetooth_domain(mediashell)
-priv_app_domain(mediashell)
+app_domain(mediashell_app)
+net_domain(mediashell_app)
+bluetooth_domain(mediashell_app)
+priv_app_domain(mediashell_app)
 
-allow mediashell domain:memfd_file ioctl;
-allowxperm mediashell domain:memfd_file ioctl ashmem_ioctls;
-allow mediashell ashmem_libcutils_device:chr_file open;
+allow mediashell_app domain:memfd_file ioctl;
+allowxperm mediashell_app domain:memfd_file ioctl ashmem_ioctls;
+allow mediashell_app ashmem_libcutils_device:chr_file open;
