@@ -59,6 +59,9 @@ fun FranklinTvTheme(
     CompositionLocalProvider(
         LocalFranklinColors provides colors,
         LocalFranklinTypography provides typography,
+        // One way of scrolling to off-screen items everywhere (FranklinScroll).
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides
+            com.jio.franklin.ui.motion.rememberFranklinBringIntoViewSpec(),
     ) {
         MaterialTheme(
             colorScheme = tvColorScheme,

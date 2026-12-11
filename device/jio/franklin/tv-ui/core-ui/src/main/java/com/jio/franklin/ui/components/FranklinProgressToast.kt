@@ -1,6 +1,7 @@
 package com.jio.franklin.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -18,13 +19,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -106,7 +110,7 @@ fun FranklinProgressToast(
             shown = false
         }
     }
-    val target = if (finishing) 1f else lastProgress
+    val target = if (finishing) 1f else lastProgress?.takeIf { it > 0f && !it.isNaN() }
 
     AnimatedVisibility(
         visible = shown,
@@ -155,49 +159,63 @@ fun FranklinProgressToast(
     }
 }
 
-/** The toast's slim bar: 4dp, on a track one step lighter than the toast so it reads. */
+/**
+ * The toast's slim bar: 4dp, on a track one step lighter than the toast so it reads.
+ * Drawn in the Draw phase (`drawBehind`) so indeterminate sweeps never trigger layout passes.
+ * Any `null` or `<= 0f` progress renders the smooth indeterminate sweep instead of a frozen dot.
+ */
 @Composable
 private fun ToastBar(progress: Float?) {
     val colors = FranklinTheme.colors
-    Box(
+    val determinate = progress != null && progress > 0f && !progress.isNaN()
+    val shownFraction = animateFloatAsState(
+        targetValue = (progress ?: 0f).coerceIn(0f, 1f),
+        animationSpec = FranklinMotion.defaultEffects(),
+        label = "toastProgress",
+    )
+    val sweep = if (!determinate) {
+        rememberInfiniteTransition(label = "toastSweep").animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "toastSweepPhase",
+        )
+    } else {
+        null
+    }
+    Spacer(
         modifier = Modifier
             .fillMaxWidth()
             .height(4.dp)
             .clip(TrackShape)
-            .background(colors.surfaceContainerHighest),
-    ) {
-        if (progress != null) {
-            val shownFraction by animateFloatAsState(
-                targetValue = progress.coerceIn(0f, 1f),
-                animationSpec = FranklinMotion.defaultEffects(),
-                label = "toastProgress",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(shownFraction.coerceAtLeast(0.02f))
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(colors.primary),
-            )
-        } else {
-            val sweep = rememberInfiniteTransition(label = "toastSweep")
-            val start by sweep.animateFloat(
-                initialValue = 0f,
-                targetValue = 0.7f,
-                animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse),
-                label = "toastSweepStart",
-            )
-            Row(Modifier.fillMaxWidth().fillMaxHeight()) {
-                if (start > 0f) Box(Modifier.weight(start).fillMaxHeight())
-                Box(
-                    Modifier
-                        .weight(0.3f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(colors.primary),
-                )
-                if (start < 0.7f) Box(Modifier.weight(0.7f - start).fillMaxHeight())
-            }
-        }
-    }
+            .background(colors.surfaceContainerHighest)
+            .drawBehind {
+                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                if (determinate) {
+                    val fillW = (size.width * shownFraction.value.coerceIn(0.03f, 1f))
+                    drawRoundRect(
+                        color = colors.primary,
+                        topLeft = Offset.Zero,
+                        size = Size(fillW, size.height),
+                        cornerRadius = radius,
+                    )
+                } else {
+                    val phase = sweep?.value ?: 0f
+                    val segW = size.width * 0.35f
+                    val left = (phase * size.width).coerceAtLeast(0f)
+                    val right = (phase * size.width + segW).coerceAtMost(size.width)
+                    if (right > left) {
+                        drawRoundRect(
+                            color = colors.primary,
+                            topLeft = Offset(left, 0f),
+                            size = Size(right - left, size.height),
+                            cornerRadius = radius,
+                        )
+                    }
+                }
+            },
+    )
 }

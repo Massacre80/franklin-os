@@ -5,12 +5,19 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import com.jio.franklin.ui.motion.FranklinMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -344,7 +351,8 @@ fun FranklinSlider(
 }
 
 /**
- * M3E Linear Progress Indicator (determinate or indeterminate pulse).
+ * M3E Linear Progress Indicator (determinate or smooth draw-phase indeterminate sweep).
+ * Any `null` or `<= 0f` progress renders the indeterminate sweep instead of a frozen dot.
  */
 @Composable
 fun FranklinProgressBar(
@@ -352,41 +360,57 @@ fun FranklinProgressBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = FranklinTheme.colors
-    Box(
+    val determinate = progress != null && progress > 0f && !progress.isNaN()
+    val shownFraction = animateFloatAsState(
+        targetValue = (progress ?: 0f).coerceIn(0f, 1f),
+        animationSpec = FranklinMotion.defaultEffects(),
+        label = "progressBar",
+    )
+    val sweep = if (!determinate) {
+        rememberInfiniteTransition(label = "progress").animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "progressSweep",
+        )
+    } else {
+        null
+    }
+    Spacer(
         modifier = modifier
             .fillMaxWidth()
             .height(6.dp)
             .clip(CircleShape)
-            .background(colors.surfaceContainerHigh),
-    ) {
-        if (progress != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progress.coerceIn(0.02f, 1f))
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(colors.primary),
-            )
-        } else {
-            val infinite = rememberInfiniteTransition(label = "progress")
-            val frac by infinite.animateFloat(
-                initialValue = 0.15f,
-                targetValue = 0.85f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(1100, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "progressFrac",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(frac)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(colors.secondary),
-            )
-        }
-    }
+            .background(colors.surfaceContainerHigh)
+            .drawBehind {
+                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                if (determinate) {
+                    val fillW = size.width * shownFraction.value.coerceIn(0.03f, 1f)
+                    drawRoundRect(
+                        color = colors.primary,
+                        topLeft = Offset.Zero,
+                        size = Size(fillW, size.height),
+                        cornerRadius = radius,
+                    )
+                } else {
+                    val phase = sweep?.value ?: 0f
+                    val segW = size.width * 0.35f
+                    val left = (phase * size.width).coerceAtLeast(0f)
+                    val right = (phase * size.width + segW).coerceAtMost(size.width)
+                    if (right > left) {
+                        drawRoundRect(
+                            color = colors.primary,
+                            topLeft = Offset(left, 0f),
+                            size = Size(right - left, size.height),
+                            cornerRadius = radius,
+                        )
+                    }
+                }
+            },
+    )
 }
 
 /**

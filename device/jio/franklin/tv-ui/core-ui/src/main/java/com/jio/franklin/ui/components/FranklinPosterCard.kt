@@ -101,6 +101,10 @@ fun FranklinPosterCard(
     progress: Float? = null,
     badge: (@Composable () -> Unit)? = null,
     drawContainer: Boolean = true,
+    /** Title lines: 2 for posters; 1 for wide tiles whose art should show (Paper Calendar agenda). */
+    titleMaxLines: Int = 2,
+    /** [badge] at the top right instead of before the tag (Paper Calendar agenda: Premiere, New, Live). */
+    badgeAtEnd: Boolean = false,
     image: @Composable BoxScope.() -> Unit,
 ) {
     val colors = FranklinTheme.colors
@@ -201,9 +205,9 @@ fun FranklinPosterCard(
                 Text(
                     text = title,
                     // A step under body (12.5) so two lines hold longer titles on a 141dp tile.
-                    style = typography.buttonCompact,
+                    style = if (titleMaxLines == 1) typography.body.copy(fontWeight = FontWeight.SemiBold) else typography.buttonCompact,
                     color = colors.onSurface,
-                    maxLines = 2,
+                    maxLines = titleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (!caption.isNullOrBlank()) {
@@ -245,10 +249,16 @@ fun FranklinPosterCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        badge?.invoke()
+                        if (!badgeAtEnd) badge?.invoke()
                         if (!tag.isNullOrBlank()) FranklinTileChip(text = tag)
                     }
-                    if (!rating.isNullOrBlank()) FranklinTileChip(text = rating, icon = FranklinHugeIcons.Star)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (badgeAtEnd) badge?.invoke()
+                        if (!rating.isNullOrBlank()) FranklinTileChip(text = rating, icon = FranklinHugeIcons.Star)
+                    }
                 }
             }
         }

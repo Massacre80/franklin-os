@@ -71,4 +71,6 @@ data class AssistantState(
     val online: Boolean = true,
     /** Increments every time the overlay is invoked; restarts the entrance animation. */
     val invocation: Int = 0,
+    /** Closing: the overlay plays its exit and then calls [AssistantController.finishClose]. */
+    val closing: Boolean = false,
 )

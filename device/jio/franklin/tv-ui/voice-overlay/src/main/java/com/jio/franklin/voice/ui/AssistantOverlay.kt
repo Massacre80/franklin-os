@@ -1,6 +1,10 @@
 package com.jio.franklin.voice.ui
 
 import androidx.compose.animation.AnimatedContent
+import com.jio.franklin.ui.motion.FranklinMotion
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -80,6 +84,7 @@ import com.jio.franklin.voice.engine.ErrorKind
 import com.jio.franklin.voice.engine.Phase
 import kotlin.math.sin
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun AssistantOverlay(controller: AssistantController) {
     val state by controller.state.collectAsState()
@@ -96,16 +101,31 @@ fun AssistantOverlay(controller: AssistantController) {
         else -> GlowMood.Idle
     }
 
-    // Invoke (spec 03): the pill grows from a 56 dp circle rising 24 dp; the bloom fades in over 400 ms.
+    // Invoke (spec 03): the pill grows from a 56 dp circle rising 24 dp on the entrance curve
+    // (decelerating, no overshoot); the bloom fades in with it.
     val enter = remember(state.invocation) { Animatable(if (motion) 0f else 1f) }
     val bloomIn = remember(state.invocation) { Animatable(0f) }
     LaunchedEffect(state.invocation) {
-        if (motion) enter.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 1400f))
+        if (motion) enter.animateTo(1f, tween(AssistantMotion.EnterMs, easing = FranklinMotion.Ease.Entrance))
     }
-    LaunchedEffect(state.invocation) { bloomIn.animateTo(1f, tween(if (motion) 400 else 150)) }
-    val expandedScrim by androidx.compose.animation.core.animateFloatAsState(if (state.expanded) 1f else 0f, tween(300), label = "scrim")
+    LaunchedEffect(state.invocation) {
+        bloomIn.animateTo(1f, tween(if (motion) AssistantMotion.EnterMs + 50 else 150, easing = FranklinMotion.Ease.Standard))
+    }
+    // Closing: everything fades and the pill drops away, then the session hides.
+    val exit = remember(state.invocation) { Animatable(0f) }
+    LaunchedEffect(state.closing, state.invocation) {
+        if (state.closing) {
+            exit.animateTo(1f, tween(if (motion) AssistantMotion.ExitMs else 60, easing = FranklinMotion.Ease.Standard))
+            controller.finishClose()
+        } else if (exit.value != 0f) {
+            exit.animateTo(0f, tween(FranklinMotion.Duration.Quick, easing = FranklinMotion.Ease.Entrance))
+        }
+    }
+    val expandedScrim by androidx.compose.animation.core.animateFloatAsState(
+        if (state.expanded) 1f else 0f, tween(AssistantMotion.MorphMs, easing = FranklinMotion.Ease.Standard), label = "scrim",
+    )
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - exit.value; translationY = exit.value * 16.dp.toPx() }) {
         Box(
             Modifier.fillMaxSize().graphicsLayer { alpha = bloomIn.value }.background(
                 Brush.verticalGradient(
@@ -116,13 +136,23 @@ fun AssistantOverlay(controller: AssistantController) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = expandedScrim }.background(Color(0xD108090C)))
         AssistantGlow(mood, level, motion, Modifier.fillMaxSize().graphicsLayer { alpha = bloomIn.value })
 
-        AnimatedContent(
-            targetState = state.expanded,
-            transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
-            label = "expand",
-        ) { expanded ->
-            if (expanded) FullScreenAssistant(state, controller, level)
-            else CompactAssistant(state, controller, level, enter.value)
+        // Half screen ↔ full screen as one layout changing (Motion's layoutId): the pill, the
+        // question, the answer and each result tile move to their new places; the rest cross-fades.
+        SharedTransitionLayout {
+            AnimatedContent(
+                targetState = state.expanded,
+                transitionSpec = {
+                    fadeIn(tween(FranklinMotion.Duration.Base, delayMillis = 80, easing = FranklinMotion.Ease.Entrance)) togetherWith
+                        fadeOut(tween(FranklinMotion.Duration.Quick, easing = FranklinMotion.Ease.Standard)) using
+                        SizeTransform(clip = false)
+                },
+                label = "expand",
+            ) { expanded ->
+                CompositionLocalProvider(LocalAssistantShared provides AssistantShared(this@SharedTransitionLayout, this@AnimatedContent)) {
+                    if (expanded) FullScreenAssistant(state, controller, level)
+                    else CompactAssistant(state, controller, level, enter.value)
+                }
+            }
         }
     }
 }
@@ -144,8 +174,10 @@ private fun CompactAssistant(state: AssistantState, controller: AssistantControl
                 targetState = state,
                 contentKey = { "${phaseKey(it.phase)}:${it.suggestions.size}:${it.tryChips.size}" },
                 transitionSpec = {
-                    (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(260)) { it / 6 }) togetherWith
-                        fadeOut(tween(120)) using SizeTransform(clip = false)
+                    (fadeIn(tween(FranklinMotion.Duration.Quick, delayMillis = 60, easing = FranklinMotion.Ease.Entrance)) +
+                        slideInVertically(tween(FranklinMotion.Duration.Base, easing = FranklinMotion.Ease.Entrance)) { it / 8 }) togetherWith
+                        fadeOut(tween(FranklinMotion.Duration.Instant - 40, easing = FranklinMotion.Ease.Standard)) using
+                        SizeTransform(clip = false) { _, _ -> tween(FranklinMotion.Duration.Base, easing = FranklinMotion.Ease.Standard) }
                 },
                 contentAlignment = Alignment.BottomStart,
                 label = "above",
@@ -201,6 +233,7 @@ private fun Pill(state: AssistantState, controller: AssistantController, level: 
     val offline = !state.online || (phase is Phase.Failed && phase.kind == ErrorKind.Offline)
     Box(
         modifier
+            .assistantShared("pill", remeasure = true)
             .graphicsLayer { translationY = (1f - enter) * 24.dp.toPx(); alpha = (enter * 3f).coerceIn(0f, 1f) }
             .fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter,
@@ -276,11 +309,12 @@ private fun LevelBars(level: State<Float>) {
 private fun ThinkingCard(phase: Phase.Thinking) {
     val c = FranklinTheme.colors
     val shimmer = rememberInfiniteTransition(label = "skeleton")
-    val a by shimmer.animateFloat(0.55f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "a")
     val spin by shimmer.animateFloat(0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "spin")
+    val sweep = rememberShimmerProgress()
     CardSurface {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("“${phase.query}”", style = Spec.Quote, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("“${phase.query}”", style = Spec.Quote, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.assistantShared("query"))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Canvas(Modifier.size(24.dp)) {
                     rotate(spin) {
@@ -292,8 +326,9 @@ private fun ThinkingCard(phase: Phase.Thinking) {
                 }
                 Text(phase.status, style = Spec.text(18, 24, tracking = -0.01f), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            // Placeholders the size of the result tiles, so the answer replaces them in place.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                repeat(4) { SkeletonTile(a, Modifier.weight(1f)) }
+                repeat(5) { ResultTileSkeleton({ sweep }, large = false) }
             }
         }
     }
@@ -307,8 +342,10 @@ private fun AnswerCard(answer: Answer, controller: AssistantController, firstFoc
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (answer.query.isNotBlank()) Text("“${answer.query}”", style = Spec.Quote, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(answer.headline, style = Spec.Answer, color = c.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (answer.query.isNotBlank()) Text("“${answer.query}”", style = Spec.Quote, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.assistantShared("query"))
+                    Text(answer.headline, style = Spec.Answer, color = c.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.assistantShared("headline"))
                 }
                 if (expandable) {
                     FocusSurface({ controller.setExpanded(true) }, CircleShape, c.surfaceContainerHigh, Modifier.size(36.dp)) { focused ->
@@ -321,7 +358,8 @@ private fun AnswerCard(answer: Answer, controller: AssistantController, firstFoc
             if (answer.tiles.isNotEmpty()) {
                 LazyRow(Modifier.fillMaxWidth().focusRestorer(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(answer.tiles, key = { _, t -> t.key }) { i, tile ->
-                        ResultTile(tile, { controller.perform(tile.action) }, if (i == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                        ResultTile(tile, { controller.perform(tile.action) },
+                            Modifier.assistantShared("tile:${tile.key}").then(if (i == 0) Modifier.focusRequester(firstFocus) else Modifier))
                     }
                 }
             }

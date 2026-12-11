@@ -95,6 +95,12 @@ import com.jio.franklin.ui.components.FranklinToastPill
 import com.jio.franklin.ui.components.FranklinToggleRow
 import com.jio.franklin.ui.components.FranklinTone
 import kotlinx.coroutines.delay
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.animation.animateColorAsState
+import com.jio.franklin.ui.components.franklinSlideItem
+import com.jio.franklin.ui.components.franklinSlideIndicatorHost
+import com.jio.franklin.ui.components.rememberFranklinSlideIndicator
 import com.jio.franklin.ui.components.tvPointerClick
 import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.motion.FranklinMotion
@@ -324,16 +330,41 @@ fun TvSettingsRoot(
                     color = colors.onSurface,
                     modifier = Modifier.padding(start = 14.dp),
                 )
+                // One highlight glides from row to row (core-ui slide indicator: draw-phase only),
+                // instead of each row snapping its own colour on and off. The pane on the right
+                // follows once the highlight settles, so running down the list doesn't rebuild a
+                // pane at every step on the way.
+                val sidebarIndicator = rememberFranklinSlideIndicator(selectedColor = colors.surfaceContainerHigh)
+                var focusedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+                LaunchedEffect(focusedCategory, isSubpageActive) {
+                    val target = focusedCategory ?: return@LaunchedEffect
+                    if (isSubpageActive || target == uiState.selectedCategory) return@LaunchedEffect
+                    delay(SidebarSettleMs)
+                    onSelectCategory(target)
+                }
                 LazyColumn(
-                    modifier = Modifier.focusRestorer(
-                        sidebarFocusRequesters[uiState.selectedCategory] ?: FocusRequester.Default,
-                    ),
+                    modifier = Modifier
+                        .focusRestorer(
+                            sidebarFocusRequesters[uiState.selectedCategory] ?: FocusRequester.Default,
+                        )
+                        .clipToBounds()
+                        .franklinSlideIndicatorHost(sidebarIndicator),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     itemsIndexed(visibleCategories, key = { _, cat -> cat.name }) { _, category ->
                         val active = uiState.selectedCategory == category
                         val itemFocusRequester = sidebarFocusRequesters.getValue(category)
+                        var itemFocused by remember { mutableStateOf(false) }
+                        val itemContent by animateColorAsState(
+                            targetValue = when {
+                                itemFocused -> colors.onPrimary
+                                active -> colors.onSurface
+                                else -> colors.onSurfaceVariant
+                            },
+                            animationSpec = FranklinMotion.fastEffects(),
+                            label = "sidebarContent",
+                        )
                         Surface(
                             onClick = {
                                 if (!isSubpageActive) {
@@ -346,10 +377,17 @@ fun TvSettingsRoot(
                                 .height(40.dp)
                                 .focusRequester(itemFocusRequester)
                                 .then(if (isSubpageActive) Modifier.focusProperties { canFocus = false } else Modifier)
+                                .franklinSlideItem(
+                                    state = sidebarIndicator,
+                                    selected = active,
+                                    focused = itemFocused,
+                                    restingColor = Color.Transparent,
+                                    focusColor = colors.primary,
+                                    topStart = 13.dp,
+                                )
                                 .onFocusChanged { state ->
-                                    if (state.isFocused && !isSubpageActive) {
-                                        onSelectCategory(category)
-                                    }
+                                    itemFocused = state.isFocused
+                                    if (state.isFocused && !isSubpageActive) focusedCategory = category
                                 }
                                 .onPreviewKeyEvent { ev ->
                                     if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight && !isSubpageActive) {
@@ -369,11 +407,14 @@ fun TvSettingsRoot(
                                     }
                                 }),
                             shape = ClickableSurfaceDefaults.shape(FranklinShapes.SidebarItem),
+                            // The highlights are drawn by the list (sidebarIndicator), not the row.
                             colors = ClickableSurfaceDefaults.colors(
-                                containerColor = if (active) colors.surfaceContainerHigh else colors.surfaceContainerLow,
-                                contentColor = if (active) colors.onSurface else colors.onSurfaceVariant,
-                                focusedContainerColor = colors.primary,
-                                focusedContentColor = colors.onPrimary,
+                                containerColor = Color.Transparent,
+                                contentColor = itemContent,
+                                focusedContainerColor = Color.Transparent,
+                                focusedContentColor = itemContent,
+                                pressedContainerColor = Color.Transparent,
+                                pressedContentColor = itemContent,
                             ),
                             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
                         ) {
@@ -4033,3 +4074,7 @@ private fun AccessibilityPane(
         )
     }
 }
+
+
+/** How long the sidebar highlight rests on a category before its pane opens. */
+private const val SidebarSettleMs = 140L

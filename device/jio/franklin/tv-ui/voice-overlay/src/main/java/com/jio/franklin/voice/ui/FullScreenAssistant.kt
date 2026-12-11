@@ -100,17 +100,32 @@ internal fun FullScreenAssistant(state: AssistantState, controller: AssistantCon
                     }
                 }
             }
-            if (answer != null) {
+            val thinking = state.phase as? Phase.Thinking
+            if (thinking != null) {
+                // Asked again from full screen: the question, then placeholders where the results go.
+                val sweep = rememberShimmerProgress()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Box(Modifier.assistantShared("query").background(Spec.ChipBg, CircleShape).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(thinking.query, style = Spec.text(15, 20), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Text(thinking.status, style = Spec.Answer, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(5) { ResultTileSkeleton({ sweep }, large = true) }
+                }
+            } else if (answer != null) {
                 if (answer.query.isNotBlank()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Box(Modifier.background(Spec.ChipBg, CircleShape).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Box(Modifier.assistantShared("query").background(Spec.ChipBg, CircleShape).padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Text(answer.query, style = Spec.text(15, 20), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Text(answer.headline, style = Spec.Answer, color = c.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(answer.headline, style = Spec.Answer, color = c.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.assistantShared("headline"))
                 if (answer.tiles.isNotEmpty()) {
                     LazyRow(Modifier.fillMaxWidth().focusRestorer(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         itemsIndexed(answer.tiles, key = { _, t -> t.key }) { i, tile ->
-                            ResultTile(tile, { controller.perform(tile.action) }, if (i == 0) Modifier.focusRequester(first) else Modifier, large = true)
+                            ResultTile(tile, { controller.perform(tile.action) },
+                                Modifier.assistantShared("tile:${tile.key}").then(if (i == 0) Modifier.focusRequester(first) else Modifier), large = true)
                         }
                     }
                 }
@@ -132,7 +147,7 @@ internal fun FullScreenAssistant(state: AssistantState, controller: AssistantCon
 private fun FullScreenPill(state: AssistantState, controller: AssistantController) {
     val c = FranklinTheme.colors
     Row(
-        Modifier.fillMaxWidth().height(Spec.PillHeight).background(Spec.PillBg, CircleShape).padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.assistantShared("pill", remeasure = true).fillMaxWidth().height(Spec.PillHeight).background(Spec.PillBg, CircleShape).padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Orb(!state.online)

@@ -15,6 +15,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
@@ -247,20 +248,37 @@ private fun HeroBackgroundCrossfade(
 ) {
     val transition = updateTransition(targetState = page, label = "FranklinHeroCarouselBackground")
     val pages = remember { mutableStateListOf(page) }
-    if (page !in pages) pages.add(page)
+    // The page arriving is always drawn last (on top), also when it comes back mid-fade.
+    if (pages.lastOrNull() != page) {
+        pages.remove(page)
+        pages.add(page)
+    }
     LaunchedEffect(transition.currentState, transition.isRunning) {
         if (!transition.isRunning) pages.retainAll { it == transition.currentState }
     }
     Box {
         pages.forEach { p ->
             key(p) {
+                // Only the arriving page fades (in, over the one leaving, which stays fully drawn
+                // underneath until it is covered): the two never fade at once, so the page colour
+                // never shows through between them, which read as a flash.
                 val alpha = transition.animateFloat(
-                    transitionSpec = { FranklinMotion.defaultEffects() },
+                    transitionSpec = { tween(HeroFadeMillis, easing = FranklinMotion.Ease.Standard) },
                     label = "heroPageAlpha",
                 ) { if (it == p) 1f else 0f }
+                // A slight settle as it arrives (2 %, on the entrance curve): a layer transform
+                // only, no relayout and no re-decode of the artwork.
+                val settle = transition.animateFloat(
+                    transitionSpec = { tween(HeroSettleMillis, easing = FranklinMotion.Ease.Entrance) },
+                    label = "heroPageSettle",
+                ) { if (it == p) 1f else HeroSettleFrom }
                 Box(
                     modifier = Modifier.graphicsLayer {
-                        this.alpha = alpha.value
+                        val arriving = p == transition.targetState
+                        this.alpha = if (arriving) alpha.value else 1f
+                        val s = if (arriving) settle.value else 1f
+                        scaleX = s
+                        scaleY = s
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     }
                 ) { background(p) }
@@ -268,3 +286,7 @@ private fun HeroBackgroundCrossfade(
         }
     }
 }
+
+private const val HeroFadeMillis = 450
+private const val HeroSettleMillis = 700
+private const val HeroSettleFrom = 1.02f

@@ -81,7 +81,7 @@ class FranklinSession(context: Context) :
     }
 
     override fun onBackPressed() {
-        if (!controller.onBack()) hide()
+        if (!controller.onBack()) controller.close()
     }
 
     override fun onDestroy() {

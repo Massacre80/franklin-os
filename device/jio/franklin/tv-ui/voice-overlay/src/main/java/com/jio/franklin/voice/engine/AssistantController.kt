@@ -57,7 +57,28 @@ class AssistantController(
         if (_state.value.phase is Phase.Listening) speech.finish() else listen()
     }
 
+    /**
+     * Close with the exit animation: the overlay fades and drops away, then [finishClose] hides
+     * the session. A fallback hides it anyway if the overlay never reports back.
+     */
+    fun close() {
+        if (_state.value.closing || !visible) return
+        speech.cancel(); work?.cancel(); autoDismiss?.cancel(); _level.value = 0f
+        _state.update { it.copy(closing = true) }
+        closeFallback?.cancel()
+        closeFallback = scope.launch { delay(600); finishClose() }
+    }
+
+    /** Called by the overlay when its exit animation is done. */
+    fun finishClose() {
+        closeFallback?.cancel(); closeFallback = null
+        if (_state.value.closing) onDismiss()
+    }
+
+    private var closeFallback: Job? = null
+
     fun onHidden() {
+        closeFallback?.cancel(); closeFallback = null
         visible = false
         speech.cancel()
         work?.cancel()
@@ -85,7 +106,9 @@ class AssistantController(
         autoDismiss?.cancel()
         work?.cancel()
         _level.value = 0f
-        _state.update { it.copy(phase = Phase.Listening("")) }
+        // The mic while the overlay is on its way out brings it back.
+        closeFallback?.cancel(); closeFallback = null
+        _state.update { it.copy(phase = Phase.Listening(""), closing = false) }
         speech.start()
     }
 
@@ -144,11 +167,11 @@ class AssistantController(
                 .getOrElse { e -> Log.w(TAG, "assistant failed for '$text'", e); Outcome.Fail(ErrorKind.NotHeard) }
             when (outcome) {
                 is Outcome.Act -> launch(outcome.action)
-                Outcome.Dismiss -> onDismiss()
+                Outcome.Dismiss -> close()
                 is Outcome.Fail -> _state.update { it.copy(phase = Phase.Failed(outcome.kind, text), online = assistant.device.isOnline()) }
                 is Outcome.Show -> {
                     _state.update { it.copy(phase = Phase.Answered(outcome.answer), history = it.history + outcome.answer) }
-                    outcome.answer.autoDismissMs?.let { ms -> autoDismiss = scope.launch { delay(ms); onDismiss() } }
+                    outcome.answer.autoDismissMs?.let { ms -> autoDismiss = scope.launch { delay(ms); close() } }
                 }
             }
         }
@@ -157,7 +180,7 @@ class AssistantController(
     private fun launch(action: AssistAction.Launch) {
         try {
             context.startActivity(Intent(action.intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            onDismiss()
+            close()
         } catch (e: ActivityNotFoundException) {
             Log.w(TAG, "nothing handles ${action.intent}", e)
             couldNotOpen()
