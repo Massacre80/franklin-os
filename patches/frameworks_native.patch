@@ -44,3 +44,85 @@ index d4ec87d..5889f95 100644
      if (value.has_value()) {
          *outSmpte2094_50 = std::move(*value);
          return OK;
+diff --git a/services/inputflinger/PointerChoreographer.cpp b/services/inputflinger/PointerChoreographer.cpp
+index 828af3d..dff01c6 100644
+--- a/services/inputflinger/PointerChoreographer.cpp
++++ b/services/inputflinger/PointerChoreographer.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <android-base/logging.h>
+ #include <android/configuration.h>
++#include <android/keycodes.h>
+ #include <com_android_input_flags.h>
+ #include <input/Keyboard.h>
+ #include <input/PrintTools.h>
+@@ -92,6 +93,30 @@ int dpToPx(float dp, int dpi) {
+     return static_cast<int>((dp * dpi) / static_cast<float>(ACONFIGURATION_DENSITY_MEDIUM));
+ }
+ 
++bool isTvRemoteNavigationKey(int32_t keyCode) {
++    switch (keyCode) {
++        case AKEYCODE_DPAD_UP:
++        case AKEYCODE_DPAD_DOWN:
++        case AKEYCODE_DPAD_LEFT:
++        case AKEYCODE_DPAD_RIGHT:
++        case AKEYCODE_DPAD_CENTER:
++        case AKEYCODE_BACK:
++        case AKEYCODE_HOME:
++        case AKEYCODE_MENU:
++        case AKEYCODE_GUIDE:
++        case AKEYCODE_SETTINGS:
++        case AKEYCODE_VOLUME_UP:
++        case AKEYCODE_VOLUME_DOWN:
++        case AKEYCODE_VOLUME_MUTE:
++        case AKEYCODE_CHANNEL_UP:
++        case AKEYCODE_CHANNEL_DOWN:
++        case AKEYCODE_MEDIA_PLAY_PAUSE:
++            return true;
++        default:
++            return false;
++    }
++}
++
+ } // namespace
+ 
+ // --- PointerChoreographer ---
+@@ -172,7 +197,9 @@ void PointerChoreographer::fadeMouseCursorOnKeyPress(const android::NotifyKeyArg
+         // Do not fade if any other meta state is active
+         return;
+     }
+-    if (!mPolicy.isInputMethodConnectionActive()) {
++    const bool imeActive = mPolicy.isInputMethodConnectionActive();
++    const bool tvNavKey = isTvRemoteNavigationKey(args.keyCode);
++    if (!imeActive && !tvNavKey) {
+         return;
+     }
+ 
+@@ -183,8 +210,13 @@ void PointerChoreographer::fadeMouseCursorOnKeyPress(const android::NotifyKeyArg
+     }
+     auto it = mMousePointersByDisplay.find(targetDisplay);
+     if (it != mMousePointersByDisplay.end()) {
+-        mPolicy.notifyMouseCursorFadedOnTyping();
+-        it->second->fade(PointerControllerInterface::Transition::GRADUAL);
++        if (imeActive) {
++            mPolicy.notifyMouseCursorFadedOnTyping();
++            it->second->fade(PointerControllerInterface::Transition::GRADUAL);
++        } else {
++            // TV remote navigation: hide any mouse cursor immediately until real mouse motion.
++            it->second->fade(PointerControllerInterface::Transition::IMMEDIATE);
++        }
+     }
+ }
+ 
+@@ -724,9 +756,8 @@ PointerChoreographer::PointerDisplayChange PointerChoreographer::updatePointerCo
+             }
+ 
+             mMouseDevices.emplace(info.getId());
+-            if ((!isKnownMouse || isNewMousePointer) && canUnfadeOnDisplay(displayId)) {
+-                mousePointerIt->second->unfade(PointerControllerInterface::Transition::IMMEDIATE);
+-            }
++            // TV: keep the cursor hidden on connect until real mouse/touchpad motion arrives
++            // (processMouseEventLocked / processTouchpadEventLocked unfade immediately on motion).
+         }
+         if (isFromSource(sources, AINPUT_SOURCE_TOUCHSCREEN) &&
+             shouldShowTouchesOnDisplay(info.getAssociatedDisplayId()) &&

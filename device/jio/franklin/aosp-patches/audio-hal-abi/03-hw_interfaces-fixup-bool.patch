@@ -1,0 +1,31 @@
+From cdd5b413be38284ba9474baef4a8cee39b72f7d3 Mon Sep 17 00:00:00 2001
+From: Yumi Yukimura <me.cafebabe@gmail.com>
+Date: Mon, 24 Nov 2025 03:03:03 +0800
+Subject: [PATCH] fixup! audio: Allow opting out of speaker_layout_channel_mask
+ field
+
+* This should've been done since the beginning.
+* Please switch from `soong_config_set` to `soong_config_set_bool`
+  for setting these soong config variables.
+
+Change-Id: I0330b8e208a8b00bcef5dfa13c7f7c89af4bef96
+---
+ audio/common/all-versions/default/Android.bp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/audio/common/all-versions/default/Android.bp b/audio/common/all-versions/default/Android.bp
+index 3cd9d91..a92ffc2 100644
+--- a/audio/common/all-versions/default/Android.bp
++++ b/audio/common/all-versions/default/Android.bp
+@@ -82,7 +82,7 @@ cc_defaults {
+     ],
+ 
+     cflags: select(soong_config_variable("android_hardware_audio", "skip_speaker_layout_channel_mask_field"), {
+-        "true": ["-include common/all-versions/SkipSpeakerLayoutChannelMaskField.h"],
++        true: ["-include common/all-versions/SkipSpeakerLayoutChannelMaskField.h"],
+         default: [],
+     }),
+ }
+-- 
+2.53.0
+

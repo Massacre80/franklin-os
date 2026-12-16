@@ -1,0 +1,3 @@
+# SurfaceFlinger (franklin patch, aosp-patches/surfaceflinger): compose the whole UI on the GPU
+# while the display scales the framebuffer. Set in device.mk.
+ro.surface_flinger.gpu_composition_when_scaled u:object_r:surfaceflinger_prop:s0 exact bool

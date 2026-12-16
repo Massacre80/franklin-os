@@ -1,0 +1,72 @@
+diff --git a/services/surfaceflinger/CompositionEngine/src/Output.cpp b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+index 046441b..905efd8 100644
+--- a/services/surfaceflinger/CompositionEngine/src/Output.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+@@ -894,8 +894,18 @@ void Output::updateCompositionState(const compositionengine::CompositionRefreshA
+     for (auto* layer : getOutputLayersOrderedByZ()) {
+         const ui::LayerStack outputLayerStack =
+                 layer->getOutput().getState().layerFilter.layerStack;
+-        const bool layerForceClientComposition =
++        bool layerForceClientComposition =
+                 refreshArgs.forcedClientCompositionLayerStacks.contains(outputLayerStack);
++        if (layerForceClientComposition) {
++            // A buffer the GPU cannot sample (e.g. a hardware video-decoder buffer that only the
++            // display's video plane can show) cannot be client composited. Forcing it to CLIENT
++            // only makes the HWC change it back to DEVICE on every frame.
++            const auto* layerFEState = layer->getLayerFE().getCompositionState();
++            if (layerFEState && layerFEState->buffer &&
++                !(layerFEState->buffer->getUsage() & GraphicBuffer::USAGE_HW_TEXTURE)) {
++                layerForceClientComposition = false;
++            }
++        }
+ 
+         layer->updateCompositionState(refreshArgs.updatingGeometryThisFrame,
+                                       layerForceClientComposition || forceClientComposition,
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index 9ca23b8..695947e 100644
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -577,6 +577,9 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
+     supportsProtectedContextRecovery =
+         base::GetBoolProperty("ro.surface_flinger.protected_context_recovery", false);
+ 
++    mGpuCompositionWhenScaled =
++            base::GetBoolProperty("ro.surface_flinger.gpu_composition_when_scaled", false);
++
+     allowExternalFormatsInPrecompilation =
+             base::GetBoolProperty("ro.surface_flinger.allow_external_formats_in_precompilation",
+                                   true);
+@@ -4032,6 +4035,18 @@ void SurfaceFlinger::setForcedClientCompositionLayerStacks(
+         return;
+     }
+ 
++    if (mGpuCompositionWhenScaled) {
++        for (const auto& [_, display] : displays) {
++            if (display->isVirtual()) {
++                continue;
++            }
++            const auto& state = display->getCompositionDisplay()->getState();
++            if (state.framebufferSpace.getBounds() != state.displaySpace.getBounds()) {
++                refreshArgs.forcedClientCompositionLayerStacks.insert(display->getLayerStack());
++            }
++        }
++    }
++
+     if (!FlagManager::getInstance().force_slower_follower_gpu_composition_combined()) {
+         return;
+     }
+diff --git a/services/surfaceflinger/SurfaceFlinger.h b/services/surfaceflinger/SurfaceFlinger.h
+index 2d362cd..4d982ce 100644
+--- a/services/surfaceflinger/SurfaceFlinger.h
++++ b/services/surfaceflinger/SurfaceFlinger.h
+@@ -1574,6 +1574,10 @@ private:
+ 
+     std::atomic_uint mDebugFlashDelay = 0;
+     std::atomic_bool mDebugDisableHWC = false;
++    // ro.surface_flinger.gpu_composition_when_scaled: while the display scales the framebuffer
++    // (e.g. a 1080p UI on a 1440p or 2160p mode), compose all of the UI on the GPU so it is
++    // scaled once, on one path, instead of partly by the GPU and partly by display planes.
++    bool mGpuCompositionWhenScaled = false;
+     std::atomic_bool mDebugDisableTransformHint = false;
+     std::atomic<nsecs_t> mDebugInTransaction = 0;
+     std::atomic_bool mForceFullDamage = false;

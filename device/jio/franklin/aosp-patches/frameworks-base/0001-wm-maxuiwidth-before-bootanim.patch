@@ -1,0 +1,43 @@
+diff --git a/services/core/java/com/android/server/wm/WindowManagerService.java b/services/core/java/com/android/server/wm/WindowManagerService.java
+index 9ebefe8ff181..55cfff5c69b9 100644
+--- a/services/core/java/com/android/server/wm/WindowManagerService.java
++++ b/services/core/java/com/android/server/wm/WindowManagerService.java
+@@ -612,6 +612,9 @@ public class WindowManagerService extends IWindowManager.Stub
+ 
+     final boolean mLimitedAlphaCompositing;
+     final int mMaxUiWidth;
++    /** maxUiWidth was applied in {@link #displayReady}, before the boot animation. */
++    @GuardedBy("mGlobalLock")
++    private boolean mMaxUiWidthAppliedAtDisplayReady;
+ 
+     @NonNull
+     @VisibleForTesting
+@@ -4434,7 +4437,7 @@ public class WindowManagerService extends IWindowManager.Stub
+ 
+             // Apply maxUiWidth after bootanimation exits to avoid changing display projection
+             // while boot animation is running.
+-            if (mMaxUiWidth > 0) {
++            if (mMaxUiWidth > 0 && !mMaxUiWidthAppliedAtDisplayReady) {
+                 mRoot.forAllDisplays(dc -> {
+                     if (dc.mDisplay.getType() == Display.TYPE_INTERNAL) {
+                         dc.setMaxUiWidth(mMaxUiWidth);
+@@ -6147,6 +6150,19 @@ public class WindowManagerService extends IWindowManager.Stub
+ 
+     public void displayReady() {
+         synchronized (mGlobalLock) {
++            // When SurfaceFlinger caps graphics at the same width as config_maxUiWidth,
++            // bootanimation already draws at the max UI size (BootAnimation::limitSurfaceSize).
++            // Waiting until it exits would project it into a corner of the larger mode, so apply
++            // maxUiWidth here, as Android 16 did, and the projection matches it all through boot.
++            if (mMaxUiWidth > 0 && mMaxUiWidth == SystemProperties.getInt(
++                    "ro.surface_flinger.max_graphics_width", 0)) {
++                mMaxUiWidthAppliedAtDisplayReady = true;
++                mRoot.forAllDisplays(dc -> {
++                    if (dc.mDisplay.getType() == Display.TYPE_INTERNAL) {
++                        dc.setMaxUiWidth(mMaxUiWidth);
++                    }
++                });
++            }
+             applyForcedPropertiesForDefaultDisplay();
+             mAnimator.ready();
+             mDisplayReady = true;
