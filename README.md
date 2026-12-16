@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Android-17%20(API%2037)-3DDC84?logo=android&logoColor=white" alt="Android 17">
   <img src="https://img.shields.io/badge/kernel-Amlogic%20GKI%205.15.223-informational" alt="Kernel 5.15.223">
   <img src="https://img.shields.io/badge/device-JHSD200%20%2F%20franklin-3949AB" alt="Device JHSD200">
-  <img src="https://img.shields.io/badge/release-r6-orange" alt="Release r6">
+  <img src="https://img.shields.io/badge/release-r20-orange" alt="Release r20">
   <img src="https://img.shields.io/badge/status-development-yellow" alt="Development build">
 </p>
 
@@ -27,7 +27,7 @@
 </p>
 
 > [!WARNING]
-> **Unofficial development build.** r6 runs daily on our own JHSD200, but it has only been tested on that one box.
+> **Unofficial development build.** r20 runs daily on our own JHSD200, but it has only been tested on that one box.
 > Installing it erases everything on the device. Jio boxes have **no unbrick path** (UART, USB burning and eMMC
 > shorting are all locked), so follow the install steps exactly and **never** flash `vbmeta`, `dtbo`, `recovery`,
 > `bootloader` or `env`: a wrong write to those bricks the box for good.
@@ -76,7 +76,7 @@
 
 ## Compared with the stock Jio firmware
 
-| | Stock Jio firmware (`11.3.46`, Sept 2026) | Franklin OS r6 |
+| | Stock Jio firmware (`11.3.46`, Sept 2026) | Franklin OS (measured on r6) |
 |---|---|---|
 | **Android** | 11 (API 30) | 17 (API 37) |
 | **Security patch** | 2024-06-01 | 2026-12-05 |
@@ -109,10 +109,10 @@ right to watch.
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `franklin-aosp17-tv-20261209_r6-super.zip` (system, TWRP installer, writes `super` only) | 853 MiB | `db4ddc3e3b98090830979da9ee4b96a8ba5f8364adc51d7ca647f2040de8470e` |
-| `franklin-aosp17-boot-20261209-r3.img` (kernel, paired with r6) | 15.2 MiB | `ceb65068db27decfeab521a88ba978b69c964cdc22378660a4415eb04b2a9215` |
+| `franklin-aosp17-tv-20261216_r20-super.zip` (system, TWRP installer, writes `super` only) | 854 MiB | `dd6cec9064b8015f6d621d2feb13de68108585511d855be8cd868e3591b31678` |
+| `franklin-aosp17-boot-20261209-r3.img` (kernel, paired with r20; unchanged since r6) | 15.2 MiB | `ceb65068db27decfeab521a88ba978b69c964cdc22378660a4415eb04b2a9215` |
 
-**Download from [GitHub Releases → r6](https://github.com/Massacre80/franklin-os/releases/tag/r6).**
+**Download from [GitHub Releases → r20](https://github.com/Massacre80/franklin-os/releases/tag/r20).**
 The boot image is also in this repository at [`release/boot/`](release/boot/). Use these two files together:
 never pair a super ZIP with a boot image from another release.
 
@@ -121,7 +121,7 @@ TWRP for this box is in its own repository: [franklin-twrp](https://github.com/M
 Check the files before flashing:
 
 ```sh
-sha256sum franklin-aosp17-tv-20261209_r6-super.zip franklin-aosp17-boot-20261209-r3.img
+sha256sum franklin-aosp17-tv-20261216_r20-super.zip franklin-aosp17-boot-20261209-r3.img
 ```
 
 ## Prerequisites
@@ -131,7 +131,7 @@ sha256sum franklin-aosp17-tv-20261209_r6-super.zip franklin-aosp17-boot-20261209
   must already be installed. Unlocking is outside this guide; if the bootloader is locked, stop.
 - **Host and controls:** a computer with Android Platform Tools (`adb`), a USB data cable, and a USB mouse or keyboard
   for TWRP (the Jio remote does not work there).
-- **Files:** use the r6 `super` ZIP and its paired r3 boot image from the same release. Verify both SHA-256 values
+- **Files:** use the r20 `super` ZIP and its paired r3 boot image from the same release. Verify both SHA-256 values
   shown above before installing; never mix files from different releases.
 - **Data and risk:** back up anything you need first. Installation formats `/data` and permanently erases user data.
   Jio boxes have no unbrick path; do not proceed unless you accept that risk.
@@ -142,9 +142,9 @@ sha256sum franklin-aosp17-tv-20261209_r6-super.zip franklin-aosp17-boot-20261209
 2. **Format Data.** *Wipe → Format Data*, type `yes`.
 3. **Copy the ZIP to the box:**
    ```sh
-   adb push franklin-aosp17-tv-20261209_r6-super.zip /sdcard/
+   adb push franklin-aosp17-tv-20261216_r20-super.zip /sdcard/
    ```
-4. **Install the system.** *Install →* `franklin-aosp17-tv-20261209_r6-super.zip` *→ swipe*. The installer checks
+4. **Install the system.** *Install →* `franklin-aosp17-tv-20261216_r20-super.zip` *→ swipe*. The installer checks
    that the box is a `franklin`, verifies `super.img`, and writes **only** the `super` partition.
 5. **Install the kernel.** Copy the boot image the same way (`adb push franklin-aosp17-boot-20261209-r3.img /sdcard/`),
    then *Install → Install Image →* `franklin-aosp17-boot-20261209-r3.img` *→ **Boot** partition only → swipe*.
@@ -161,8 +161,8 @@ TWRP stays installed: hold the reset button at power-on any time to get back to 
 
 ## Build from source
 
-Everything needed to rebuild r6 bit-for-bit is in this branch: a manifest that pins every project to the exact
-commit r6 was built from, the Franklin device and vendor trees, all patches, the prebuilt kernel and the scripts.
+Everything needed to rebuild r20 bit-for-bit is in this branch: a manifest that pins every project to the exact
+commit r20 was built from, the Franklin device and vendor trees, all patches, the prebuilt kernel and the scripts.
 The home-screen app is built separately from
 [`franklin-nuvio-launcher`](https://github.com/Massacre80/franklin-nuvio-launcher) (branch `franklin`); its
 release APK and ART profile are already included in `device/jio/franklin/FranklinTvUiApps/`.
@@ -173,11 +173,11 @@ release APK and ART profile are already included in `device/jio/franklin/Frankli
 # 0. This repository, with its LFS files (the app APKs)
 git clone -b nuvio https://github.com/Massacre80/franklin-os.git && cd franklin-os && git lfs pull && cd ..
 
-# 1. AOSP 17 + the Amlogic / LineageOS / MindTheGapps projects, at the exact r6 commits
+# 1. AOSP 17 + the Amlogic / LineageOS / MindTheGapps projects, at the exact r20 commits
 mkdir aosp17 && cd aosp17
 repo init -u https://android.googlesource.com/platform/manifest -b android-17.0.0_r2
-cp ../franklin-os/manifests/snapshot-r6.xml .repo/manifests/franklin-r6.xml
-repo init -m franklin-r6.xml && repo sync -c -j8
+cp ../franklin-os/manifests/snapshot-r20.xml .repo/manifests/franklin-r20.xml
+repo init -m franklin-r20.xml && repo sync -c -j8
 
 # 2. The Franklin trees (not part of any manifest)
 cp -r ../franklin-os/device/jio            device/jio
@@ -185,17 +185,40 @@ cp -r ../franklin-os/device/lineage        device/lineage
 cp -r ../franklin-os/vendor/jio            vendor/jio
 cp -r ../franklin-os/kernel/vendor/jio     kernel/platform/kernel-5.15/vendor/jio
 
-# 3. The patches (also links common_drivers into the kernel tree)
+# 3. The patches (one per project, listed in scripts/patch_projects.txt), the .find-ignore markers and the
+#    common_drivers link in the kernel tree. check_sync.sh then confirms the tree is exactly r20.
 ../franklin-os/scripts/apply_patches.sh "$PWD"
+../franklin-os/scripts/check_sync.sh "$PWD"
 
-# 4. Build, then package the super-only TWRP ZIP
-mkdir -p ~/aosp17_work/logs && cp ../franklin-os/scripts/build/*.sh ~/aosp17_work/
-bash ~/aosp17_work/build_full.sh                 # lunch aosp_franklin-cp4a-userdebug, then m
-bash ~/aosp17_work/package_super_zip.sh my-build
+# 4. Build, then package the super-only TWRP ZIP (run the scripts from the checkout)
+../franklin-os/scripts/build/build_full.sh       # checks the tree, lunch aosp_franklin-cp4a-userdebug, then m
+../franklin-os/scripts/build/package_super_zip.sh my-build
 ```
 
-The scripts expect the tree at `~/aosp17` and a work folder at `~/aosp17_work`. The ZIP lands in
-`~/aosp17_work/release_my-build/`. A first build takes a few hours; after a change, only the changed parts rebuild.
+The scripts expect this repository at `~/franklin-os`, the tree at `~/aosp17` and a work folder at `~/aosp17_work`.
+The ZIP lands in `~/aosp17_work/release_my-build/`. A first build takes a few hours; after a change, only the changed
+parts rebuild (`scripts/build/build_super.sh` rebuilds just `super.img`).
+
+<details>
+<summary><b>Changing AOSP code</b></summary>
+
+`patches/` is the only record of what Franklin changes in AOSP projects: one patch per project, listed in
+`scripts/patch_projects.txt`, each the full difference from the commit pinned in the snapshot manifest.
+Never write or edit a patch by hand:
+
+```sh
+# edit files in ~/aosp17, then
+~/franklin-os/scripts/export_patches.sh ~/aosp17   # rewrites patches/ from the tree
+~/franklin-os/scripts/check_sync.sh ~/aosp17       # must say IN SYNC
+# commit and push patches/ (and any change to device/, vendor/ or kernel/ copied into this repository)
+```
+
+A project changed for the first time needs a line in `scripts/patch_projects.txt` first; `check_sync.sh` names it.
+Both build scripts run `check_sync.sh` before building and refuse to start when the tree and this repository
+disagree (`FRANKLIN_ALLOW_UNSYNCED=1` builds anyway, for an experiment). They record the result next to `super.img`
+in `super.img.source`, and `package_super_zip.sh` packages a release only from a build of a commit that is on GitHub
+(tags ending in `-test` are exempt), so every release can be rebuilt from this branch.
+</details>
 
 <details>
 <summary><b>Rebuilding the kernel and the boot image</b></summary>
@@ -231,7 +254,7 @@ The ROM build re-signs the APK with the platform key and compiles it ahead of ti
 
 ## Status and known limitations
 
-- **Tested on one box.** r6 boots and runs daily on a single JHSD200 (`Jio/aosp_franklin/franklin:17/CP4A.261205.010`).
+- **Tested on one box.** r20 boots and runs daily on a single JHSD200 (`Jio/aosp_franklin/franklin:17/CP4A.261205.010`).
   Other remotes, HDMI sinks and streaming apps have had little testing.
 - **SELinux is enforcing.** Security patch level 2026-12-05. `userdebug` build with test keys.
 - **`/data` is not encrypted.** File-based encryption is off, as on the stock Jio firmware.
@@ -249,9 +272,9 @@ The ROM build re-signs the APK with the platform key and compiles it ahead of ti
 | `kernel/` | Kleaf build target (`vendor/jio/franklin-build/`) and the franklin DTS |
 | `device/lineage/sepolicy/` | LineageOS sepolicy pieces (libperfmgr, libion) the Amlogic trees include |
 | `patches/` | Patches against the manifest revisions: Amlogic device and vendor trees, `frameworks/base`, `frameworks/native`, Wi-Fi, `wpa_supplicant`, Realtek Bluetooth, MindTheGapps AOT profiles, kernel `common_drivers` (DTS, HDMI-TX, DRM, TDM audio) and `media-modules` |
-| `manifests/` | `snapshot-r6.xml` (every project pinned to r6), `franklin.xml` and `kernel-5.15.xml` (branch-tracking local manifests) |
-| `release/boot/` | The r3 boot image paired with r6 |
-| `scripts/` | `apply_patches.sh`, `import_kernel.sh`, `build/` (build, package and flash scripts), DTS and audit tools |
+| `manifests/` | `snapshot-r20.xml` (every project pinned to r20; `snapshot-r6.xml` for r6), `franklin.xml` and `kernel-5.15.xml` (branch-tracking local manifests) |
+| `release/boot/` | The r3 boot image paired with r6 and r20 |
+| `scripts/` | `patch_projects.txt`, `apply_patches.sh`, `export_patches.sh`, `check_sync.sh`, `import_kernel.sh`, `build/` (build, package and flash scripts), DTS and audit tools |
 | `docs/` | Hardware reference, A17 patch notes, development notes, screenshots |
 
 **Branches:** `nuvio` (this one: Nuvio home screen + MindTheGapps minimal) and `gapps` (Google TV launcher +
