@@ -11,3 +11,5 @@ priv_app_domain(mediashell_app)
 allow mediashell_app domain:memfd_file ioctl;
 allowxperm mediashell_app domain:memfd_file ioctl ashmem_ioctls;
 allow mediashell_app ashmem_libcutils_device:chr_file open;
+allow mediashell_app self:netlink_route_socket nlmsg_getneigh;
+

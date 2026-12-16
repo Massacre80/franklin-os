@@ -1,1 +1,2 @@
 # vendor.powerhal.* and persist.vendor.powerhal.* are already defined in upstream vendor_property_contexts
+ro.odm.cast.ssid_suffix u:object_r:exported_default_prop:s0 exact string

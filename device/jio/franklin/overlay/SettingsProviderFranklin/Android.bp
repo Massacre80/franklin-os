@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+// franklin SettingsProvider defaults (static, product). The ATV TvSettingsProviderOverlay
+// (/product, priority 0) sets def_stay_on_while_plugged_in=true. A TV box is always
+// "plugged in", so PowerManager keeps it awake forever and the screensaver never starts.
+// Product overlays win over vendor ones, so this overlay lives on /product with a higher priority.
+runtime_resource_overlay {
+    name: "SettingsProviderOverlayFranklin",
+    product_specific: true,
+}

@@ -70,6 +70,7 @@ PRODUCT_PACKAGES += \
     franklin_debloat \
     FrameworksResOverlayFranklin \
     FrameworksResOverlayFranklinProduct \
+    SettingsProviderOverlayFranklin \
     SystemUIOverlayFranklin
 
 ## Stage 2: Native Vulkan RenderEngine (Mali-G31 r47p0: 179->0 GPU missed frames, 24ms->1ms GPU)
@@ -104,6 +105,7 @@ PRODUCT_SYSTEM_PROPERTIES += \
     ro.config.media_vol_steps=100 \
     ro.config.media_vol_default=80 \
     ro.surface_flinger.supports_background_blur=0 \
+    ro.surface_flinger.gpu_composition_when_scaled=true \
     dalvik.vm.usap_pool_enabled=true
 
 ## Stage 5: Jetpack Compose for TV M3E System UI Suite

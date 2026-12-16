@@ -50,6 +50,7 @@ BOARD_PRODUCTIMAGE_PARTITION_RESERVED_SIZE := 41943040
 
 ## Properties
 TARGET_VENDOR_PROP += $(DEVICE_PATH)/vendor.prop
+TARGET_ODM_PROP += $(DEVICE_PATH)/odm.prop
 
 ## Wi-Fi (Realtek, as dopinder)
 BOARD_WLAN_DEVICE := realtek

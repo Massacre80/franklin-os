@@ -1,0 +1,3 @@
+## Stock JHSD200 Google Cast SSID suffix
+## ro.odm.* props are only loaded by init from the odm partition (Android 12+ namespace rules)
+ro.odm.cast.ssid_suffix=i012
