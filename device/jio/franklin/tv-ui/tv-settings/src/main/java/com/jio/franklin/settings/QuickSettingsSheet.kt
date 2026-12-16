@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -55,6 +56,8 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,6 +73,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.jio.franklin.ui.bluetooth.AccessoryCategory
+import com.jio.franklin.ui.bluetooth.BluetoothAccessory
 import com.jio.franklin.ui.bluetooth.BluetoothUiState
 import com.jio.franklin.ui.components.FranklinButtonGroup
 import com.jio.franklin.ui.components.FranklinConnectedButton
@@ -77,7 +81,7 @@ import com.jio.franklin.ui.components.FranklinDialogOverlay
 import com.jio.franklin.ui.components.FranklinIconButton
 import com.jio.franklin.ui.components.FranklinSection
 import com.jio.franklin.ui.components.FranklinSettingRow
-import com.jio.franklin.ui.components.FranklinSlider
+import com.jio.franklin.ui.components.FranklinSpinner
 import com.jio.franklin.ui.components.FranklinToggleRow
 import com.jio.franklin.ui.components.tvPointerClick
 import com.jio.franklin.ui.motion.FranklinMotion
@@ -108,7 +112,7 @@ private val CellRadius = FranklinShapes.CardRadius
 private val SheetShape = RoundedCornerShape(CellRadius + SheetPadding)
 
 /** Gap between the blocks of a page (status grid, volume, links, power, sections). */
-private val BlockGap = 14.dp
+private val BlockGap = 12.dp
 
 /** Main page header (title, date and time). */
 private val MainHeaderHeight = 34.dp
@@ -119,8 +123,8 @@ private val SubHeaderHeight = 40.dp
 /** How far a page drifts as it steps in (shared axis X); the outgoing page drifts half that. */
 private val PageStepDistance = 32.dp
 
-/** The pages of the sheet; every page but [Main] is opened from a status tile on [Main]. */
-private enum class QuickSettingsPage { Main, Network, Remotes, DisplaySound, Accessibility }
+/** The pages of the sheet; every page but [Main] is opened from [Main]. */
+private enum class QuickSettingsPage { Main, Network, Remotes, DisplaySound, AudioOutput, Accessibility }
 
 @Composable
 internal fun QuickSettingsSheet(
@@ -142,6 +146,7 @@ internal fun QuickSettingsSheet(
             QuickSettingsPage.Network to FocusRequester(),
             QuickSettingsPage.Remotes to FocusRequester(),
             QuickSettingsPage.DisplaySound to FocusRequester(),
+            QuickSettingsPage.AudioOutput to FocusRequester(),
             QuickSettingsPage.Accessibility to FocusRequester(),
         )
     }
@@ -243,6 +248,12 @@ internal fun QuickSettingsSheet(
                             actions = actions,
                             onBack = back,
                         )
+                        QuickSettingsPage.AudioOutput -> AudioOutputPage(
+                            display = state.display,
+                            bluetooth = bluetooth,
+                            actions = actions,
+                            onBack = back,
+                        )
                         QuickSettingsPage.Accessibility -> AccessibilityPage(
                             accessibility = state.accessibility,
                             actions = actions,
@@ -289,6 +300,12 @@ private fun MainPage(
 ) {
     val context = LocalContext.current
     val timeFormat = remember(context) { android.text.format.DateFormat.getTimeFormat(context) }
+    val realAudioOutputs = remember(state.display.audioOutputOptions) {
+        state.display.audioOutputOptions.filter { it.kind != AudioOutputKind.Auto }
+    }
+    val activeAudioKind = remember(realAudioOutputs) {
+        realAudioOutputs.firstOrNull { it.isActive }?.kind ?: AudioOutputKind.Speaker
+    }
 
     LaunchedEffect(Unit) {
         withFrameNanos { } // the tile must be laid out before it can take focus
@@ -356,36 +373,34 @@ private fun MainPage(
             }
         }
 
-        // Sound: mute and volume as one connected control.
-        Row(
-            modifier = Modifier.franklinEnter().height(48.dp),
-            horizontalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
+        // Sound: one full-width volume row (Left/Right adjust, OK mutes), then the output it plays on.
+        Column(
+            modifier = Modifier.franklinEnter(),
+            verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
         ) {
-            val muted = state.display.mediaMuted
-            QuickCell(
-                icon = if (muted) QuickSettingsIcons.VolumeMuted else QuickSettingsIcons.Volume,
-                iconSize = 22.dp,
-                contentDescription = if (muted) "Unmute" else "Mute",
-                shape = gridCell(row = 0, col = 0, rows = 1, cols = 2),
-                onClick = { actions.setMuted(!muted) },
-                modifier = Modifier
-                    .width(56.dp)
-                    .fillMaxHeight(),
+            QuickVolumeRow(
+                percent = state.display.mediaVolumePercent,
+                muted = state.display.mediaMuted,
+                shape = gridCell(row = 0, col = 0, rows = 2, cols = 1),
+                onVolume = actions::setVolume,
+                onToggleMute = { actions.setMuted(!state.display.mediaMuted) },
             )
-            FranklinSlider(
-                label = "Volume",
-                value = state.display.mediaVolumePercent / 100f,
-                valueLabel = if (muted) "Muted" else "${state.display.mediaVolumePercent}%",
-                pillStyle = true,
-                shape = gridCell(row = 0, col = 1, rows = 1, cols = 2),
-                fillShape = RoundedCornerShape(
-                    topStart = FranklinShapes.NestedMinCorner,
-                    bottomStart = FranklinShapes.NestedMinCorner,
-                    topEnd = FranklinShapes.concentric(CellRadius, 4.dp),
-                    bottomEnd = FranklinShapes.concentric(CellRadius, 4.dp),
-                ),
-                onValueChange = { fraction -> actions.setVolume((fraction * 100f).toInt()) },
-                modifier = Modifier.weight(1f),
+            // A Bluetooth output shows what the accessory is (speaker, headphones…).
+            val activeBt = if (activeAudioKind == AudioOutputKind.Bluetooth) {
+                bluetooth.pairedDevices.firstOrNull { it.isActiveAudio }
+            } else null
+            QuickCell(
+                icon = activeBt?.let { accessoryIcon(it.category) } ?: audioOutputIcon(activeAudioKind),
+                title = if (state.loaded) state.display.activeAudioOutputLabel else "Checking…",
+                subtitle = "Output",
+                trailingIcon = QuickSettingsIcons.ChevronRight,
+                shape = gridCell(row = 1, col = 0, rows = 2, cols = 1),
+                onClick = { onOpenPage(QuickSettingsPage.AudioOutput) },
+                contentDescription = "Audio output: ${state.display.activeAudioOutputLabel}",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .focusRequester(entryFocus.getValue(QuickSettingsPage.AudioOutput)),
             )
         }
 
@@ -476,6 +491,116 @@ private fun MainPage(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Volume steps per Left/Right press; held keys repeat. */
+private const val VolumeStep = 2
+
+/**
+ * The sheet's volume bar. Nothing sits beside it, so Left/Right change the level directly
+ * (unmuting first, as the remote's volume keys do) and OK toggles mute. Up/Down leave the row.
+ * Focused it takes the white fill like every other control; the level is a darker inset fill,
+ * fainter while muted.
+ */
+@Composable
+private fun QuickVolumeRow(
+    percent: Int,
+    muted: Boolean,
+    shape: Shape,
+    onVolume: (Int) -> Unit,
+    onToggleMute: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FranklinTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val latestPercent by rememberUpdatedState(percent)
+    val level = (percent.coerceIn(0, 100)) / 100f
+    val content = if (focused) colors.onFocusSurface else colors.onSurface
+    val fill = when {
+        focused && muted -> colors.onFocusSurface.copy(alpha = 0.05f)
+        focused -> colors.onFocusSurface.copy(alpha = 0.12f)
+        muted -> colors.surfaceContainerHigh
+        else -> colors.surfaceContainerHighest
+    }
+    Surface(
+        onClick = onToggleMute,
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .semantics { contentDescription = if (muted) "Volume, muted" else "Volume $percent" }
+            .onPreviewKeyEvent { ev ->
+                when (ev.key) {
+                    Key.DirectionLeft, Key.DirectionRight -> {
+                        if (ev.type == KeyEventType.KeyDown) {
+                            val delta = if (ev.key == Key.DirectionLeft) -VolumeStep else VolumeStep
+                            onVolume((latestPercent + delta).coerceIn(0, 100))
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .tvPointerClick(shape = shape, onClick = onToggleMute),
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = colors.surfaceContainerHigh,
+            contentColor = colors.onSurface,
+            focusedContainerColor = colors.focusSurface,
+            focusedContentColor = colors.onFocusSurface,
+            pressedContainerColor = colors.focusSurface,
+            pressedContentColor = colors.onFocusSurface,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(level)
+                    .fillMaxHeight()
+                    .padding(4.dp)
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = FranklinShapes.concentric(CellRadius, 4.dp),
+                            bottomStart = FranklinShapes.NestedMinCorner,
+                            topEnd = FranklinShapes.NestedMinCorner,
+                            bottomEnd = FranklinShapes.NestedMinCorner,
+                        ),
+                    )
+                    .background(fill),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (muted) QuickSettingsIcons.VolumeMuted else QuickSettingsIcons.Volume,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = content,
+                    )
+                    Text(
+                        text = "Volume",
+                        style = if (focused) FranklinTheme.typography.rowTitleFocused else FranklinTheme.typography.rowTitle,
+                        color = content,
+                    )
+                }
+                Text(
+                    text = if (muted) "Muted" else "$percent",
+                    style = if (muted) FranklinTheme.typography.caption else FranklinTheme.typography.monoValue,
+                    color = if (muted) content.copy(alpha = 0.6f) else content,
                 )
             }
         }
@@ -592,7 +717,7 @@ private fun StatusTile(
         subtitle = content.subtitle,
         shape = shape,
         onClick = onClick,
-        modifier = modifier.height(72.dp),
+        modifier = modifier.height(64.dp),
     )
 }
 
@@ -933,6 +1058,7 @@ private fun RemotesPage(
     val connectedCount = paired.count { it.isConnected }
     val firstFocus = remember { FocusRequester() }
     val listFirst = bluetooth.isBluetoothEnabled && paired.isNotEmpty()
+    val initialFocusAddress = remember { paired.firstOrNull()?.address }
 
     SubPage(
         title = "Remotes & Bluetooth",
@@ -963,23 +1089,18 @@ private fun RemotesPage(
             item(key = "paired") {
                 FranklinSection(title = "Paired devices", trailing = "${paired.size}") {
                     paired.forEachIndexed { index, device ->
-                        FranklinSettingRow(
-                            title = device.name,
-                            subtitle = if (device.isConnected) {
-                                listOfNotNull("Connected", device.batteryPercent?.let { "Battery $it%" })
-                                    .joinToString(" · ")
-                            } else {
-                                "Not connected"
-                            },
-                            leadingIcon = quickAccessoryIcon(device.category),
-                            value = if (device.isConnected) null else "Connect",
-                            showChevron = false,
-                            position = FranklinShapes.groupPosition(index, paired.size),
-                            // Connected devices are status only: disconnecting the remote in hand
-                            // is left to Remotes & accessories settings.
-                            onClick = { if (!device.isConnected) actions.connectBluetoothDevice(device.address) },
-                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                        )
+                        // Keyed by address: when a switch reorders the list, focus moves with
+                        // the device rather than staying on the row's old position.
+                        key(device.address) {
+                            QuickPairedRow(
+                                device = device,
+                                position = FranklinShapes.groupPosition(index, paired.size),
+                                actions = actions,
+                                modifier = if (device.address == initialFocusAddress) {
+                                    Modifier.focusRequester(firstFocus)
+                                } else Modifier,
+                            )
+                        }
                     }
                 }
             }
@@ -1014,6 +1135,168 @@ private fun RemotesPage(
     }
 }
 
+/** A paired accessory in the sheet: OK connects it, or makes a connected speaker the output. */
+@Composable
+private fun QuickPairedRow(
+    device: BluetoothAccessory,
+    position: FranklinShapes.GroupPosition,
+    actions: QuickSettingsActions,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FranklinTheme.colors
+    val kind = accessoryKindLabel(device.category)
+    val status = when {
+        device.isActiveAudio -> "Playing TV audio"
+        device.isConnected && device.isAudioDevice -> "Connected · OK to play here"
+        device.isConnected -> "Connected"
+        device.isConnecting -> "Connecting…"
+        else -> "Not connected"
+    }
+    FranklinSettingRow(
+        title = device.name,
+        subtitle = "$kind · $status",
+        leadingIcon = quickAccessoryIcon(device.category),
+        value = device.batteryPercent?.takeIf { device.isConnected }?.let { "$it%" },
+        valueMonospace = true,
+        showChevron = false,
+        position = position,
+        onClick = {
+            when {
+                device.isConnected && device.isAudioDevice && !device.isActiveAudio ->
+                    actions.useBluetoothForAudio(device.address)
+                !device.isConnected && !device.isConnecting ->
+                    actions.connectBluetoothDevice(device.address)
+            }
+        },
+        modifier = modifier,
+        trailingContent = when {
+            device.isConnecting -> { focused ->
+                FranklinSpinner(size = 16.dp, color = if (focused) colors.onPrimary else colors.onSurfaceVariant)
+            }
+            device.isActiveAudio -> { focused -> OutputCheck(focused) }
+            else -> null
+        },
+    )
+}
+
+@Composable
+private fun AudioOutputPage(
+    display: DisplaySnapshot,
+    bluetooth: BluetoothUiState,
+    actions: QuickSettingsActions,
+    onBack: () -> Unit,
+) {
+    val colors = FranklinTheme.colors
+    val options = display.audioOutputOptions
+    // Paired audio accessories that are switched off or out of range: listed after the live
+    // outputs so OK can try to connect them (stock Output switcher does the same).
+    val liveBtAddresses = options.filter { it.isBluetooth }.map { it.address.uppercase(Locale.US) }.toSet()
+    val offlineBt = bluetooth.pairedDevices.filter {
+        it.isAudioDevice && !it.isConnected && it.address.uppercase(Locale.US) !in liveBtAddresses
+    }
+    val firstFocus = remember { FocusRequester() }
+    // Focus opens on the output playing now and is keyed to it, not to its position: when the
+    // list reorders after a switch, focus moves with the device instead of staying on the slot.
+    val initialFocusId = remember {
+        (options.firstOrNull { it.isActive } ?: options.firstOrNull { it.isPreferred } ?: options.firstOrNull())?.id
+    }
+    val rowCount = options.size + offlineBt.size
+
+    SubPage(
+        title = "Sound output",
+        subtitle = "Playing on ${display.activeAudioOutputLabel}",
+        onBack = onBack,
+        firstFocus = firstFocus,
+    ) {
+        item(key = "outputs") {
+            FranklinSection(
+                title = "Output device",
+                trailing = if (display.audioOutputAuto) "Auto" else "Manual",
+            ) {
+                if (rowCount == 0) {
+                    FranklinSettingRow(
+                        title = "TV speakers",
+                        subtitle = "HDMI",
+                        leadingIcon = audioOutputIcon(AudioOutputKind.Hdmi),
+                        showChevron = false,
+                        position = FranklinShapes.GroupPosition.Single,
+                        onClick = {},
+                        modifier = Modifier.focusRequester(firstFocus),
+                        trailingContent = { focused -> OutputCheck(focused) },
+                    )
+                }
+                options.forEachIndexed { index, opt ->
+                    key(opt.id) {
+                        val isChosen = opt.isActive ||
+                            (!options.any { it.isActive } && (opt.isPreferred || (opt.kind == AudioOutputKind.Auto && display.audioOutputAuto)))
+                        val bt = if (opt.isBluetooth) {
+                            bluetooth.pairedDevices.firstOrNull { it.address.equals(opt.address, ignoreCase = true) }
+                        } else null
+                        FranklinSettingRow(
+                            title = opt.label,
+                            subtitle = opt.subtitle,
+                            leadingIcon = bt?.let { accessoryIcon(it.category) } ?: audioOutputIcon(opt.kind),
+                            showChevron = false,
+                            position = FranklinShapes.groupPosition(index, rowCount),
+                            onClick = { if (!opt.isActive) actions.selectAudioOutput(opt) },
+                            modifier = if (opt.id == initialFocusId) Modifier.focusRequester(firstFocus) else Modifier,
+                            trailingContent = if (isChosen) {
+                                { focused -> OutputCheck(focused) }
+                            } else null,
+                        )
+                    }
+                }
+                offlineBt.forEachIndexed { i, dev ->
+                    key("bt:${dev.address}") {
+                        FranklinSettingRow(
+                            title = dev.name,
+                            subtitle = if (dev.isConnecting) "Connecting…" else "Not connected",
+                            leadingIcon = accessoryIcon(dev.category),
+                            showChevron = false,
+                            position = FranklinShapes.groupPosition(options.size + i, rowCount),
+                            onClick = { if (!dev.isConnecting) actions.connectBluetoothDevice(dev.address) },
+                            modifier = if (rowCount > 0 && options.isEmpty() && i == 0) {
+                                Modifier.focusRequester(firstFocus)
+                            } else Modifier,
+                            trailingContent = if (dev.isConnecting) {
+                                { focused ->
+                                    FranklinSpinner(
+                                        size = 16.dp,
+                                        color = if (focused) colors.onPrimary else colors.onSurfaceVariant,
+                                    )
+                                }
+                            } else null,
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "pair") {
+            FranklinSettingRow(
+                title = "Pair headphones or speaker",
+                leadingIcon = QuickSettingsIcons.Add,
+                position = FranklinShapes.GroupPosition.Single,
+                enabled = bluetooth.isBluetoothAvailable,
+                onClick = {
+                    if (!bluetooth.isBluetoothEnabled) actions.turnOnBluetooth()
+                    actions.open(QuickSettingsDestination.PairAccessory)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun OutputCheck(focused: Boolean) {
+    val colors = FranklinTheme.colors
+    Icon(
+        imageVector = QuickSettingsIcons.Check,
+        contentDescription = "Playing here",
+        modifier = Modifier.size(16.dp),
+        tint = if (focused) colors.onPrimary else colors.success,
+    )
+}
+
 @Composable
 private fun DisplaySoundPage(
     display: DisplaySnapshot,
@@ -1022,14 +1305,50 @@ private fun DisplaySoundPage(
 ) {
     val colors = FranklinTheme.colors
     val modes = display.supportedModes
+    val audioOptions = display.audioOutputOptions
     val firstFocus = remember { FocusRequester() }
+    val audioFirst = audioOptions.isNotEmpty()
 
     SubPage(
         title = "Display & sound",
-        subtitle = "${display.currentModeLabel} · ${display.hdrSupported}",
+        subtitle = "${display.activeAudioOutputLabel} · ${display.currentModeLabel}",
         onBack = onBack,
         firstFocus = firstFocus,
     ) {
+        if (audioFirst) {
+            item(key = "audioOutput") {
+                FranklinSection(
+                    title = "Audio output",
+                    trailing = if (display.audioOutputAuto) "Auto" else "Manual",
+                ) {
+                    audioOptions.forEachIndexed { index, opt ->
+                        val isChosen = opt.isPreferred || (opt.kind == AudioOutputKind.Auto && display.audioOutputAuto)
+                        FranklinSettingRow(
+                            title = opt.label,
+                            subtitle = if (opt.isActive) "Playing now · ${opt.subtitle}" else opt.subtitle,
+                            leadingIcon = audioOutputIcon(opt.kind),
+                            value = if (opt.isActive) "Active" else null,
+                            showChevron = false,
+                            position = FranklinShapes.groupPosition(index, audioOptions.size),
+                            onClick = { actions.selectAudioOutput(opt) },
+                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            trailingContent = if (opt.isActive || isChosen) {
+                                { focused ->
+                                    Icon(
+                                        imageVector = QuickSettingsIcons.Check,
+                                        contentDescription = if (opt.isActive) "Active audio output" else "Selected",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (focused) colors.onPrimary else colors.success,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                }
+            }
+        }
         if (modes.isNotEmpty()) {
             item(key = "resolution") {
                 FranklinSection(title = "Resolution") {
@@ -1040,7 +1359,7 @@ private fun DisplaySoundPage(
                             showChevron = false,
                             position = FranklinShapes.groupPosition(index, modes.size),
                             onClick = { actions.selectDisplayMode(mode.modeId) },
-                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            modifier = if (!audioFirst && index == 0) Modifier.focusRequester(firstFocus) else Modifier,
                             trailingContent = if (mode.modeId == display.currentModeId) {
                                 { focused ->
                                     Icon(
@@ -1064,7 +1383,7 @@ private fun DisplaySoundPage(
                 choices = DisplaySoundChoices.matchFrameRate,
                 selected = display.matchFrameRateMode,
                 onSelect = actions::selectMatchFrameRate,
-                modifier = if (modes.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
+                modifier = if (!audioFirst && modes.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
             )
         }
         item(key = "surround") {

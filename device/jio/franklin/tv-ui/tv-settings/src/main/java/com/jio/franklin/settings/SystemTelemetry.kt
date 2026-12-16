@@ -158,6 +158,9 @@ data class DisplaySnapshot(
     val matchFrameRateMode: Int = DisplaySoundChoices.matchFrameRate.defaultValue,
     val surroundMode: Int = DisplaySoundChoices.surround.defaultValue,
     val audioOutputs: List<String> = emptyList(),
+    val audioOutputOptions: List<AudioOutputOption> = emptyList(),
+    val activeAudioOutputLabel: String = "HDMI Audio",
+    val audioOutputAuto: Boolean = true,
     val cecEnabled: Boolean = false,
     val systemSoundsEnabled: Boolean = false,
     val mediaVolumePercent: Int = 80,
@@ -785,7 +788,11 @@ object SystemTelemetry {
         }
     }
 
-    fun readDisplay(context: Context, display: Display?): DisplaySnapshot {
+    fun readDisplay(
+        context: Context,
+        display: Display?,
+        connectedBtAudio: List<android.bluetooth.BluetoothDevice> = emptyList(),
+    ): DisplaySnapshot {
         val activeMode = display?.mode
         // Largest picture first, then highest refresh rate; one row per label (59.94 Hz stays
         // separate from 60 Hz, which film/NTSC content needs).
@@ -854,22 +861,10 @@ object SystemTelemetry {
         val surround = runCatching {
             Settings.Global.getInt(context.contentResolver, "encoded_surround_output", surroundDefault)
         }.getOrDefault(surroundDefault)
-        val outputs = runCatching {
-            audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
-                .mapNotNull { dev ->
-                    when (dev.type) {
-                        AudioDeviceInfo.TYPE_HDMI -> "HDMI Audio"
-                        AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI ARC"
-                        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI eARC"
-                        AudioDeviceInfo.TYPE_LINE_DIGITAL -> "Optical / SPDIF"
-                        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth (${dev.productName})"
-                        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> "LE Audio (${dev.productName})"
-                        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Audio (${dev.productName})"
-                        else -> null
-                    }
-                }
-                .distinct()
-        }.getOrDefault(emptyList())
+        val audioState = AudioOutputRouter.readState(context, connectedBtAudio)
+        val outputs = audioState.options
+            .filter { it.kind != AudioOutputKind.Auto }
+            .map { it.label }
 
         return DisplaySnapshot(
             currentModeId = activeOptionId,
@@ -881,6 +876,9 @@ object SystemTelemetry {
             matchFrameRateMode = matchFps,
             surroundMode = surround,
             audioOutputs = outputs,
+            audioOutputOptions = audioState.options,
+            activeAudioOutputLabel = audioState.activeLabel,
+            audioOutputAuto = audioState.isAutoMode,
             cecEnabled = cec,
             systemSoundsEnabled = sounds,
             mediaVolumePercent = volPercent,

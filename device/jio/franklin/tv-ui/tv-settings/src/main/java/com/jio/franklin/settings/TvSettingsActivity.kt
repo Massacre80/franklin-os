@@ -96,6 +96,8 @@ class TvSettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         observeDisplayChanges(this) { refreshDisplay() }
+        AudioOutputRouter.observeChanges(this) { refreshDisplay() }
+        lifecycleScope.launch(Dispatchers.IO) { DialCastService.start(applicationContext) }
 
         bluetoothController = FranklinBluetoothController(
             context = this,
@@ -248,6 +250,22 @@ class TvSettingsActivity : ComponentActivity() {
                         SystemTelemetry.setSurroundSoundMode(this, mode)
                         refreshAllTelemetry()
                     },
+                    onSelectAudioOutput = { option ->
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            AudioOutputRouter.selectOutput(
+                                context = this@TvSettingsActivity,
+                                option = option,
+                                connectedBtAudio = bluetoothController.connectedAudioDevices(),
+                            )
+                            delay(240L)
+                            val disp = SystemTelemetry.readDisplay(
+                                this@TvSettingsActivity,
+                                display,
+                                bluetoothController.connectedAudioDevices(),
+                            )
+                            settingsState.update { it.copy(display = disp) }
+                        }
+                    },
                     onSetMediaVolume = { percent ->
                         val actual = SystemTelemetry.setMediaVolumePercent(this, percent)
                         settingsState.update { it.copy(display = it.display.copy(mediaVolumePercent = actual)) }
@@ -262,12 +280,48 @@ class TvSettingsActivity : ComponentActivity() {
                     },
                     onToggleBluetooth = { enabled -> bluetoothController.setBluetoothEnabled(enabled) },
                     onStartBtScan = { bluetoothController.startScan() },
-                    onStopBtScan = { bluetoothController.stopScan() },
+                    onStopBtScan = { bluetoothController.stopScanning() },
+                    onCancelBtPairing = { bluetoothController.cancelPairing(resumeScan = false) },
+                    onAcknowledgeBtConnected = {
+                        bluetoothController.acknowledgeConnected()
+                        refreshDisplay()
+                    },
                     onPairBtDevice = { dev -> bluetoothController.pairDevice(dev.address, fromActiveAdv = true) },
                     onConnectBtDevice = { dev -> bluetoothController.connectBondedDevice(dev.address) },
                     onDisconnectBtDevice = { dev -> bluetoothController.disconnectDevice(dev.address) },
                     onForgetBtDevice = { dev -> bluetoothController.forgetDevice(dev.address) },
+                    onUseBtForAudio = { dev ->
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            bluetoothController.setActiveAudioDevice(dev.address)
+                            val current = AudioOutputRouter.readState(
+                                this@TvSettingsActivity,
+                                bluetoothController.connectedAudioDevices(),
+                            )
+                            val btOpt = current.options.firstOrNull {
+                                it.isBluetooth && it.address.equals(dev.address, ignoreCase = true)
+                            }
+                            if (btOpt != null) {
+                                AudioOutputRouter.selectOutput(
+                                    this@TvSettingsActivity,
+                                    btOpt,
+                                    bluetoothController.connectedAudioDevices(),
+                                )
+                            }
+                            delay(240L)
+                            refreshDisplay()
+                        }
+                    },
+                    onSwitchToTvAudio = {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            AudioOutputRouter.switchToTvOutput(this@TvSettingsActivity)
+                            delay(240L)
+                            refreshDisplay()
+                        }
+                    },
                     onConfirmBtPairing = { accept -> bluetoothController.respondToPairingConfirmation(accept) },
+                    onRenameBtDevice = { dev, name -> bluetoothController.renameDevice(dev.address, name) },
+                    onRetryBtPairing = { addr -> bluetoothController.pairDevice(addr) },
+                    onDismissBtPairingError = { bluetoothController.dismissPairingError() },
                     onLaunchDedicatedRemotePair = {
                         runCatching { startActivity(Intent("com.jio.franklin.action.PAIR_REMOTE")) }
                     },
@@ -592,7 +646,7 @@ class TvSettingsActivity : ComponentActivity() {
                     settingsState.update { it.copy(accounts = accounts) }
                 }
                 SettingsCategory.Display -> {
-                    val disp = SystemTelemetry.readDisplay(this@TvSettingsActivity, display)
+                    val disp = SystemTelemetry.readDisplay(this@TvSettingsActivity, display, connectedBtAudioSafe())
                     settingsState.update { it.copy(display = disp) }
                 }
                 SettingsCategory.Apps -> {
@@ -632,9 +686,12 @@ class TvSettingsActivity : ComponentActivity() {
         }
     }
 
+    private fun connectedBtAudioSafe(): List<android.bluetooth.BluetoothDevice> =
+        if (::bluetoothController.isInitialized) bluetoothController.connectedAudioDevices() else emptyList()
+
     private fun refreshDisplay() {
         lifecycleScope.launch(Dispatchers.IO) {
-            val disp = SystemTelemetry.readDisplay(this@TvSettingsActivity, display)
+            val disp = SystemTelemetry.readDisplay(this@TvSettingsActivity, display, connectedBtAudioSafe())
             settingsState.update { it.copy(display = disp) }
         }
     }
@@ -642,7 +699,7 @@ class TvSettingsActivity : ComponentActivity() {
     private fun refreshAllTelemetry() {
         lifecycleScope.launch(Dispatchers.IO) {
             val net = SystemTelemetry.readNetwork(this@TvSettingsActivity)
-            val disp = SystemTelemetry.readDisplay(this@TvSettingsActivity, display)
+            val disp = SystemTelemetry.readDisplay(this@TvSettingsActivity, display, connectedBtAudioSafe())
             val stor = SystemTelemetry.readStorage()
             val usb = SystemTelemetry.readUsb(this@TvSettingsActivity)
             val apps = SystemTelemetry.readInstalledApps(this@TvSettingsActivity)

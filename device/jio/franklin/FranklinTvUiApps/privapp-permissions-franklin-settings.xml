@@ -2,6 +2,7 @@
 <permissions>
     <privapp-permissions package="com.jio.franklin.settings">
         <permission name="android.permission.BLUETOOTH_PRIVILEGED" />
+        <permission name="android.permission.MODIFY_AUDIO_ROUTING" />
         <permission name="android.permission.NETWORK_SETTINGS" />
         <permission name="android.permission.FORCE_STOP_PACKAGES" />
         <permission name="android.permission.WRITE_SETTINGS" />
@@ -24,5 +25,6 @@
         <permission name="android.permission.MODIFY_USER_PREFERRED_DISPLAY_MODE" />
         <permission name="android.permission.MANAGE_ETHERNET_NETWORKS" />
         <permission name="android.permission.WRITE_DREAM_STATE" />
+        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
     </privapp-permissions>
 </permissions>

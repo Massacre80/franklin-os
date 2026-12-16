@@ -74,6 +74,8 @@ internal interface QuickSettingsActions {
     fun joinSecuredWifi(ssid: String)
     fun turnOnBluetooth()
     fun connectBluetoothDevice(address: String)
+    fun useBluetoothForAudio(address: String)
+    fun selectAudioOutput(option: AudioOutputOption)
     fun selectDisplayMode(modeId: Int)
     fun selectMatchFrameRate(mode: Int)
     fun selectHdrConversion(mode: Int)
@@ -122,6 +124,7 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
 
         bluetoothController = FranklinBluetoothController(context = this)
         observeDisplayChanges(this) { refreshDisplayAsync() }
+        AudioOutputRouter.observeChanges(this) { refreshDisplayAsync() }
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
             bluetoothController.start(autoScan = false)
         }
@@ -167,7 +170,11 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
     private fun refreshTelemetryAsync() {
         lifecycleScope.launch(Dispatchers.IO) {
             val net = SystemTelemetry.readNetwork(this@QuickSettingsActivity)
-            val disp = SystemTelemetry.readDisplay(this@QuickSettingsActivity, display)
+            val disp = SystemTelemetry.readDisplay(
+                this@QuickSettingsActivity,
+                display,
+                if (::bluetoothController.isInitialized) bluetoothController.connectedAudioDevices() else emptyList(),
+            )
             val launcherPackage = resolveLauncherSettingsPackage()
             val accessibility = SystemTelemetry.readAccessibility(this@QuickSettingsActivity)
             val screensaver = SystemPower.screensaverAvailable(this@QuickSettingsActivity)
@@ -195,7 +202,11 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
 
     private fun refreshDisplayAsync() {
         lifecycleScope.launch(Dispatchers.IO) {
-            val disp = SystemTelemetry.readDisplay(this@QuickSettingsActivity, display)
+            val disp = SystemTelemetry.readDisplay(
+                this@QuickSettingsActivity,
+                display,
+                if (::bluetoothController.isInitialized) bluetoothController.connectedAudioDevices() else emptyList(),
+            )
             uiState.update { it.copy(display = disp) }
         }
     }
@@ -307,6 +318,40 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
 
     override fun connectBluetoothDevice(address: String) {
         bluetoothController.connectBondedDevice(address)
+    }
+
+    override fun useBluetoothForAudio(address: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            bluetoothController.setActiveAudioDevice(address)
+            val current = AudioOutputRouter.readState(
+                this@QuickSettingsActivity,
+                bluetoothController.connectedAudioDevices(),
+            )
+            val btOpt = current.options.firstOrNull {
+                it.isBluetooth && it.address.equals(address, ignoreCase = true)
+            }
+            if (btOpt != null) {
+                AudioOutputRouter.selectOutput(
+                    this@QuickSettingsActivity,
+                    btOpt,
+                    bluetoothController.connectedAudioDevices(),
+                )
+            }
+            delay(240L)
+            refreshDisplayAsync()
+        }
+    }
+
+    override fun selectAudioOutput(option: AudioOutputOption) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            AudioOutputRouter.selectOutput(
+                this@QuickSettingsActivity,
+                option,
+                bluetoothController.connectedAudioDevices(),
+            )
+            delay(240L)
+            refreshDisplayAsync()
+        }
     }
 
     override fun selectDisplayMode(modeId: Int) {

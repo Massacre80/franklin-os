@@ -199,17 +199,25 @@ fun TvSettingsRoot(
     onSelectHdrMode: (Int) -> Unit,
     onSelectMatchFrameRate: (Int) -> Unit,
     onSelectSurroundMode: (Int) -> Unit,
+    onSelectAudioOutput: (AudioOutputOption) -> Unit = {},
     onSetMediaVolume: (Int) -> Unit,
     onToggleCec: (Boolean) -> Unit,
     onToggleSystemSounds: (Boolean) -> Unit,
     onToggleBluetooth: (Boolean) -> Unit,
     onStartBtScan: () -> Unit,
     onStopBtScan: () -> Unit,
+    onCancelBtPairing: () -> Unit = onStopBtScan,
+    onAcknowledgeBtConnected: () -> Unit = {},
     onPairBtDevice: (BluetoothAccessory) -> Unit,
     onConnectBtDevice: (BluetoothAccessory) -> Unit,
     onDisconnectBtDevice: (BluetoothAccessory) -> Unit,
     onForgetBtDevice: (BluetoothAccessory) -> Unit,
+    onUseBtForAudio: (BluetoothAccessory) -> Unit = {},
+    onSwitchToTvAudio: () -> Unit = {},
     onConfirmBtPairing: (Boolean) -> Unit,
+    onRenameBtDevice: (BluetoothAccessory, String) -> Unit = { _, _ -> },
+    onRetryBtPairing: (String) -> Unit = {},
+    onDismissBtPairingError: () -> Unit = {},
     onLaunchDedicatedRemotePair: () -> Unit,
     onOpenApp: (InstalledAppItem) -> Unit,
     onForceStopApp: (String) -> Unit,
@@ -513,6 +521,7 @@ fun TvSettingsRoot(
                         onSelectHdrMode = onSelectHdrMode,
                         onSelectMatchFrameRate = onSelectMatchFrameRate,
                         onSelectSurroundMode = onSelectSurroundMode,
+                        onSelectAudioOutput = onSelectAudioOutput,
                         onSetMediaVolume = onSetMediaVolume,
                         onToggleCec = onToggleCec,
                         onToggleSystemSounds = onToggleSystemSounds,
@@ -523,11 +532,18 @@ fun TvSettingsRoot(
                         onToggleBluetooth = onToggleBluetooth,
                         onStartPairingScan = onStartBtScan,
                         onStopPairingScan = onStopBtScan,
+                        onCancelPairing = onCancelBtPairing,
+                        onAcknowledgeConnected = onAcknowledgeBtConnected,
                         onPairDevice = onPairBtDevice,
                         onConnectDevice = onConnectBtDevice,
                         onDisconnectDevice = onDisconnectBtDevice,
                         onForgetDevice = onForgetBtDevice,
+                        onUseForAudio = onUseBtForAudio,
+                        onSwitchToTvAudio = onSwitchToTvAudio,
                         onConfirmPairing = onConfirmBtPairing,
+                        onRenameDevice = onRenameBtDevice,
+                        onRetryPairing = onRetryBtPairing,
+                        onDismissPairingError = onDismissBtPairingError,
                         onLaunchDedicatedRemotePair = onLaunchDedicatedRemotePair,
                         pairRequested = uiState.paneRequest == PaneRequest.PairAccessory,
                         onPairRequestHandled = onPaneRequestHandled,
@@ -1408,7 +1424,7 @@ private fun NetworkPane(
     }
 }
 
-private enum class DisplaySubpage { Main, Resolution, HdrAndFrameRate, SurroundAudio }
+private enum class DisplaySubpage { Main, Resolution, HdrAndFrameRate, AudioOutput, SurroundAudio }
 
 @Composable
 private fun DisplaySoundPane(
@@ -1417,6 +1433,7 @@ private fun DisplaySoundPane(
     onSelectHdrMode: (Int) -> Unit,
     onSelectMatchFrameRate: (Int) -> Unit,
     onSelectSurroundMode: (Int) -> Unit,
+    onSelectAudioOutput: (AudioOutputOption) -> Unit,
     onSetMediaVolume: (Int) -> Unit,
     onToggleCec: (Boolean) -> Unit,
     onToggleSystemSounds: (Boolean) -> Unit,
@@ -1565,6 +1582,78 @@ private fun DisplaySoundPane(
                 }
             }
 
+            DisplaySubpage.AudioOutput -> {
+                val options = display.audioOutputOptions
+                val firstFocus = remember { FocusRequester() }
+                val focusIdx = options.indexOfFirst { it.isActive || it.isPreferred }.coerceAtLeast(0)
+                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+                LazyColumn(
+                    modifier = Modifier.focusRestorer(),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    item(key = "header") {
+                        SettingsSubpageHeader(
+                            title = "Audio Output",
+                            subtitle = "Playing now: ${display.activeAudioOutputLabel}",
+                            onBack = { subpage = DisplaySubpage.Main },
+                        )
+                    }
+                    item(key = "outputs") {
+                        FranklinSection(
+                            title = "Output Device",
+                            trailing = if (display.audioOutputAuto) "AUTO" else "MANUAL",
+                        ) {
+                            if (options.isEmpty()) {
+                                FranklinSettingRow(
+                                    title = "HDMI Audio",
+                                    subtitle = "Default TV audio output",
+                                    leadingIcon = FranklinIcons.Tv,
+                                    value = "Active",
+                                    showChevron = false,
+                                    position = FranklinShapes.GroupPosition.Single,
+                                    onClick = {},
+                                    modifier = Modifier.focusRequester(firstFocus),
+                                )
+                            } else {
+                                options.forEachIndexed { idx, opt ->
+                                    val isChosen = opt.isPreferred || (opt.kind == AudioOutputKind.Auto && display.audioOutputAuto)
+                                    val rowSubtitle = when {
+                                        opt.isActive -> "Playing now · ${opt.subtitle}"
+                                        else -> opt.subtitle
+                                    }
+                                    val rowValue = when {
+                                        opt.isActive -> "Active"
+                                        isChosen -> "Selected"
+                                        else -> null
+                                    }
+                                    FranklinSettingRow(
+                                        title = opt.label,
+                                        subtitle = rowSubtitle,
+                                        leadingIcon = audioOutputIcon(opt.kind),
+                                        value = rowValue,
+                                        position = FranklinShapes.groupPosition(idx, options.size),
+                                        showChevron = false,
+                                        onClick = { onSelectAudioOutput(opt) },
+                                        modifier = if (idx == focusIdx) Modifier.focusRequester(firstFocus) else Modifier,
+                                        trailingContent = if (opt.isActive || isChosen) {
+                                            { focused ->
+                                                Icon(
+                                                    imageVector = FranklinIcons.CheckCircle,
+                                                    contentDescription = if (opt.isActive) "Active audio output" else "Selected",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = if (focused) colors.onPrimary else colors.success,
+                                                )
+                                            }
+                                        } else null,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             DisplaySubpage.SurroundAudio -> {
                 val surroundOptions = DisplaySoundChoices.surround.options
                 val firstFocus = remember { FocusRequester() }
@@ -1577,8 +1666,8 @@ private fun DisplaySoundPane(
                 ) {
                     item {
                         SettingsSubpageHeader(
-                            title = "Audio Output & Surround",
-                            subtitle = "Active outputs: ${display.audioOutputs.joinToString(" · ").ifBlank { "HDMI Audio" }}",
+                            title = "Surround Sound",
+                            subtitle = "Playing now: ${display.activeAudioOutputLabel}",
                             onBack = { subpage = DisplaySubpage.Main },
                         )
                     }
@@ -1606,16 +1695,29 @@ private fun DisplaySoundPane(
                             }
                         }
                     }
-                    if (display.audioOutputs.isNotEmpty()) {
+                    if (display.audioOutputOptions.isNotEmpty()) {
                         item {
-                            FranklinSection(title = "Detected Audio Routes") {
-                                display.audioOutputs.forEachIndexed { idx, out ->
+                            FranklinSection(title = "Audio Output") {
+                                display.audioOutputOptions.forEachIndexed { idx, opt ->
+                                    val isChosen = opt.isPreferred || (opt.kind == AudioOutputKind.Auto && display.audioOutputAuto)
                                     FranklinSettingRow(
-                                        title = out,
-                                        leadingIcon = FranklinIcons.Speaker,
-                                        position = FranklinShapes.groupPosition(idx, display.audioOutputs.size),
+                                        title = opt.label,
+                                        subtitle = if (opt.isActive) "Playing now · ${opt.subtitle}" else opt.subtitle,
+                                        leadingIcon = audioOutputIcon(opt.kind),
+                                        value = if (opt.isActive) "Active" else null,
+                                        position = FranklinShapes.groupPosition(idx, display.audioOutputOptions.size),
                                         showChevron = false,
-                                        onClick = {},
+                                        onClick = { onSelectAudioOutput(opt) },
+                                        trailingContent = if (opt.isActive || isChosen) {
+                                            { focused ->
+                                                Icon(
+                                                    imageVector = FranklinIcons.CheckCircle,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = if (focused) colors.onPrimary else colors.success,
+                                                )
+                                            }
+                                        } else null,
                                     )
                                 }
                             }
@@ -1681,8 +1783,17 @@ private fun DisplaySoundPane(
                                 onValueChange = { frac -> onSetMediaVolume((frac * 100f).toInt()) },
                             )
                             FranklinSettingRow(
-                                title = "Surround Sound & Outputs",
-                                subtitle = display.audioOutputs.joinToString(" · ").ifBlank { "HDMI Audio" },
+                                title = "Audio Output",
+                                subtitle = if (display.audioOutputAuto) "Automatic · switches to Bluetooth when connected" else "Manual output selection",
+                                value = display.activeAudioOutputLabel,
+                                valueMonospace = false,
+                                position = FranklinShapes.GroupPosition.Middle,
+                                onClick = { subpage = DisplaySubpage.AudioOutput },
+                                modifier = Modifier.focusRequester(returnFocus.getValue(DisplaySubpage.AudioOutput)),
+                            )
+                            FranklinSettingRow(
+                                title = "Surround Sound",
+                                subtitle = "Dolby / DTS passthrough and PCM decode policy",
                                 value = SystemTelemetry.surroundLabel(display.surroundMode),
                                 valueMonospace = false,
                                 position = FranklinShapes.GroupPosition.Middle,
@@ -2849,6 +2960,7 @@ private fun SystemPane(
     val context = androidx.compose.ui.platform.LocalContext.current
     var zone by remember { mutableStateOf(TimeZones.current()) }
     var use24Hour by remember { mutableStateOf(android.text.format.DateFormat.is24HourFormat(context)) }
+    var dialCastEnabled by remember { mutableStateOf(DialCastService.isEnabled(context)) }
 
     LaunchedEffect(showImeSubpage, showLanguageSubpage, showZoneSubpage) {
         onSubpageActiveChange(showImeSubpage || showLanguageSubpage || showZoneSubpage)
@@ -3071,6 +3183,24 @@ private fun SystemPane(
                     position = FranklinShapes.GroupPosition.Last,
                     onClick = { showImeSubpage = true },
                     modifier = Modifier.focusRequester(keyboardRow),
+                )
+            }
+        }
+        item {
+            FranklinSection(title = "Casting") {
+                FranklinToggleRow(
+                    title = "YouTube & Netflix DIAL Cast",
+                    subtitle = if (dialCastEnabled) {
+                        "Discoverable on local Wi-Fi (port ${DialCastService.HTTP_PORT}) alongside Google Cast"
+                    } else {
+                        "Off · only Google Cast web receivers are advertised"
+                    },
+                    checked = dialCastEnabled,
+                    position = FranklinShapes.GroupPosition.Single,
+                    onToggle = { on ->
+                        dialCastEnabled = on
+                        DialCastService.setEnabled(context.applicationContext, on)
+                    },
                 )
             }
         }

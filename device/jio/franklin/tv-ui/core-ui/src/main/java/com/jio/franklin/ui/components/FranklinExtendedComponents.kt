@@ -233,6 +233,11 @@ fun FranklinChip(
  * M3E D-pad Controllable Pill-Fill Slider matching Paper `System · 01` & `04 · TV Settings`.
  * Seamlessly integrates into grouped `FranklinSection` stacks (no mismatched outer border).
  * Left/Right D-pad or pointer tap adjusts value cleanly.
+ *
+ * With [adjustOnSelect] the slider behaves like the TV-platform sliders that share a row with
+ * other controls: Left/Right move focus past it, OK starts adjusting (Left/Right then change the
+ * value), and OK, Back, Up or Down finish adjusting; arrows around the value mark adjust mode.
+ * Without it Left/Right always adjust.
  */
 @Composable
 fun FranklinSlider(
@@ -249,33 +254,51 @@ fun FranklinSlider(
     shape: Shape? = null,
     /** Overrides the fill shape (inset 4dp in [pillStyle], 6dp otherwise); null keeps the default. */
     fillShape: Shape? = null,
+    adjustOnSelect: Boolean = false,
 ) {
     val colors = FranklinTheme.colors
     val clamped = value.coerceIn(0f, 1f)
     val rowShape = shape ?: if (pillStyle) CircleShape else FranklinShapes.groupedRow(position)
     val fillShape = fillShape ?: if (pillStyle) CircleShape else RoundedCornerShape(12.dp)
     var focused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var adjusting by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // Focused looks the same in both modes (filled, like every other focused control); adjusting
+    // is shown only by the ‹ › arrows around the value.
+    val active = focused
 
     Surface(
-        onClick = {},
+        onClick = { if (adjustOnSelect) adjusting = !adjusting },
         modifier = modifier
             .fillMaxWidth()
             .height(if (pillStyle) 48.dp else 56.dp)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) adjusting = false
+            }
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown) {
-                    when (ev.key) {
-                        Key.DirectionLeft -> {
-                            onValueChange((clamped - step).coerceIn(0f, 1f))
-                            true
+                if (adjustOnSelect && !adjusting) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionLeft, Key.DirectionRight -> {
+                        if (ev.type == KeyEventType.KeyDown) {
+                            val delta = if (ev.key == Key.DirectionLeft) -step else step
+                            onValueChange((clamped + delta).coerceIn(0f, 1f))
                         }
-                        Key.DirectionRight -> {
-                            onValueChange((clamped + step).coerceIn(0f, 1f))
-                            true
-                        }
-                        else -> false
+                        true
                     }
-                } else false
+                    // Leaving adjust mode: Back is consumed (it must not close the screen),
+                    // Up/Down finish adjusting and still move focus.
+                    Key.Back, Key.Escape -> {
+                        if (adjustOnSelect) {
+                            if (ev.type == KeyEventType.KeyUp) adjusting = false
+                            true
+                        } else false
+                    }
+                    Key.DirectionUp, Key.DirectionDown -> {
+                        if (adjustOnSelect) adjusting = false
+                        false
+                    }
+                    else -> false
+                }
             },
         shape = ClickableSurfaceDefaults.shape(rowShape),
         colors = ClickableSurfaceDefaults.colors(
@@ -311,7 +334,7 @@ fun FranklinSlider(
                     .fillMaxHeight()
                     .padding(if (pillStyle) 4.dp else 6.dp)
                     .clip(fillShape)
-                    .background(if (focused) colors.primary else colors.surfaceContainerHighest),
+                    .background(if (active) colors.primary else colors.surfaceContainerHighest),
             )
             // Foreground label + icon + Mono percentage (contrast-aware against fill width)
             Row(
@@ -331,19 +354,20 @@ fun FranklinSlider(
                             imageVector = leadingIcon,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
-                            tint = if (focused && clamped >= 0.10f) colors.onPrimary else colors.onSurfaceVariant,
+                            tint = if (active && clamped >= 0.10f) colors.onPrimary else colors.onSurfaceVariant,
                         )
                     }
                     Text(
                         text = label,
                         style = FranklinTheme.typography.rowTitle,
-                        color = if (focused && clamped >= 0.22f) colors.onPrimary else colors.onSurface,
+                        color = if (active && clamped >= 0.22f) colors.onPrimary else colors.onSurface,
                     )
                 }
                 Text(
-                    text = valueLabel,
+                    // While adjusting, arrows show that Left/Right now change the value.
+                    text = if (adjustOnSelect && adjusting) "‹ $valueLabel ›" else valueLabel,
                     style = FranklinTheme.typography.monoValue,
-                    color = if (focused && clamped >= 0.95f) colors.onPrimary else colors.onSurface,
+                    color = if (active && clamped >= 0.95f) colors.onPrimary else colors.onSurface,
                 )
             }
         }

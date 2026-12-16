@@ -22,6 +22,7 @@ android_app_import {
     required: [
         "privapp-permissions-franklin-settings.xml",
         "default-permissions-franklin-settings.xml",
+        "sysconfig-franklin-settings.xml",
     ],
 }
 
@@ -108,6 +109,13 @@ prebuilt_etc {
     name: "default-permissions-franklin-settings.xml",
     src: "default-permissions-franklin-settings.xml",
     sub_dir: "default-permissions",
+    system_ext_specific: true,
+}
+
+prebuilt_etc {
+    name: "sysconfig-franklin-settings.xml",
+    src: "sysconfig-franklin-settings.xml",
+    sub_dir: "sysconfig",
     system_ext_specific: true,
 }
 

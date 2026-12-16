@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exempt FranklinTvSettings from Doze/App Standby so DialCastService stays
+     discoverable over LAN SSDP/HTTP even while the TV is idle or on screensaver. -->
+<config>
+    <allow-in-power-save package="com.jio.franklin.settings" />
+</config>

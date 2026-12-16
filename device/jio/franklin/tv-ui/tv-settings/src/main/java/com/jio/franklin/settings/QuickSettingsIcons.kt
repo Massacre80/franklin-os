@@ -136,6 +136,11 @@ internal object QuickSettingsIcons {
         )
     }
 
+    /** Chevron pointing right (arrow-right-01): a row that opens a page. */
+    val ChevronRight: ImageVector by lazy {
+        icon("ChevronRight", "M9 6C9 6 15 10.4189 15 12C15 13.5812 9 18 9 18")
+    }
+
     /** Home app settings (home-01). */
     val Home: ImageVector by lazy {
         icon(

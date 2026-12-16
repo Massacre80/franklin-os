@@ -394,6 +394,8 @@ fun FranklinConnectedButton(
     size: FranklinButtonSize = FranklinButtonSize.Regular,
     height: Dp = size.height,
     enabled: Boolean = true,
+    /** Shows a spinner in the icon slot (e.g. "Scanning…"); the label keeps its place. */
+    loading: Boolean = false,
 ) {
     val colors = FranklinTheme.colors
     val typography = FranklinTheme.typography
@@ -502,7 +504,9 @@ fun FranklinConnectedButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(size.iconGap, Alignment.CenterHorizontally),
         ) {
-            if (leadingIcon != null) {
+            if (loading) {
+                FranklinSpinner(size = size.iconSize, color = content)
+            } else if (leadingIcon != null) {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
@@ -596,6 +600,8 @@ fun FranklinSettingRow(
     showChevron: Boolean = true,
     enabled: Boolean = true,
     trailingContent: (@Composable (focused: Boolean) -> Unit)? = null,
+    /** Error-coloured title at rest (e.g. Forget); focused it takes the normal fill. */
+    destructive: Boolean = false,
 ) {
     val colors = FranklinTheme.colors
     var focused by remember { mutableStateOf(false) }
@@ -655,6 +661,7 @@ fun FranklinSettingRow(
                     Text(
                         text = title,
                         style = if (focused) FranklinTheme.typography.rowTitleFocused else FranklinTheme.typography.rowTitle,
+                        color = if (destructive && !focused && enabled) colors.error else Color.Unspecified,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -892,11 +899,16 @@ fun FranklinStorageBar(
 fun FranklinDialogOverlay(
     title: String,
     body: String,
-    primaryLabel: String,
+    /** Null shows a single full-width [secondaryLabel] button (e.g. a code to type: only Cancel). */
+    primaryLabel: String?,
     onPrimary: () -> Unit,
     secondaryLabel: String,
     onSecondary: () -> Unit,
     destructive: Boolean = false,
+    /** Gives the primary button the initial focus instead of Cancel (e.g. "Try again"). */
+    focusPrimary: Boolean = false,
+    /** False when [extraContent] holds no focusable control, so a button still takes focus. */
+    extraContentFocusable: Boolean = true,
     extraContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = FranklinTheme.colors
@@ -906,6 +918,7 @@ fun FranklinDialogOverlay(
     val cardAlpha = remember { Animatable(0f) }
     val cardOffsetY = remember { Animatable(startOffsetPx) }
     val cancelFocus = remember { FocusRequester() }
+    val primaryFocus = remember { FocusRequester() }
 
     // Scrim fades, the card rises into place on the standard curve: no scale, no overshoot.
     LaunchedEffect(Unit) {
@@ -931,8 +944,9 @@ fun FranklinDialogOverlay(
     var cardHasFocus by remember { mutableStateOf(false) }
     LaunchedEffect(dialogWindowFocused) {
         // Leave focus where the user put it (focusRestorer keeps it inside the card).
-        if (dialogWindowFocused && !cardHasFocus && extraContent == null) {
-            runCatching { cancelFocus.requestFocus() }
+        if (dialogWindowFocused && !cardHasFocus && (extraContent == null || !extraContentFocusable)) {
+            val target = if (focusPrimary && primaryLabel != null) primaryFocus else cancelFocus
+            runCatching { target.requestFocus() }
         }
     }
     Box(
@@ -978,20 +992,28 @@ fun FranklinDialogOverlay(
             FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
                 FranklinConnectedButton(
                     text = secondaryLabel,
-                    position = FranklinShapes.GroupPosition.First,
+                    position = if (primaryLabel == null) {
+                        FranklinShapes.GroupPosition.Single
+                    } else {
+                        FranklinShapes.GroupPosition.First
+                    },
                     onClick = onSecondary,
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(cancelFocus),
                 )
-                FranklinConnectedButton(
-                    text = primaryLabel,
-                    position = FranklinShapes.GroupPosition.Last,
-                    onClick = onPrimary,
-                    selected = !destructive,
-                    destructive = destructive,
-                    modifier = Modifier.weight(1f),
-                )
+                if (primaryLabel != null) {
+                    FranklinConnectedButton(
+                        text = primaryLabel,
+                        position = FranklinShapes.GroupPosition.Last,
+                        onClick = onPrimary,
+                        selected = !destructive,
+                        destructive = destructive,
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(primaryFocus),
+                    )
+                }
             }
         }
     }
