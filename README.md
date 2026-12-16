@@ -161,7 +161,8 @@ TWRP stays installed: hold the reset button at power-on any time to get back to 
 
 ## Build from source
 
-Everything needed to rebuild r20 bit-for-bit is in this branch: a manifest that pins every project to the exact
+Everything r20 was built from is in this branch, so a rebuild uses exactly the same sources (the image itself
+differs in a few bytes, such as the build date in `build.prop`): a manifest that pins every project to the exact
 commit r20 was built from, the Franklin device and vendor trees, all patches, the prebuilt kernel and the scripts.
 The home-screen app is built separately from
 [`franklin-nuvio-launcher`](https://github.com/Massacre80/franklin-nuvio-launcher) (branch `franklin`); its
