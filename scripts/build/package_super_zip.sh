@@ -5,6 +5,17 @@ set -euo pipefail
 TAG=${1:?usage: package_super_zip.sh <tag>}
 O=~/aosp17/out/target/product/franklin; R=~/aosp17_work/release_$TAG; INST=~/aosp17/device/jio/franklin/flash-zip   # the Dec 5 installer, kept in the device tree
 Z=$R/franklin-aosp17-tv-$TAG-super.zip
+# Only a build of a tree that is exactly a pushed commit of franklin-os can be released
+# (build_super.sh records that in super.img.source). Tags ending in -test skip this.
+SRC=$O/super.img.source
+SHA=$(sha256sum $O/super.img | cut -c1-64)
+if ! grep -qx "state=SYNCED" $SRC 2>/dev/null || ! grep -qx "super_sha256=$SHA" $SRC; then
+  case $TAG in
+    *-test) echo "WARNING: $TAG is a test package: super.img is not a SYNCED build of franklin-os." ;;
+    *) echo "REFUSING: super.img is not a SYNCED build of franklin-os:"; cat $SRC 2>/dev/null || echo "  (no $SRC)"
+       echo "Build it with build_super.sh from a pushed commit, or use a tag ending in -test."; exit 6 ;;
+  esac
+fi
 rm -rf $R/stage; mkdir -p $R/stage; cd $R/stage
 cp -r $INST/META-INF .
 ln -s $O/super.img super.img
@@ -17,5 +28,6 @@ unzip -l $Z | grep -iE "vbmeta|dtbo|recovery|bootloader|boot\.img|env" && { echo
 [ "$(sha256sum < $INST/META-INF/com/google/android/update-binary)" = "$(unzip -p $Z META-INF/com/google/android/update-binary | sha256sum)" ] || { echo "SAFETY FAIL: installer changed"; exit 4; }
 [ "$(unzip -p $Z super.img | sha256sum | cut -c1-64)" = "$(cut -c1-64 $R/stage/sha256sums.txt)" ] || { echo "SAFETY FAIL: super hash"; exit 5; }
 unzip -t $Z | tail -1
+cp $SRC $R/super.img.source 2>/dev/null || true
 cd $R; sha256sum $(basename $Z) > $(basename $Z).sha256
 unzip -l $Z; cat $(basename $Z).sha256; echo "super.img sha256: $(cut -c1-64 stage/sha256sums.txt)"
