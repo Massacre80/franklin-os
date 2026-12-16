@@ -1,5 +1,5 @@
 diff --git a/board_config_wpa_supplicant.mk b/board_config_wpa_supplicant.mk
-index c03f94a..5a86e0f 100644
+index c03f94a230c697e92d7318468339c150551669ae..5a86e0f62b14c151c8a08dee5f4aed655bf5299f 100644
 --- a/board_config_wpa_supplicant.mk
 +++ b/board_config_wpa_supplicant.mk
 @@ -60,7 +60,8 @@ $(call soong_config_set,wpa_supplicant_8,platform_version,$(PLATFORM_VERSION))

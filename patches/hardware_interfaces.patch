@@ -1,19 +1,5 @@
-From 2e4a41b1d9a564244af6ff772561ba843baa5049 Mon Sep 17 00:00:00 2001
-From: LuK1337 <priv.luk@gmail.com>
-Date: Sun, 16 Nov 2025 10:56:18 +0100
-Subject: [PATCH] audio: Allow opting out of speaker_layout_channel_mask field
-
-Required for ABI compatibility with audio HAL compiled before 15 QPR2.
-
-Change-Id: I76f881da057d78cf78d5c4d5ff612ddccc9e674e
----
- audio/common/all-versions/default/Android.bp                 | 5 +++++
- .../common/all-versions/SkipSpeakerLayoutChannelMaskField.h  | 5 +++++
- 2 files changed, 10 insertions(+)
- create mode 100644 audio/common/all-versions/util/include/common/all-versions/SkipSpeakerLayoutChannelMaskField.h
-
 diff --git a/audio/common/all-versions/default/Android.bp b/audio/common/all-versions/default/Android.bp
-index 2fcc3c4..3cd9d91 100644
+index 2fcc3c4d773ce392ad945a80b9fba7c1f41ede74..a92ffc2d89dd593c99566bb932b3830a896689e8 100644
 --- a/audio/common/all-versions/default/Android.bp
 +++ b/audio/common/all-versions/default/Android.bp
 @@ -80,6 +80,11 @@ cc_defaults {
@@ -22,7 +8,7 @@ index 2fcc3c4..3cd9d91 100644
      ],
 +
 +    cflags: select(soong_config_variable("android_hardware_audio", "skip_speaker_layout_channel_mask_field"), {
-+        "true": ["-include common/all-versions/SkipSpeakerLayoutChannelMaskField.h"],
++        true: ["-include common/all-versions/SkipSpeakerLayoutChannelMaskField.h"],
 +        default: [],
 +    }),
  }
@@ -30,7 +16,7 @@ index 2fcc3c4..3cd9d91 100644
  cc_library_shared {
 diff --git a/audio/common/all-versions/util/include/common/all-versions/SkipSpeakerLayoutChannelMaskField.h b/audio/common/all-versions/util/include/common/all-versions/SkipSpeakerLayoutChannelMaskField.h
 new file mode 100644
-index 0000000..27bf6b6
+index 0000000000000000000000000000000000000000..27bf6b63ddd658fd6141b43061d7f1e507a74d3c
 --- /dev/null
 +++ b/audio/common/all-versions/util/include/common/all-versions/SkipSpeakerLayoutChannelMaskField.h
 @@ -0,0 +1,5 @@
@@ -39,6 +25,19 @@ index 0000000..27bf6b6
 +#if defined(__ANDROID_VENDOR__) && !defined(SKIP_SPEAKER_LAYOUT_CHANNEL_MASK_FIELD)
 +#define SKIP_SPEAKER_LAYOUT_CHANNEL_MASK_FIELD
 +#endif
--- 
-2.53.0
-
+diff --git a/audio/core/all-versions/default/Android.bp b/audio/core/all-versions/default/Android.bp
+index c55eef454638451116ca57584b27897aa1202035..c2fd3c2ef276d3134f83e248ed1c0fa760344e4f 100644
+--- a/audio/core/all-versions/default/Android.bp
++++ b/audio/core/all-versions/default/Android.bp
+@@ -68,6 +68,11 @@ cc_defaults {
+     export_header_lib_headers: [
+         "android.hardware.audio-impl_headers",
+     ],
++
++    cflags: select(soong_config_variable("android_hardware_audio", "skip_speaker_layout_channel_mask_field"), {
++        true: ["-include common/all-versions/SkipSpeakerLayoutChannelMaskField.h"],
++        default: [],
++    }),
+ }
+ 
+ cc_library_shared {

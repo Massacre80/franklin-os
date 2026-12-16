@@ -1,5 +1,5 @@
 diff --git a/cmds/bootanimation/bootanimation_main.cpp b/cmds/bootanimation/bootanimation_main.cpp
-index 5ed73787157a..ccd1e9b0935e 100644
+index 5ed73787157af88e9eeaca892af06ea7f27f016e..ccd1e9b0935ee127ed6745d0089a4f9bbe77f35c 100644
 --- a/cmds/bootanimation/bootanimation_main.cpp
 +++ b/cmds/bootanimation/bootanimation_main.cpp
 @@ -20,6 +20,7 @@
@@ -22,7 +22,7 @@ index 5ed73787157a..ccd1e9b0935e 100644
      return 0;
  }
 diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
-index f94ff44039c9..275e0c30ac22 100644
+index f94ff44039c99e13e5203b7f0b4554e44f7dda89..275e0c30ac22798411f7c5cb35fe279fae5ed1a8 100644
 --- a/services/core/java/com/android/server/audio/AudioService.java
 +++ b/services/core/java/com/android/server/audio/AudioService.java
 @@ -14669,8 +14669,11 @@ public class AudioService extends IAudioService.Stub
@@ -60,7 +60,7 @@ index f94ff44039c9..275e0c30ac22 100644
      private MyHdmiControlStatusChangeListenerCallback mHdmiControlStatusChangeListenerCallback =
              new MyHdmiControlStatusChangeListenerCallback();
 diff --git a/services/core/java/com/android/server/display/LocalDisplayAdapter.java b/services/core/java/com/android/server/display/LocalDisplayAdapter.java
-index b1aa894e01c9..cca95cea76c4 100644
+index b1aa894e01c98fcabb41e998c77fe812a0749b0b..cca95cea76c472b6fde582fdc0e37c2011ce42cd 100644
 --- a/services/core/java/com/android/server/display/LocalDisplayAdapter.java
 +++ b/services/core/java/com/android/server/display/LocalDisplayAdapter.java
 @@ -510,22 +510,26 @@ final class LocalDisplayAdapter extends DisplayAdapter {
@@ -155,7 +155,7 @@ index b1aa894e01c9..cca95cea76c4 100644
              if (matchingSupportedMode != null) {
                  mUserPreferredMode = matchingSupportedMode;
 diff --git a/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java b/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java
-index 31fae269b0f6..26a0f73aef7c 100644
+index 31fae269b0f6d26d89448f2e30f2271a6f2aac3a..26a0f73aef7c567397ea26a703d41d38c6dc3572 100644
 --- a/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java
 +++ b/services/core/java/com/android/server/hdmi/HdmiCecLocalDevicePlayback.java
 @@ -302,14 +302,11 @@ public class HdmiCecLocalDevicePlayback extends HdmiCecLocalDeviceSource {
@@ -188,7 +188,7 @@ index 31fae269b0f6..26a0f73aef7c 100644
          }
          @HdmiControlManager.PowerControlMode
 diff --git a/services/core/java/com/android/server/hdmi/HdmiControlService.java b/services/core/java/com/android/server/hdmi/HdmiControlService.java
-index 2841e956c4f9..c07abc0a1d53 100644
+index 2841e956c4f94b924c326264f26bb1913d80764a..c07abc0a1d5377a71c26ce6b325b7c85f893879b 100644
 --- a/services/core/java/com/android/server/hdmi/HdmiControlService.java
 +++ b/services/core/java/com/android/server/hdmi/HdmiControlService.java
 @@ -1340,15 +1340,17 @@ public class HdmiControlService extends SystemService {
@@ -213,3 +213,46 @@ index 2841e956c4f9..c07abc0a1d53 100644
          if (reason != -1) {
              invokeVendorCommandListenersOnControlStateChanged(true, reason);
              announceHdmiControlStatusChange(HDMI_CEC_CONTROL_ENABLED);
+diff --git a/services/core/java/com/android/server/wm/WindowManagerService.java b/services/core/java/com/android/server/wm/WindowManagerService.java
+index 9ebefe8ff18142cb9f380f3f963c4a3291bf9da6..55cfff5c69b933fd927f9d75ce7bf6b5222f9d78 100644
+--- a/services/core/java/com/android/server/wm/WindowManagerService.java
++++ b/services/core/java/com/android/server/wm/WindowManagerService.java
+@@ -612,6 +612,9 @@ public class WindowManagerService extends IWindowManager.Stub
+ 
+     final boolean mLimitedAlphaCompositing;
+     final int mMaxUiWidth;
++    /** maxUiWidth was applied in {@link #displayReady}, before the boot animation. */
++    @GuardedBy("mGlobalLock")
++    private boolean mMaxUiWidthAppliedAtDisplayReady;
+ 
+     @NonNull
+     @VisibleForTesting
+@@ -4434,7 +4437,7 @@ public class WindowManagerService extends IWindowManager.Stub
+ 
+             // Apply maxUiWidth after bootanimation exits to avoid changing display projection
+             // while boot animation is running.
+-            if (mMaxUiWidth > 0) {
++            if (mMaxUiWidth > 0 && !mMaxUiWidthAppliedAtDisplayReady) {
+                 mRoot.forAllDisplays(dc -> {
+                     if (dc.mDisplay.getType() == Display.TYPE_INTERNAL) {
+                         dc.setMaxUiWidth(mMaxUiWidth);
+@@ -6147,6 +6150,19 @@ public class WindowManagerService extends IWindowManager.Stub
+ 
+     public void displayReady() {
+         synchronized (mGlobalLock) {
++            // When SurfaceFlinger caps graphics at the same width as config_maxUiWidth,
++            // bootanimation already draws at the max UI size (BootAnimation::limitSurfaceSize).
++            // Waiting until it exits would project it into a corner of the larger mode, so apply
++            // maxUiWidth here, as Android 16 did, and the projection matches it all through boot.
++            if (mMaxUiWidth > 0 && mMaxUiWidth == SystemProperties.getInt(
++                    "ro.surface_flinger.max_graphics_width", 0)) {
++                mMaxUiWidthAppliedAtDisplayReady = true;
++                mRoot.forAllDisplays(dc -> {
++                    if (dc.mDisplay.getType() == Display.TYPE_INTERNAL) {
++                        dc.setMaxUiWidth(mMaxUiWidth);
++                    }
++                });
++            }
+             applyForcedPropertiesForDefaultDisplay();
+             mAnimator.ready();
+             mDisplayReady = true;

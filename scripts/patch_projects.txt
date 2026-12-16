@@ -1,0 +1,24 @@
+# Franklin source of truth for the AOSP tree.
+#
+#   snapshot <manifest>          every project is synced to the commit pinned here
+#   <patch file> <project path>  patches/<patch file> is everything franklin changes in that project
+#
+# A patch is the full difference between the pinned commit and the tree a release is built from:
+# edited files, local commits and new files alike. Never write or edit a patch by hand. Change the
+# tree, then run scripts/export_patches.sh; scripts/check_sync.sh (run by build_super.sh before
+# every build) fails if the tree and this repository disagree.
+snapshot manifests/snapshot-r20.xml
+
+device_amlogic_common.patch          device/amlogic/common
+device_amlogic_g12-common.patch      device/amlogic/g12-common
+vendor_amlogic_g12-common.patch      vendor/amlogic/g12-common
+external_wpa_supplicant_8.patch      external/wpa_supplicant_8
+frameworks_base.patch                frameworks/base
+frameworks_native.patch              frameworks/native
+frameworks_opt_net_wifi.patch        frameworks/opt/net/wifi
+hardware_interfaces.patch            hardware/interfaces
+hardware_realtek.patch               hardware/realtek
+system_media.patch                   system/media
+vendor_gapps_tv.patch                vendor/gapps_tv
+kernel_common_drivers.patch          kernel/platform/kernel-5.15/vendor/amlogic/common_drivers
+kernel_media_modules.patch           kernel/platform/kernel-5.15/vendor/amlogic/media-modules

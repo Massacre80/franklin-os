@@ -1,5 +1,5 @@
 diff --git a/libs/ui/Gralloc5.cpp b/libs/ui/Gralloc5.cpp
-index d4ec87d..5889f95 100644
+index d4ec87d53536393def1a62aeba0148ffa7997435..5889f95e374b25fc69db6a2426c65061998c2ac8 100644
 --- a/libs/ui/Gralloc5.cpp
 +++ b/libs/ui/Gralloc5.cpp
 @@ -17,6 +17,7 @@
@@ -45,7 +45,7 @@ index d4ec87d..5889f95 100644
          *outSmpte2094_50 = std::move(*value);
          return OK;
 diff --git a/services/inputflinger/PointerChoreographer.cpp b/services/inputflinger/PointerChoreographer.cpp
-index 828af3d..dff01c6 100644
+index 828af3d606ba65f9b9d436a4fbaa79906adfebb1..dff01c62137d53c653b6dd650f6ac4d0ca0de307 100644
 --- a/services/inputflinger/PointerChoreographer.cpp
 +++ b/services/inputflinger/PointerChoreographer.cpp
 @@ -18,6 +18,7 @@
@@ -126,3 +126,75 @@ index 828af3d..dff01c6 100644
          }
          if (isFromSource(sources, AINPUT_SOURCE_TOUCHSCREEN) &&
              shouldShowTouchesOnDisplay(info.getAssociatedDisplayId()) &&
+diff --git a/services/surfaceflinger/CompositionEngine/src/Output.cpp b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+index 046441b902537744d79fff6b226b3131ed7ba80e..905efd883f8700c4875a6989d5f7f063c0b98db5 100644
+--- a/services/surfaceflinger/CompositionEngine/src/Output.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+@@ -894,8 +894,18 @@ void Output::updateCompositionState(const compositionengine::CompositionRefreshA
+     for (auto* layer : getOutputLayersOrderedByZ()) {
+         const ui::LayerStack outputLayerStack =
+                 layer->getOutput().getState().layerFilter.layerStack;
+-        const bool layerForceClientComposition =
++        bool layerForceClientComposition =
+                 refreshArgs.forcedClientCompositionLayerStacks.contains(outputLayerStack);
++        if (layerForceClientComposition) {
++            // A buffer the GPU cannot sample (e.g. a hardware video-decoder buffer that only the
++            // display's video plane can show) cannot be client composited. Forcing it to CLIENT
++            // only makes the HWC change it back to DEVICE on every frame.
++            const auto* layerFEState = layer->getLayerFE().getCompositionState();
++            if (layerFEState && layerFEState->buffer &&
++                !(layerFEState->buffer->getUsage() & GraphicBuffer::USAGE_HW_TEXTURE)) {
++                layerForceClientComposition = false;
++            }
++        }
+ 
+         layer->updateCompositionState(refreshArgs.updatingGeometryThisFrame,
+                                       layerForceClientComposition || forceClientComposition,
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index 9ca23b8cfbbb1aab498a3b035c7054e22839e530..695947e3d8a7337b1fe0e36c30bd291548ccb72d 100644
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -577,6 +577,9 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
+     supportsProtectedContextRecovery =
+         base::GetBoolProperty("ro.surface_flinger.protected_context_recovery", false);
+ 
++    mGpuCompositionWhenScaled =
++            base::GetBoolProperty("ro.surface_flinger.gpu_composition_when_scaled", false);
++
+     allowExternalFormatsInPrecompilation =
+             base::GetBoolProperty("ro.surface_flinger.allow_external_formats_in_precompilation",
+                                   true);
+@@ -4032,6 +4035,18 @@ void SurfaceFlinger::setForcedClientCompositionLayerStacks(
+         return;
+     }
+ 
++    if (mGpuCompositionWhenScaled) {
++        for (const auto& [_, display] : displays) {
++            if (display->isVirtual()) {
++                continue;
++            }
++            const auto& state = display->getCompositionDisplay()->getState();
++            if (state.framebufferSpace.getBounds() != state.displaySpace.getBounds()) {
++                refreshArgs.forcedClientCompositionLayerStacks.insert(display->getLayerStack());
++            }
++        }
++    }
++
+     if (!FlagManager::getInstance().force_slower_follower_gpu_composition_combined()) {
+         return;
+     }
+diff --git a/services/surfaceflinger/SurfaceFlinger.h b/services/surfaceflinger/SurfaceFlinger.h
+index 2d362cd43f688ed93e6a292988d6c638d6a72d55..4d982ce29b068ac02df9f0792b16a5046d32160c 100644
+--- a/services/surfaceflinger/SurfaceFlinger.h
++++ b/services/surfaceflinger/SurfaceFlinger.h
+@@ -1574,6 +1574,10 @@ private:
+ 
+     std::atomic_uint mDebugFlashDelay = 0;
+     std::atomic_bool mDebugDisableHWC = false;
++    // ro.surface_flinger.gpu_composition_when_scaled: while the display scales the framebuffer
++    // (e.g. a 1080p UI on a 1440p or 2160p mode), compose all of the UI on the GPU so it is
++    // scaled once, on one path, instead of partly by the GPU and partly by display planes.
++    bool mGpuCompositionWhenScaled = false;
+     std::atomic_bool mDebugDisableTransformHint = false;
+     std::atomic<nsecs_t> mDebugInTransaction = 0;
+     std::atomic_bool mForceFullDamage = false;

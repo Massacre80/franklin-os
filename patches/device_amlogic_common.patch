@@ -1,5 +1,5 @@
 diff --git a/BoardConfigAmlogic.mk b/BoardConfigAmlogic.mk
-index 0bc9ae7..f6085aa 100644
+index 0bc9ae727b36fd7e2293dd4311ed58f87af57c1b..f6085aacb78ca03581590fd2c6068b6ea6c85051 100644
 --- a/BoardConfigAmlogic.mk
 +++ b/BoardConfigAmlogic.mk
 @@ -112,7 +112,7 @@ TARGET_USERIMAGES_USE_EXT4 := true
@@ -12,7 +12,7 @@ index 0bc9ae7..f6085aa 100644
  
  ifeq ($(WITH_GMS),true)
 diff --git a/amlogic.mk b/amlogic.mk
-index cbe32cb..e2469df 100644
+index cbe32cbd8b922289ffcf8910543ae49e02095c09..e2469df906d1b2669dcbe8dc134007c4d5a75279 100644
 --- a/amlogic.mk
 +++ b/amlogic.mk
 @@ -16,11 +16,15 @@ TARGET_SUPPORTS_32_BIT_APPS := true
@@ -43,7 +43,7 @@ index cbe32cb..e2469df 100644
  ifneq ($(PRODUCT_IS_ATV),true)
  PRODUCT_PACKAGES += \
 diff --git a/vendor.prop b/vendor.prop
-index e375e11..55a7973 100644
+index e375e11281e10114a00d7c9c7077484a0acea744..55a79736d441b3024b38e72095ed18b7c13dace8 100644
 --- a/vendor.prop
 +++ b/vendor.prop
 @@ -14,8 +14,8 @@ persist.sys.hdmi.keep_awake=false

@@ -78,7 +78,7 @@ on **plain AOSP** (no vendor/lineage, no lineage-sdk). GPU userspace and Wi-Fi/B
 - `.find-ignore` markers (Soong skips these dirs):
   - `kernel/platform/kernel-5.15`: Kleaf tree, duplicate module names; the kernel is a prebuilt.
   - `device/askey/dopinder` and `vendor/askey/dopinder`: not our device; their Android.bp needs LOS-only libcrypto_shim.
-- **Audio HAL ABI: `speaker_layout_channel_mask`** (LineageOS lineage-23.2 commits, copies in `aosp-patches/audio-hal-abi/`):
+- **Audio HAL ABI: `speaker_layout_channel_mask`** (LineageOS lineage-23.2 commits, in `patches/system_media.patch` and `patches/hardware_interfaces.patch`):
   - `system/media` e112072: `#ifndef SKIP_SPEAKER_LAYOUT_CHANNEL_MASK_FIELD` around the field.
   - `hardware/interfaces` 2e4a41b + fixups cdd5b41 and b81eca0: the vendor HIDL audio wrapper libs
     (`common/all-versions/default`, `core/all-versions/default`) define it when the soong bool
@@ -89,7 +89,7 @@ on **plain AOSP** (no vendor/lineage, no lineage-sdk). GPU userspace and Wi-Fi/B
     connect reached the HAL as `dev:INVALID_ENUM(0)` with a garbage address. Bluetooth A2DP connected but stayed silent, because the HAL never opened `a2dp_out`.
   - `playback_track_metadata_v7.codec_provenance` (system/media 79fde087) also changed that struct's size, but this HAL
     reads only `tracks[0]`, whose prefix did not change. No patch is needed for it.
-- **WindowManager: apply `config_maxUiWidth` before the boot animation** (franklin, `aosp-patches/frameworks-base/`):
+- **WindowManager: apply `config_maxUiWidth` before the boot animation** (franklin, in `patches/frameworks_base.patch`):
   - AOSP `661fb6317242` (MediaTek, bug 513374093, in A17) moved `setMaxUiWidth` from `displayReady()` to after the
     boot animation exits. On their devices the boot animation draws at the full mode size.
   - franklin sets both `config_maxUiWidth=1920` and `ro.surface_flinger.max_graphics_width=1920`, so bootanimation
@@ -98,7 +98,7 @@ on **plain AOSP** (no vendor/lineage, no lineage-sdk). GPU userspace and Wi-Fi/B
     layerStackSpace went from 1920x1080 to 2560x1440 mid-animation, with BootAnimation Disp Frame `0 0 1920 1080`.
   - Patch: when `config_maxUiWidth` equals `max_graphics_width`, apply it in `displayReady()`, as Android 16 and
     LineageOS 23.0/23.2 do, and skip the late call. Other devices keep the A17 behaviour.
-- **SurfaceFlinger: GPU UI composition while the display scales** (franklin, `aosp-patches/surfaceflinger/`):
+- **SurfaceFlinger: GPU UI composition while the display scales** (franklin, in `patches/frameworks_native.patch`):
   - New `ro.surface_flinger.gpu_composition_when_scaled` (set in `device.mk`, labelled `surfaceflinger_prop` in
     `sepolicy/system_ext/private/property_contexts`). When a physical display's framebuffer size differs from its active
     mode (the 1080p UI on a 1440p or 2160p HDMI mode), SF forces client composition on that display's layer stack.

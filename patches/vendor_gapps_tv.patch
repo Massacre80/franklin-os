@@ -1,5 +1,5 @@
 diff --git a/arm/Android.bp b/arm/Android.bp
-index 4be80a1..bff788c 100644
+index 4be80a13be118a46c5b08a845e97a900825c0c2e..bff788c0cc809143e20bd2a6d4f4362f6a279e04 100644
 --- a/arm/Android.bp
 +++ b/arm/Android.bp
 @@ -118,9 +118,17 @@ android_app_import {
@@ -71,7 +71,7 @@ index 4be80a1..bff788c 100644
  }
 diff --git a/arm/profiles/GoogleTTS-prof.txt b/arm/profiles/GoogleTTS-prof.txt
 new file mode 100644
-index 0000000..364ff67
+index 0000000000000000000000000000000000000000..364ff67c2a5e2cc4709a85d6758721da8354e525
 --- /dev/null
 +++ b/arm/profiles/GoogleTTS-prof.txt
 @@ -0,0 +1,10906 @@
@@ -10983,7 +10983,7 @@ index 0000000..364ff67
 +SPLxz;->i(Lbwy;Ljava/lang/String;)I
 diff --git a/arm/profiles/Katniss-prof.txt b/arm/profiles/Katniss-prof.txt
 new file mode 100644
-index 0000000..8250d13
+index 0000000000000000000000000000000000000000..8250d13e506aba55fd9eca9429a2dfc88ba131b8
 --- /dev/null
 +++ b/arm/profiles/Katniss-prof.txt
 @@ -0,0 +1,17528 @@
@@ -28517,7 +28517,7 @@ index 0000000..8250d13
 +SPLzxr;-><init>()V
 diff --git a/arm/profiles/PrebuiltGmsCorePano-prof.txt b/arm/profiles/PrebuiltGmsCorePano-prof.txt
 new file mode 100644
-index 0000000..78d0a00
+index 0000000000000000000000000000000000000000..78d0a0066f6e3db14f27739c50fff1247f98fd5c
 --- /dev/null
 +++ b/arm/profiles/PrebuiltGmsCorePano-prof.txt
 @@ -0,0 +1,39210 @@

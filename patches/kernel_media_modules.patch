@@ -1,5 +1,5 @@
 diff --git a/drivers/common/firmware/firmware_drv.c b/drivers/common/firmware/firmware_drv.c
-index eebbfed..437bc3d 100644
+index eebbfed652b5f125cde3e47093a2d5623150ac06..437bc3d4ae45121bb8ba3ca3daf89e71da6d5dac 100644
 --- a/drivers/common/firmware/firmware_drv.c
 +++ b/drivers/common/firmware/firmware_drv.c
 @@ -115,7 +115,16 @@ EXPORT_SYMBOL(fw_tee_enabled);
@@ -21,7 +21,7 @@ index eebbfed..437bc3d 100644
  		(get_cpu_major_id() == AM_MESON_CPU_MAJOR_ID_SM1)) {
  		return false;
 diff --git a/drivers/frame_provider/decoder_v4l/mpeg4/vmpeg4_multi.c b/drivers/frame_provider/decoder_v4l/mpeg4/vmpeg4_multi.c
-index f8ad415..f1b6c57 100644
+index f8ad415a41f4c1301e487a2ec6053b957cc0fd0a..f1b6c57fdf18e66f3b58b7f2cadda66b353eaa3e 100644
 --- a/drivers/frame_provider/decoder_v4l/mpeg4/vmpeg4_multi.c
 +++ b/drivers/frame_provider/decoder_v4l/mpeg4/vmpeg4_multi.c
 @@ -2739,7 +2739,8 @@ static void vmpeg4_local_init(struct vdec_mpeg4_hw_s *hw)

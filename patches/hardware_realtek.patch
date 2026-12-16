@@ -1,6 +1,6 @@
 diff --git a/rtkbt/code/libbt-vendor/include/hci_layer_legacy.h b/rtkbt/code/libbt-vendor/include/hci_layer_legacy.h
 new file mode 100644
-index 0000000..c63731a
+index 0000000000000000000000000000000000000000..c63731a44aa8c5b1830c1100c13fb7f84a3aae4a
 --- /dev/null
 +++ b/rtkbt/code/libbt-vendor/include/hci_layer_legacy.h
 @@ -0,0 +1,40 @@

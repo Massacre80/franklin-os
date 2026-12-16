@@ -1,5 +1,5 @@
 diff --git a/libwifi_hal/Android.bp b/libwifi_hal/Android.bp
-index a82387a..a4c636a 100644
+index a82387a57bdd665a4f2ec6261a873e6de032fa93..a4c636a6fc3d8369f644c729c7faf38f437a9ef4 100644
 --- a/libwifi_hal/Android.bp
 +++ b/libwifi_hal/Android.bp
 @@ -178,7 +178,7 @@ wifi_cc_defaults {
