@@ -108,6 +108,16 @@ PRODUCT_SYSTEM_PROPERTIES += \
     ro.surface_flinger.gpu_composition_when_scaled=true \
     dalvik.vm.usap_pool_enabled=true
 
+## Smoothness (measured on the box, 2026-12-17)
+## - SurfaceFlinger records every transaction when ro.debuggable=1 (SurfaceFlinger.cpp:645-649,
+##   on by default). This is a userdebug build, so it ran on every frame. LineageOS turns it off too.
+## - TV SystemUI was left at "verify" (interpreted). Compile it fully, as LineageOS and Pixel do
+##   (ART: dalvik.vm.systemuicompilerfilter, Dexopter.java:481; build: PRODUCT_DEXPREOPT_SPEED_APPS).
+PRODUCT_SYSTEM_PROPERTIES += \
+    debug.sf.enable_transaction_tracing=false \
+    dalvik.vm.systemuicompilerfilter=speed
+PRODUCT_DEXPREOPT_SPEED_APPS += TvSystemUI
+
 ## Stage 5: Jetpack Compose for TV M3E System UI Suite
 ## (Remote Pairing & Setup Wizard, TV Settings + Quick Settings, TV Keyboard IME, Voice Overlay).
 ## Shared by every branch. The HOME launcher is chosen per branch in aosp_franklin.mk

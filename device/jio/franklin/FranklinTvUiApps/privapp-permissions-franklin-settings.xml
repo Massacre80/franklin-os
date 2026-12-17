@@ -26,5 +26,7 @@
         <permission name="android.permission.MANAGE_ETHERNET_NETWORKS" />
         <permission name="android.permission.WRITE_DREAM_STATE" />
         <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+        <permission name="android.permission.REAL_GET_TASKS" />
+        <permission name="android.permission.START_TASKS_FROM_RECENTS" />
     </privapp-permissions>
 </permissions>

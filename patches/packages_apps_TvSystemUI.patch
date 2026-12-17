@@ -1,0 +1,73 @@
+diff --git a/src/com/android/systemui/tv/statusbar/TvStatusBar.java b/src/com/android/systemui/tv/statusbar/TvStatusBar.java
+index 2bb01485055c659e1c340b48c96bab85f9c29d9c..317ff311b1497c7df2ec6f041f3cd52654120a71 100644
+--- a/src/com/android/systemui/tv/statusbar/TvStatusBar.java
++++ b/src/com/android/systemui/tv/statusbar/TvStatusBar.java
+@@ -16,11 +16,16 @@
+ 
+ package com.android.systemui.tv.statusbar;
+ 
++import android.content.ActivityNotFoundException;
++import android.content.ContentResolver;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.os.Bundle;
+ import android.os.RemoteException;
+ import android.os.ServiceManager;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.util.Log;
+ 
+ import com.android.internal.statusbar.IStatusBarService;
+ import com.android.systemui.CoreStartable;
+@@ -44,6 +49,16 @@ public class TvStatusBar implements CoreStartable, CommandQueue.Callbacks {
+             "com.android.wm.shell.pip.tv.notification.action.SHOW_PIP_MENU";
+     private static final String SYSTEMUI_PERMISSION = "com.android.systemui.permission.SELF";
+ 
++    /**
++     * franklin: Recent apps. TV SystemUI never starts the Recents CoreStartable (RecentsModule is
++     * only in ReferenceSystemUIModule), so the window manager's toggleRecentApps (Home pressed twice,
++     * config_doubleTapOnHomeBehavior = 1, or the Recents key) reached nothing. This status bar is
++     * TV SystemUI's CommandQueue callback, so it opens franklin's Recent apps screen instead.
++     */
++    private static final String TAG = "TvStatusBar";
++    private static final String ACTION_RECENT_APPS = "com.jio.franklin.action.RECENT_APPS";
++    private static final String RECENT_APPS_PACKAGE = "com.jio.franklin.settings";
++
+     private final Context mContext;
+     private final CommandQueue mCommandQueue;
+     private final Lazy<AssistManager> mAssistManagerLazy;
+@@ -75,6 +90,34 @@ public class TvStatusBar implements CoreStartable, CommandQueue.Callbacks {
+         mAssistManagerLazy.get().startAssist(args);
+     }
+ 
++    @Override
++    public void toggleRecentApps() {
++        showRecentApps();
++    }
++
++    @Override
++    public void showRecentApps(boolean triggeredFromAltTab) {
++        showRecentApps();
++    }
++
++    /** Opens franklin's Recent apps; a second request while it is open closes it (it toggles). */
++    private void showRecentApps() {
++        // As Recents.isUserSetup: nothing before the device is provisioned and the user set up.
++        final ContentResolver cr = mContext.getContentResolver();
++        if (Settings.Global.getInt(cr, Settings.Global.DEVICE_PROVISIONED, 0) == 0
++                || Settings.Secure.getInt(cr, Settings.Secure.USER_SETUP_COMPLETE, 0) == 0) {
++            return;
++        }
++        final Intent intent = new Intent(ACTION_RECENT_APPS)
++                .setPackage(RECENT_APPS_PACKAGE)
++                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++        try {
++            mContext.startActivityAsUser(intent, UserHandle.CURRENT);
++        } catch (ActivityNotFoundException e) {
++            Log.w(TAG, "Recent apps screen not installed", e);
++        }
++    }
++
+     @Override
+     public void showPictureInPictureMenu() {
+         mContext.sendBroadcast(

@@ -60,6 +60,67 @@ index 7d40103be8bbc82d60e0717ebd7d1da3b8cca74a..63559ee9a3b3d14d20625a78e4756cda
          <!-- google decoder-->
 -        <Include href="media_codecs_google_performance_video.xml"/>
  </MediaCodecs>
+diff --git a/configs/power/powerhint.json b/configs/power/powerhint.json
+index fb1f2a46e260ee11bf429cd19b47787c8847f89b..58555ba75086c0b98eda813eb74e7fca56aebfdc 100644
+--- a/configs/power/powerhint.json
++++ b/configs/power/powerhint.json
+@@ -41,6 +41,17 @@
+       ],
+       "DefaultIndex": 3,
+       "ResetOnInit": true
++    },
++    {
++      "Name": "GPUMinFreq",
++      "Path": "/sys/class/mpgpu/min_freq",
++      "Values": [
++        "3",
++        "2",
++        "0"
++      ],
++      "DefaultIndex": 2,
++      "ResetOnInit": true
+     }
+   ],
+   "Actions": [
+@@ -50,12 +61,6 @@
+       "Duration": 0,
+       "Value": "0"
+     },
+-    {
+-      "PowerHint": "DISPLAY_UPDATE_IMMINENT",
+-      "Node": "CPUCmd",
+-      "Duration": 300,
+-      "Value": "preheat"
+-    },
+     {
+       "PowerHint": "FIXED_PERFORMANCE",
+       "Node": "CPUScalingGovernor",
+@@ -80,11 +85,23 @@
+       "Duration": 5000,
+       "Value": "100"
+     },
++    {
++      "PowerHint": "INTERACTION",
++      "Node": "GPUMinFreq",
++      "Duration": 1000,
++      "Value": "2"
++    },
++    {
++      "PowerHint": "DISPLAY_UPDATE_IMMINENT",
++      "Node": "GPUMinFreq",
++      "Duration": 300,
++      "Value": "2"
++    },
+     {
+       "PowerHint": "EXPENSIVE_RENDERING",
+-      "Node": "TATopAppUclampMin",
++      "Node": "GPUMinFreq",
+       "Duration": 0,
+-      "Value": "80"
++      "Value": "3"
+     }
+   ]
+ }
 diff --git a/g12.mk b/g12.mk
 index 36da63d256fd6fde3db955ff17a2c43a85f23021..2de7f00c8cd9b264110828f6a28d1c5e31ef8e9a 100644
 --- a/g12.mk

@@ -62,6 +62,12 @@
     <uses-permission android:name="android.permission.DEVICE_POWER" />
     <uses-permission android:name="android.permission.WRITE_DREAM_STATE" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Recent apps: list other apps' tasks, bring one back, close it, and capture the visible one. -->
+    <uses-permission android:name="android.permission.REAL_GET_TASKS" />
+    <uses-permission android:name="android.permission.START_TASKS_FROM_RECENTS" />
+    <uses-permission android:name="android.permission.REMOVE_TASKS" />
+    <uses-permission android:name="android.permission.READ_FRAME_BUFFER" />
+    <uses-permission android:name="android.permission.MANAGE_ACTIVITY_TASKS" />
 
     <application
         android:allowBackup="false"
@@ -159,6 +165,24 @@
                 <action android:name="com.jio.franklin.action.QUICK_SETTINGS" />
                 <action android:name="com.android.tv.action.OPEN_QUICK_SETTINGS" />
                 <action android:name="android.settings.QUICK_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- Recent apps (Paper "15 · Recent apps"): translucent, so the app it opens over stays
+             visible and can be captured for its preview. TV SystemUI opens it for Home x2. -->
+        <activity
+            android:name=".RecentsActivity"
+            android:configChanges="fontScale|keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Recent apps"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:screenOrientation="landscape"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Franklin.QuickSettingsOverlay">
+            <intent-filter>
+                <action android:name="com.jio.franklin.action.RECENT_APPS" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

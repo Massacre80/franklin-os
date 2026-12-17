@@ -26,4 +26,11 @@
          when /data is first created; the dream is used whenever screensaver_components is unset.
          Check on the box: cmd overlay lookup android android:string/config_dreamsDefaultComponent -->
     <string name="config_dreamsDefaultComponent" translatable="false">com.franklin.tv/com.nuvio.tv.screensaver.ArtDreamService</string>
+    <!-- Home pressed twice opens Recent apps (1 = DOUBLE_TAP_HOME_RECENT_SYSTEM_UI), the Android
+         TV convention; TvFrameworkOverlay sets 2 (PiP menu). PhoneWindowManager then calls
+         toggleRecentApps, which franklin's TV SystemUI patch (TvStatusBar) turns into the Recent
+         apps screen of com.jio.franklin.settings. Cost: every single Home press waits
+         ViewConfiguration.getDoubleTapTimeout() (300 ms) for a possible second press.
+         Check on the box: cmd overlay lookup android android:integer/config_doubleTapOnHomeBehavior -->
+    <integer name="config_doubleTapOnHomeBehavior">1</integer>
 </resources>

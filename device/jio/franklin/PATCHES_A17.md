@@ -98,6 +98,37 @@ on **plain AOSP** (no vendor/lineage, no lineage-sdk). GPU userspace and Wi-Fi/B
     layerStackSpace went from 1920x1080 to 2560x1440 mid-animation, with BootAnimation Disp Frame `0 0 1920 1080`.
   - Patch: when `config_maxUiWidth` equals `max_graphics_width`, apply it in `displayReady()`, as Android 16 and
     LineageOS 23.0/23.2 do, and skip the late call. Other devices keep the A17 behaviour.
+- **Power hints drive the GPU, not a no-op** (franklin, in `patches/device_amlogic_g12-common.patch`, `configs/power/powerhint.json`):
+  - Measured 2026-12-17: launcher frames p50 18 ms / p90 46 ms, mostly waiting for the GPU and a free buffer
+    (gfxinfo framestats); the GPU idles at 285 MHz and steps up one level per 50 ms sample.
+  - LineageOS g12's `DISPLAY_UPDATE_IMMINENT` -> `mpgpucmd preheat` did nothing here: `mali_plat_preheat`
+    (platform_gx.c) only acts through devfreq (`CONFIG_MALI_DEVFREQ`), and this kernel's GPU has none
+    (`/sys/class/devfreq` empty, no warnings logged).
+  - New node `GPUMinFreq` = `/sys/class/mpgpu/min_freq` (level 0-4 = 285/400/500/666/846 MHz; the scaler never
+    goes below it, mpgpu.c:193-211, scaling.c:183-184). Same label as `mpgpucmd` (`sysfs_mpgpu_cmd`), which
+    `hal_power_default` may already write.
+  - `INTERACTION` (key press): GPU >= 500 MHz for 1 s. `DISPLAY_UPDATE_IMMINENT`: GPU >= 500 MHz for 300 ms.
+  - `EXPENSIVE_RENDERING` (SurfaceFlinger's GPU-composition hint): GPU >= 666 MHz while it lasts, instead of
+    top-app `uclamp.min` 80, which held the CPU high while the GPU was the bottleneck. GPU thermal cooling
+    still caps the maximum.
+- **SurfaceFlinger transaction tracing off, SystemUI compiled `speed`** (franklin, `device.mk`):
+  `debug.sf.enable_transaction_tracing=false` (on by default when `ro.debuggable=1`, SurfaceFlinger.cpp:645-649);
+  `dalvik.vm.systemuicompilerfilter=speed` and `PRODUCT_DEXPREOPT_SPEED_APPS += TvSystemUI` (it was `verify`).
+- **Recent apps: Home pressed twice** (franklin, `patches/packages_apps_TvSystemUI.patch`, overlay, FranklinTvSettings):
+  - TV SystemUI never starts the Recents CoreStartable (`RecentsModule` is only in `ReferenceSystemUIModule`; not in
+    the box's dumpables), so the window manager's `toggleRecentApps` reached nothing.
+  - `TvStatusBar` (TV SystemUI's CommandQueue callback) now overrides `toggleRecentApps` / `showRecentApps` and starts
+    `com.jio.franklin.action.RECENT_APPS` in FranklinTvSettings, only once the device is provisioned and set up.
+  - `config_doubleTapOnHomeBehavior` = 1 (recents) in `FrameworksResFranklinProduct`; the TV default 2 opened the
+    PiP menu. It adds the double-tap wait to a single Home press.
+  - The screen (`RecentsActivity`, `RecentsScreen`, `RecentTasks`) lists tasks with
+    `ActivityTaskManager.getRecentTasks`, opens with `startActivityFromRecents`, closes with `removeTask`.
+    Task snapshots are off on TV (`AbsAppSnapshotController.shouldDisableSnapshots`), so it captures the app it
+    opened over with `TaskSnapshotManager.takeTaskSnapshot(taskId, false)` (no such check on that path), as
+    SystemUI's `ThumbnailData.makeThumbnail` does: `wrapToBitmap()`, then `closeBuffer()`. Previews are kept at the
+    tile's pixel size (768x432) in the app's files; a black capture (DRM or video plane) falls back to the banner.
+  - Permissions: `REAL_GET_TASKS`, `START_TASKS_FROM_RECENTS`, `REMOVE_TASKS`, `MANAGE_ACTIVITY_TASKS`,
+    `READ_FRAME_BUFFER` (platform-signed privileged app; privapp allowlist updated).
 - **SurfaceFlinger: GPU UI composition while the display scales** (franklin, in `patches/frameworks_native.patch`):
   - New `ro.surface_flinger.gpu_composition_when_scaled` (set in `device.mk`, labelled `surfaceflinger_prop` in
     `sepolicy/system_ext/private/property_contexts`). When a physical display's framebuffer size differs from its active

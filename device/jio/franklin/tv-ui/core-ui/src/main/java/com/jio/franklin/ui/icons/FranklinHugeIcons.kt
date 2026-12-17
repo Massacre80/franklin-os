@@ -262,6 +262,20 @@ object FranklinHugeIcons {
     val Bookmark: ImageVector by lazy { Library }
 
     // Paper kit "Filter Pill Dropdowns": chevron of a closed dropdown.
+    /** Hugeicons delete-02 (stroke): bin with two lines. */
+    val Delete: ImageVector by lazy {
+        svgIcon(
+            "Delete",
+            listOf(
+                "M19.5 5.5L18.88 15.525C18.722 18.086 18.643 19.367 18.001 20.288C17.684 20.743 17.276 21.127 16.803 21.416C15.845 22 14.562 22 11.996 22C9.427 22 8.143 22 7.184 21.415C6.71 21.126 6.302 20.741 5.985 20.285C5.344 19.363 5.266 18.08 5.112 15.513L4.5 5.5",
+                "M3 5.5H21",
+                "M16.056 5.5L15.373 4.092C14.92 3.156 14.693 2.689 14.302 2.397C14.215 2.332 14.123 2.275 14.027 2.225C13.594 2 13.074 2 12.034 2C10.968 2 10.435 2 9.995 2.234C9.897 2.286 9.804 2.346 9.716 2.413C9.321 2.716 9.1 3.201 8.658 4.171L8.053 5.5",
+                "M9.5 16.5V10.5",
+                "M14.5 16.5V10.5",
+            ),
+        )
+    }
+
     val ChevronDown: ImageVector by lazy {
         svgIcon(name = "ChevronDown", paths = listOf("M18 9C18 9 13.581 15 12 15C10.419 15 6 9 6 9"), strokeWidth = 1.5f)
     }

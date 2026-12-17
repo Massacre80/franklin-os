@@ -49,6 +49,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -500,11 +503,21 @@ private fun MainPage(
 /** Volume steps per Left/Right press; held keys repeat. */
 private const val VolumeStep = 2
 
+/** Gap between the volume row's edge and its level fill. */
+private val FillInset = 4.dp
+
 /**
  * The sheet's volume bar. Nothing sits beside it, so Left/Right change the level directly
  * (unmuting first, as the remote's volume keys do) and OK toggles mute. Up/Down leave the row.
- * Focused it takes the white fill like every other control; the level is a darker inset fill,
- * fainter while muted.
+ * The row stays dark; focus turns the level fill white (focusSurface), since white means focus in
+ * this system, without inverting the row.
+ *
+ * Colours are design tokens only. The level fill is onSurfaceVariant (grey) at rest and
+ * focusSurface (white) when focused; muted uses the dimmer onSurfaceMuted, onSurfaceVariant when
+ * focused. The label and number are drawn twice, over the track and clipped to the fill, each in its
+ * own "on" colour, so they stay readable wherever the fill ends.
+ * Contrast (WCAG): fill against track 4.6:1 at rest and 11.5:1 focused; text 6.4:1 or better
+ * (muted is an inactive state: fill 2.2-4.6:1, text 5.1:1 or better).
  */
 @Composable
 private fun QuickVolumeRow(
@@ -520,12 +533,19 @@ private fun QuickVolumeRow(
     val focused by interactionSource.collectIsFocusedAsState()
     val latestPercent by rememberUpdatedState(percent)
     val level = (percent.coerceIn(0, 100)) / 100f
-    val content = if (focused) colors.onFocusSurface else colors.onSurface
+    val onTrack = colors.onSurface
     val fill = when {
-        focused && muted -> colors.onFocusSurface.copy(alpha = 0.05f)
-        focused -> colors.onFocusSurface.copy(alpha = 0.12f)
-        muted -> colors.surfaceContainerHigh
-        else -> colors.surfaceContainerHighest
+        focused && muted -> colors.onSurfaceVariant
+        focused -> colors.focusSurface
+        muted -> colors.onSurfaceMuted
+        // Not white at rest: white means focus in this system.
+        else -> colors.onSurfaceVariant
+    }
+    val onFill = when {
+        focused && muted -> colors.onPrimary
+        muted -> colors.onSurface
+        focused -> colors.onFocusSurface
+        else -> colors.onPrimary
     }
     Surface(
         onClick = onToggleMute,
@@ -551,10 +571,11 @@ private fun QuickVolumeRow(
         colors = ClickableSurfaceDefaults.colors(
             containerColor = colors.surfaceContainerHigh,
             contentColor = colors.onSurface,
-            focusedContainerColor = colors.focusSurface,
-            focusedContentColor = colors.onFocusSurface,
-            pressedContainerColor = colors.focusSurface,
-            pressedContentColor = colors.onFocusSurface,
+            // The row stays dark when focused; the level fill turns white instead.
+            focusedContainerColor = colors.surfaceContainerHigh,
+            focusedContentColor = colors.onSurface,
+            pressedContainerColor = colors.surfaceContainerHigh,
+            pressedContentColor = colors.onSurface,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
     ) {
@@ -563,10 +584,10 @@ private fun QuickVolumeRow(
                 modifier = Modifier
                     .fillMaxWidth(level)
                     .fillMaxHeight()
-                    .padding(4.dp)
+                    .padding(FillInset)
                     .clip(
                         RoundedCornerShape(
-                            topStart = FranklinShapes.concentric(CellRadius, 4.dp),
+                            topStart = FranklinShapes.concentric(CellRadius, FillInset),
                             bottomStart = FranklinShapes.NestedMinCorner,
                             topEnd = FranklinShapes.NestedMinCorner,
                             bottomEnd = FranklinShapes.NestedMinCorner,
@@ -574,36 +595,62 @@ private fun QuickVolumeRow(
                     )
                     .background(fill),
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = if (muted) QuickSettingsIcons.VolumeMuted else QuickSettingsIcons.Volume,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = content,
-                    )
-                    Text(
-                        text = "Volume",
-                        style = if (focused) FranklinTheme.typography.rowTitleFocused else FranklinTheme.typography.rowTitle,
-                        color = content,
-                    )
-                }
-                Text(
-                    text = if (muted) "Muted" else "$percent",
-                    style = if (muted) FranklinTheme.typography.caption else FranklinTheme.typography.monoValue,
-                    color = if (muted) content.copy(alpha = 0.6f) else content,
+            QuickVolumeLabel(muted = muted, percent = percent, focused = focused, color = onTrack)
+            if (onFill != onTrack) {
+                QuickVolumeLabel(
+                    muted = muted,
+                    percent = percent,
+                    focused = focused,
+                    color = onFill,
+                    modifier = Modifier.drawWithContent {
+                        // The fill spans [inset, level * width - inset]; only text inside it is drawn here.
+                        clipRect(right = size.width * level - FillInset.toPx()) {
+                            this@drawWithContent.drawContent()
+                        }
+                    },
                 )
             }
         }
+    }
+}
+
+/** The volume row's icon, title and level (or "Muted"), all in [color]. */
+@Composable
+private fun QuickVolumeLabel(
+    muted: Boolean,
+    percent: Int,
+    focused: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (muted) QuickSettingsIcons.VolumeMuted else QuickSettingsIcons.Volume,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = color,
+            )
+            Text(
+                text = "Volume",
+                style = if (focused) FranklinTheme.typography.rowTitleFocused else FranklinTheme.typography.rowTitle,
+                color = color,
+            )
+        }
+        Text(
+            text = if (muted) "Muted" else "$percent",
+            style = if (muted) FranklinTheme.typography.caption else FranklinTheme.typography.monoValue,
+            color = color,
+        )
     }
 }
 

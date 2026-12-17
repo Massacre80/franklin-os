@@ -19,6 +19,7 @@ frameworks_opt_net_wifi.patch        frameworks/opt/net/wifi
 hardware_interfaces.patch            hardware/interfaces
 hardware_realtek.patch               hardware/realtek
 system_media.patch                   system/media
+packages_apps_TvSystemUI.patch       packages/apps/TvSystemUI
 vendor_gapps_tv.patch                vendor/gapps_tv
 kernel_common_drivers.patch          kernel/platform/kernel-5.15/vendor/amlogic/common_drivers
 kernel_media_modules.patch           kernel/platform/kernel-5.15/vendor/amlogic/media-modules
