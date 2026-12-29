@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
@@ -72,7 +73,7 @@ fun FranklinAvatarButton(
     val colors = FranklinTheme.colors
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val ring by animateColorAsState(
+    val ring = animateColorAsState(
         targetValue = if (focused && enabled) colors.primary else colors.primary.copy(alpha = 0f),
         animationSpec = FranklinMotion.fastEffects(),
         label = "avatarRing",
@@ -92,7 +93,7 @@ fun FranklinAvatarButton(
         onLongClick = onLongClick,
         enabled = enabled,
         interactionSource = source,
-        modifier = modifier.tvPointerClick(enabled = enabled, shape = if (label == null) CircleShape else LabelledShape, onClick = onClick),
+        modifier = modifier.tvPointerClick(enabled = enabled, shape = if (label == null) CircleShape else LabelledShape, onLongClick = onLongClick, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(if (label == null) CircleShape else LabelledShape),
         colors = clear,
         border = ClickableSurfaceDefaults.border(border = Border.None, focusedBorder = Border.None),
@@ -108,7 +109,7 @@ fun FranklinAvatarButton(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
-                        .background(ring)
+                        .drawBehind { drawRect(ring.value) }
                         .padding(inset)
                         .clip(CircleShape),
                     contentAlignment = Alignment.Center,

@@ -36,21 +36,29 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -58,6 +66,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
+import com.jio.franklin.ui.motion.franklinFocusLift
+import com.jio.franklin.ui.motion.rememberFranklinRestingCache
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 
@@ -105,39 +115,86 @@ fun FranklinPosterCard(
     titleMaxLines: Int = 2,
     /** [badge] at the top right instead of before the tag (Paper Calendar agenda: Premiere, New, Live). */
     badgeAtEnd: Boolean = false,
+    /** Focus scale lift (Google TV / Apple TV–style borderless focus). Pass 1.0f in ultra-tight grids. */
+    focusedScale: Float = 1.055f,
+    /** Reuse the resting tile as one cached texture while it scrolls. False for a tile whose content animates. */
+    cacheAtRest: Boolean = true,
     image: @Composable BoxScope.() -> Unit,
 ) {
     val colors = FranklinTheme.colors
     val typography = FranklinTheme.typography
-    // A plain focusable box instead of tv-material's clickable Surface: Surface animates its zIndex
-    // (and scale) with animate*AsState read during composition, so every D-pad step recomposed the
-    // card losing focus and the card gaining it on each frame of a ~300 ms animation, plus a
-    // `composed` key handler per tile. This tile has no scale, glow or colour change on focus, so the
-    // only focus visual (1dp outline -> 2dp primary) is drawn here and read in the draw phase only.
+    // Borderless media-card focus (Google TV / Apple TV pattern): smooth GPU-only graphicsLayer
+    // scale lift + soft elevation shadow + zIndex + 150ms press (back to resting size while OK is held) + subtle specular glass edge,
+    // with zero harsh white border box cluttering artwork and zero recomposition per animation frame.
     val interactionSource = remember { MutableInteractionSource() }
     val focused = interactionSource.collectIsFocusedAsState()
+    val restingCache = rememberFranklinRestingCache { cacheAtRest && !focused.value }
     val longClicked = remember { booleanArrayOf(false) }
+    val pressedDown = remember { booleanArrayOf(false) }
+    val activePress = remember { arrayOfNulls<PressInteraction.Press>(1) }
     val shape = FranklinShapes.MediaCard
-    val outline = colors.outline
-    val focusedOutline = colors.primary
+    val restingOutline = colors.outline.copy(alpha = 0.55f)
+    val specularEdge = Color.White.copy(alpha = 0.22f)
+    val focusSheen = Color.White.copy(alpha = 0.05f)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(aspectRatio)
-            // Same keys and long-press rule as tv-material's Surface (DPAD_CENTER / ENTER; the
-            // first key repeat is a long press, the release after it is not a click).
-            .onKeyEvent { event ->
-                val native = event.nativeKeyEvent
-                if (native.keyCode != NativeKeyEvent.KEYCODE_DPAD_CENTER &&
-                    native.keyCode != NativeKeyEvent.KEYCODE_ENTER &&
-                    native.keyCode != NativeKeyEvent.KEYCODE_NUMPAD_ENTER
-                ) return@onKeyEvent false
-                when (native.action) {
-                    NativeKeyEvent.ACTION_DOWN -> if (native.repeatCount == 1 && onLongClick != null) {
-                        longClicked[0] = true
-                        onLongClick()
+            .franklinFocusLift(
+                interactionSource = interactionSource,
+                shape = shape,
+                focusedScale = focusedScale,
+            )
+            // A press is released by the KeyUp on this card. If focus leaves while OK is still
+            // down (a dialog or overlay takes it, the list moves focus), that KeyUp goes elsewhere:
+            // cancel the press here, or the lift would rest at the pressed scale for good.
+            .onFocusChanged { state ->
+                if (!state.isFocused) {
+                    pressedDown[0] = false
+                    longClicked[0] = false
+                    activePress[0]?.let {
+                        interactionSource.tryEmit(PressInteraction.Cancel(it))
+                        activePress[0] = null
                     }
-                    NativeKeyEvent.ACTION_UP -> if (longClicked[0]) longClicked[0] = false else onClick()
+                }
+            }
+            // Same keys and long-press rule as tv-material's Surface (DPAD_CENTER / ENTER; the
+            // first key repeat is a long press, the release after it is not a click). Emits
+            // PressInteraction so franklinFocusLift plays the press response, and ignores
+            // straggler KeyUp events without a matching KeyDown on this card.
+            .onKeyEvent { event ->
+                if (!event.key.isTvSelectKey()) return@onKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        if (event.nativeKeyEvent.repeatCount == 0) {
+                            pressedDown[0] = true
+                            longClicked[0] = false
+                            val press = PressInteraction.Press(Offset.Zero)
+                            activePress[0] = press
+                            interactionSource.tryEmit(press)
+                        } else if (event.nativeKeyEvent.repeatCount == 1 && pressedDown[0] && onLongClick != null) {
+                            longClicked[0] = true
+                            activePress[0]?.let {
+                                interactionSource.tryEmit(PressInteraction.Cancel(it))
+                                activePress[0] = null
+                            }
+                            onLongClick()
+                        }
+                    }
+                    KeyEventType.KeyUp -> {
+                        activePress[0]?.let {
+                            interactionSource.tryEmit(PressInteraction.Release(it))
+                            activePress[0] = null
+                        }
+                        if (!pressedDown[0]) return@onKeyEvent false
+                        pressedDown[0] = false
+                        if (longClicked[0]) {
+                            longClicked[0] = false
+                        } else {
+                            onClick()
+                        }
+                    }
+                    else -> return@onKeyEvent false
                 }
                 true
             }
@@ -147,25 +204,37 @@ fun FranklinPosterCard(
                 onClick { onClick(); true }
                 if (onLongClick != null) onLongClick { onLongClick(); true }
             }
-            .tvPointerClick(shape = shape, onClick = onClick)
+            .tvPointerClick(shape = shape, onLongClick = onLongClick, onClick = onClick)
+            // A resting tile is rendered once into its own texture and that texture is reused on
+            // every frame of a scroll: one textured quad per tile instead of its seven or so
+            // clipped draws (artwork, scrim, rounded clip, chips, star, outline, text), which on a
+            // grid of 24 tiles is what kept the render thread over its frame budget (measured on
+            // franklin: ~170 draws, 10.6 ms of render-thread work per frame). The texture is
+            // redrawn only when the tile's own content changes (its artwork arriving). The focused
+            // tile draws directly instead, so its scaled-up text and art stay sharp.
+            .graphicsLayer {
+                compositingStrategy =
+                    if (restingCache.value && !focused.value) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            }
             .drawWithCache {
-                val resting = Stroke(width = 1.dp.toPx())
-                val active = Stroke(width = 2.dp.toPx())
-                fun outlineFor(stroke: Stroke) = shape.createOutline(
-                    Size(size.width - stroke.width, size.height - stroke.width), layoutDirection, this
+                val hairline = Stroke(width = 0.75.dp.toPx())
+                val insetOutline = shape.createOutline(
+                    Size(size.width - hairline.width, size.height - hairline.width),
+                    layoutDirection,
+                    this,
                 )
-                val restingOutline = outlineFor(resting)
-                val activeOutline = outlineFor(active)
+                val fullOutline = shape.createOutline(size, layoutDirection, this)
                 onDrawWithContent {
                     drawContent()
-                    // Inset by half the stroke so the line sits inside the tile like Modifier.border.
                     if (focused.value) {
-                        translate(active.width / 2, active.width / 2) {
-                            drawOutline(activeOutline, focusedOutline, style = active)
+                        // Delicate tvOS-style glass sheen + specular hairline — no heavy border box.
+                        drawOutline(fullOutline, focusSheen)
+                        translate(hairline.width / 2, hairline.width / 2) {
+                            drawOutline(insetOutline, specularEdge, style = hairline)
                         }
                     } else {
-                        translate(resting.width / 2, resting.width / 2) {
-                            drawOutline(restingOutline, outline, style = resting)
+                        translate(hairline.width / 2, hairline.width / 2) {
+                            drawOutline(insetOutline, restingOutline, style = hairline)
                         }
                     }
                 }
@@ -173,91 +242,101 @@ fun FranklinPosterCard(
             .clip(shape)
             .then(if (drawContainer) Modifier.background(colors.surfaceContainer) else Modifier),
     ) {
-        CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
-            image()
-            // Paper: surface 0% at 45% of the height -> 92% at the bottom edge. Drawn only over the
-            // lower 55% (the upper part is fully transparent), so the GPU blends 45% fewer pixels
-            // per tile than a full-tile gradient, and the brush is built once per size.
-            val scrimColor = colors.surface
-            Spacer(
-                modifier = Modifier
-                    .matchParentSize()
-                    .drawWithCache {
-                        // The ramp is a small pre-rendered bitmap stretched with bilinear filtering
-                        // (one texture lookup per pixel instead of a gradient evaluated per pixel
-                        // on every frame, for a dozen-plus tiles on a weak TV GPU); same colours.
-                        val top = size.height * 0.45f
-                        val ramp = posterScrimRamp(scrimColor)
-                        val dstOffset = IntOffset(0, top.roundToInt())
-                        val dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt() - dstOffset.y)
-                        onDrawBehind {
-                            drawImage(ramp, dstOffset = dstOffset, dstSize = dstSize, filterQuality = FilterQuality.Low)
+        run {
+            CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+                image()
+                // Paper: surface 0% at 45% of the height -> 92% at the bottom edge. Drawn only over the
+                // lower 55% (the upper part is fully transparent), so the GPU blends 45% fewer pixels
+                // per tile than a full-tile gradient, and the brush is built once per size.
+                val scrimColor = colors.surface
+                Spacer(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .drawWithCache {
+                            // The ramp is a small pre-rendered bitmap stretched with bilinear filtering
+                            // (one texture lookup per pixel instead of a gradient evaluated per pixel
+                            // on every frame, for a dozen-plus tiles on a weak TV GPU); same colours.
+                            val top = size.height * 0.45f
+                            val ramp = posterScrimRamp(scrimColor)
+                            val dstOffset = IntOffset(0, top.roundToInt())
+                            val dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt() - dstOffset.y)
+                            onDrawBehind {
+                                drawImage(ramp, dstOffset = dstOffset, dstSize = dstSize, filterQuality = FilterQuality.Low)
+                            }
                         }
-                    }
-            )
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(ContentInset),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
-            ) {
-                Text(
-                    text = title,
-                    // A step under body (12.5) so two lines hold longer titles on a 141dp tile.
-                    style = if (titleMaxLines == 1) typography.body.copy(fontWeight = FontWeight.SemiBold) else typography.buttonCompact,
-                    color = colors.onSurface,
-                    maxLines = titleMaxLines,
-                    overflow = TextOverflow.Ellipsis,
                 )
-                if (!caption.isNullOrBlank()) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(ContentInset),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
                     Text(
-                        text = caption,
-                        style = typography.caption,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
+                        text = title,
+                        // Constant SemiBold avoids Paragraph re-shaping on every focus move.
+                        style = typography.buttonCompact,
+                        color = colors.onSurface,
+                        maxLines = titleMaxLines,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-                if (progress != null) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 5.dp)
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .background(colors.onSurface.copy(alpha = 0.22f), CircleShape)
-                    ) {
-                        Box(
+                    if (!caption.isNullOrBlank()) {
+                        Text(
+                            text = caption,
+                            style = typography.caption,
+                            // Constant colour keeps focused.value strictly in the draw/layer phase
+                            // (0 recompositions per D-pad focus step across poster rows and grids).
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (progress != null) {
+                        val clampedProgress = progress.coerceIn(0f, 1f)
+                        val trackColor = colors.onSurface.copy(alpha = 0.22f)
+                        val fillColor = colors.primary
+                        Spacer(
                             modifier = Modifier
-                                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                                .fillMaxHeight()
-                                .background(colors.primary, CircleShape)
+                                .padding(top = 5.dp)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .drawBehind {
+                                    val r = CornerRadius(size.height / 2f, size.height / 2f)
+                                    drawRoundRect(color = trackColor, cornerRadius = r)
+                                    if (clampedProgress > 0f) {
+                                        drawRoundRect(
+                                            color = fillColor,
+                                            size = Size(size.width * clampedProgress, size.height),
+                                            cornerRadius = r,
+                                        )
+                                    }
+                                },
                         )
                     }
                 }
-            }
-            if (badge != null || !tag.isNullOrBlank() || !rating.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .padding(ContentInset),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                if (badge != null || !tag.isNullOrBlank() || !rating.isNullOrBlank()) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .padding(ContentInset),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (!badgeAtEnd) badge?.invoke()
-                        if (!tag.isNullOrBlank()) FranklinTileChip(text = tag)
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (badgeAtEnd) badge?.invoke()
-                        if (!rating.isNullOrBlank()) FranklinTileChip(text = rating, icon = FranklinHugeIcons.Star)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (!badgeAtEnd) badge?.invoke()
+                            if (!tag.isNullOrBlank()) FranklinTileChip(text = tag)
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (badgeAtEnd) badge?.invoke()
+                            if (!rating.isNullOrBlank()) FranklinTileChip(text = rating, icon = FranklinHugeIcons.Star)
+                        }
                     }
                 }
             }

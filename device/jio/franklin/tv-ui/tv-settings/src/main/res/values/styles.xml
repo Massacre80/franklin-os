@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Main Settings theme: Monochrome Graphite (#191A1E) starting window & Android 12+ SplashScreen
+         so opening Settings never flashes Material #303030 gray before Compose draws frame 1. -->
+    <style name="Theme.Franklin.App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#191A1E</item>
+        <item name="android:colorBackground">#191A1E</item>
+        <item name="android:windowSplashScreenBackground">#191A1E</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_settings</item>
+        <item name="android:windowSplashScreenBehavior">icon_preferred</item>
+    </style>
+
     <!-- True translucent overlay theme so Quick Settings floats over ANY running app or video without exiting it -->
     <style name="Theme.Franklin.QuickSettingsOverlay" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
@@ -8,6 +18,13 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+    <!-- Direct-boot FallbackHome theme: matches Franklin Graphite (#191A1E) so boot hands off
+         into the launcher without a flat Material #303030 gray flash. -->
+    <style name="Theme.Franklin.FallbackHome" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#191A1E</item>
+        <item name="android:colorBackground">#191A1E</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
 </resources>

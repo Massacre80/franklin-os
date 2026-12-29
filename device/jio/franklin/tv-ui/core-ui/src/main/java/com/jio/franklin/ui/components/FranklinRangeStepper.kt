@@ -110,7 +110,7 @@ private fun StepperArrow(
         modifier = Modifier
             .size(size)
             .semantics { this.contentDescription = description }
-            .tvPointerClick(shape = CircleShape) { if (enabled) onStep() },
+            .tvPointerClick(shape = CircleShape, onLongClick = onHold) { if (enabled) onStep() },
         shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = colors.surfaceContainerHigh,

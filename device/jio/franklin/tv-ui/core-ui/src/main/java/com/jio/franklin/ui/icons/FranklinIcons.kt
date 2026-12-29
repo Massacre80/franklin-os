@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -77,6 +79,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
  */
 object FranklinIcons {
     val Wifi: ImageVector get() = Icons.Rounded.Wifi
+    val WifiOff: ImageVector get() = Icons.Rounded.WifiOff
+    val Bookmark: ImageVector get() = Icons.Rounded.BookmarkBorder
     val Tv: ImageVector get() = Icons.Rounded.Tv
     val Bluetooth: ImageVector get() = Icons.Rounded.Bluetooth
     val Remote: ImageVector get() = Icons.Rounded.SettingsRemote

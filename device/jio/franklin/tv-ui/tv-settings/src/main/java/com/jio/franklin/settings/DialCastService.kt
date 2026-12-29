@@ -22,6 +22,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.system.Os
 import android.util.Log
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -76,8 +77,11 @@ class DialCastService : Service() {
 
     private val running = AtomicBoolean(false)
     private val bootId = AtomicInteger(1)
+    private val netLock = Any()
+    private val fgLock = Any()
 
-    @Volatile private var multicastLock: WifiManager.MulticastLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var joinedInterface: NetworkInterface? = null
     @Volatile private var ssdpSocket: MulticastSocket? = null
     @Volatile private var httpServer: ServerSocket? = null
     @Volatile private var ssdpThread: Thread? = null
@@ -86,8 +90,13 @@ class DialCastService : Service() {
     @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var currentLocalIp: String? = null
     @Volatile private var currentInterface: NetworkInterface? = null
-    @Volatile private var cachedFgPackage: String? = null
-    @Volatile private var cachedFgTimestampMs: Long = 0L
+    private var cachedFgPackage: String? = null
+    private var cachedFgTimestampMs: Long = 0L
+    private val stoppedAtMs = ConcurrentHashMap<String, Long>()
+    private val serverHeader by lazy {
+        val rel = runCatching { Os.uname().release }.getOrDefault("6.1")
+        "Linux/$rel UPnP/1.1 FranklinDIAL/1.0"
+    }
 
     private val activeApps = ConcurrentHashMap<String, ActiveAppState>()
 
@@ -129,7 +138,7 @@ class DialCastService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP || !isEnabled(this)) {
+        if (!isEnabled(this)) {
             stopServer()
             stopSelf()
             return START_NOT_STICKY
@@ -137,7 +146,7 @@ class DialCastService : Service() {
         if (!running.get()) {
             startServer()
         } else {
-            refreshNetworkState(announce = true)
+            runCatching { httpWorkers?.execute { refreshNetworkState(announce = true) } }
         }
         return START_STICKY
     }
@@ -178,7 +187,6 @@ class DialCastService : Service() {
         Log.i(TAG, "Starting Franklin DIAL 2.1 Cast service (port $HTTP_PORT)")
 
         registerNetworkCallback()
-        refreshNetworkState(announce = false)
 
         // Zero idle worker threads when no phone is querying DIAL; scale up to 4 on demand.
         httpWorkers = ThreadPoolExecutor(
@@ -190,6 +198,9 @@ class DialCastService : Service() {
         ) { r ->
             Thread(r, "FranklinDialHttpWorker").apply { isDaemon = true }
         }
+
+        // Resolve network interfaces off the Main thread.
+        runCatching { httpWorkers?.execute { refreshNetworkState(announce = false) } }
 
         httpAcceptThread = Thread(::runHttpAcceptLoop, "FranklinDialHttpAccept").apply {
             isDaemon = true
@@ -205,22 +216,43 @@ class DialCastService : Service() {
         if (!running.compareAndSet(true, false)) return
         Log.i(TAG, "Stopping Franklin DIAL Cast service")
 
-        sendSsdpByeBye()
         unregisterNetworkCallback()
-        runCatching { ssdpSocket?.close() }
+        val sockToClose = ssdpSocket
         ssdpSocket = null
-        runCatching { httpServer?.close() }
+        val serverToClose = httpServer
         httpServer = null
-        httpWorkers?.shutdownNow()
+        val workersToStop = httpWorkers
         httpWorkers = null
-        ssdpThread?.interrupt()
+        val ssdpT = ssdpThread
         ssdpThread = null
-        httpAcceptThread?.interrupt()
+        val httpT = httpAcceptThread
         httpAcceptThread = null
-        releaseMulticastLock()
+        activeApps.clear()
+
+        // Send ssdp:byebye and close sockets off the Main thread (avoids NetworkOnMainThreadException).
+        Thread({
+            if (sockToClose != null) {
+                sendSsdpByeBye(sockToClose)
+                runCatching { sockToClose.close() }
+            }
+            runCatching { serverToClose?.close() }
+            workersToStop?.shutdownNow()
+            ssdpT?.interrupt()
+            httpT?.interrupt()
+            runCatching { ssdpT?.join(400L) }
+            runCatching { httpT?.join(400L) }
+            synchronized(netLock) {
+                joinedInterface = null
+                releaseMulticastLockLocked()
+            }
+        }, "FranklinDialShutdown").apply {
+            isDaemon = true
+            start()
+        }
     }
 
-    private fun acquireMulticastLock() {
+    private fun acquireMulticastLockLocked() {
+        if (!running.get()) return
         runCatching {
             val wm = applicationContext.getSystemService(WifiManager::class.java)
             if (wm != null && multicastLock == null) {
@@ -232,7 +264,7 @@ class DialCastService : Service() {
         }.onFailure { Log.w(TAG, "Failed to acquire Wi-Fi MulticastLock", it) }
     }
 
-    private fun releaseMulticastLock() {
+    private fun releaseMulticastLockLocked() {
         runCatching {
             multicastLock?.let { if (it.isHeld) it.release() }
         }
@@ -272,14 +304,22 @@ class DialCastService : Service() {
 
     private fun refreshNetworkState(announce: Boolean) {
         val resolved = resolvePrimaryIpv4()
-        val prevIp = currentLocalIp
-        currentLocalIp = resolved?.first
-        currentInterface = resolved?.second
-        // Only hold the Wi-Fi MulticastLock while a Wi-Fi interface is actually active.
-        val isWifi = currentInterface?.name?.startsWith("wlan") == true
-        if (isWifi) acquireMulticastLock() else releaseMulticastLock()
+        val ipChanged: Boolean
+        synchronized(netLock) {
+            if (!running.get()) {
+                releaseMulticastLockLocked()
+                return
+            }
+            val prevIp = currentLocalIp
+            currentLocalIp = resolved?.first
+            currentInterface = resolved?.second
+            // Only hold the Wi-Fi MulticastLock while a Wi-Fi interface is actually active.
+            val isWifi = currentInterface?.name?.startsWith("wlan") == true
+            if (isWifi) acquireMulticastLockLocked() else releaseMulticastLockLocked()
+            ipChanged = currentLocalIp != null && currentLocalIp != prevIp
+        }
 
-        if (currentLocalIp != null && currentLocalIp != prevIp) {
+        if (ipChanged) {
             bootId.incrementAndGet()
             Log.i(TAG, "DIAL network address updated: $currentLocalIp (${currentInterface?.name})")
             rejoinMulticastGroup()
@@ -322,11 +362,19 @@ class DialCastService : Service() {
 
     private fun rejoinMulticastGroup() {
         val sock = ssdpSocket ?: return
-        val nif = currentInterface ?: return
-        runCatching {
-            sock.joinGroup(InetSocketAddress(InetAddress.getByName(SSDP_ADDR), SSDP_PORT), nif)
-        }.onFailure {
-            Log.d(TAG, "Multicast join on ${nif.name}: ${it.message}")
+        synchronized(netLock) {
+            val nif = currentInterface ?: return
+            val group = InetSocketAddress(InetAddress.getByName(SSDP_ADDR), SSDP_PORT)
+            val prev = joinedInterface
+            if (prev != null && prev.name != nif.name) {
+                runCatching { sock.leaveGroup(group, prev) }
+            }
+            runCatching {
+                sock.joinGroup(group, nif)
+                joinedInterface = nif
+            }.onFailure {
+                Log.d(TAG, "Multicast join on ${nif.name}: ${it.message}")
+            }
         }
     }
 
@@ -342,16 +390,22 @@ class DialCastService : Service() {
                 }
                 ssdpSocket = sock
                 val group = InetSocketAddress(InetAddress.getByName(SSDP_ADDR), SSDP_PORT)
-                val nif = currentInterface ?: resolvePrimaryIpv4()?.also {
-                    currentLocalIp = it.first
-                    currentInterface = it.second
-                    if (it.second.name.startsWith("wlan")) acquireMulticastLock()
-                }?.second
+                val nif = synchronized(netLock) {
+                    currentInterface ?: resolvePrimaryIpv4()?.also {
+                        currentLocalIp = it.first
+                        currentInterface = it.second
+                        if (it.second.name.startsWith("wlan")) acquireMulticastLockLocked()
+                    }?.second
+                }
                 if (nif != null) {
-                    runCatching { sock.joinGroup(group, nif) }
-                        .onFailure { sock.joinGroup(InetAddress.getByName(SSDP_ADDR)) }
-                } else {
-                    sock.joinGroup(InetAddress.getByName(SSDP_ADDR))
+                    synchronized(netLock) {
+                        runCatching {
+                            sock.joinGroup(group, nif)
+                            joinedInterface = nif
+                        }.onFailure {
+                            Log.w(TAG, "Multicast join on ${nif.name} failed: ${it.message}")
+                        }
+                    }
                 }
                 Log.i(TAG, "SSDP listener bound on $SSDP_ADDR:$SSDP_PORT (ip=$currentLocalIp)")
                 sendSsdpAlive(sock)
@@ -401,7 +455,7 @@ class DialCastService : Service() {
             append("EXT:\r\n")
             append("BOOTID.UPNP.ORG: ${bootId.get()}\r\n")
             append("CONFIGID.UPNP.ORG: 1\r\n")
-            append("SERVER: Linux/5.15 UPnP/1.1 FranklinDIAL/1.0\r\n")
+            append("SERVER: $serverHeader\r\n")
             append("ST: $responseSt\r\n")
             append("USN: uuid:$uuid::$responseSt\r\n")
             append("\r\n")
@@ -429,7 +483,7 @@ class DialCastService : Service() {
             append("LOCATION: http://$ip:$HTTP_PORT/dd.xml\r\n")
             append("NT: $DIAL_ST\r\n")
             append("NTS: ssdp:alive\r\n")
-            append("SERVER: Linux/5.15 UPnP/1.1 FranklinDIAL/1.0\r\n")
+            append("SERVER: $serverHeader\r\n")
             append("USN: uuid:$uuid::$DIAL_ST\r\n")
             append("BOOTID.UPNP.ORG: ${bootId.get()}\r\n")
             append("\r\n")
@@ -440,8 +494,7 @@ class DialCastService : Service() {
         }
     }
 
-    private fun sendSsdpByeBye() {
-        val sock = ssdpSocket ?: return
+    private fun sendSsdpByeBye(sock: MulticastSocket) {
         val uuid = deviceUuid()
         val packetBytes = buildString {
             append("NOTIFY * HTTP/1.1\r\n")
@@ -509,43 +562,49 @@ class DialCastService : Service() {
                 val rawTarget = reqParts[1]
                 val path = rawTarget.substringBefore('?').replace(Regex("/+"), "/")
 
-                val headers = HashMap<String, String>()
-                for (i in 1 until lines.size) {
-                    val colon = lines[i].indexOf(':')
-                    if (colon > 0) {
-                        headers[lines[i].substring(0, colon).trim().lowercase(Locale.US)] =
-                            lines[i].substring(colon + 1).trim()
-                    }
-                }
-                val isChunked = headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
-                val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, MAX_BODY_BYTES) ?: 0
-                val bodyBytes = when {
-                    isChunked -> readChunkedBody(input, MAX_BODY_BYTES)
-                    contentLength > 0 -> readExact(input, contentLength)
-                    else -> ByteArray(0)
-                }
-                val body = String(bodyBytes, StandardCharsets.UTF_8)
-                val origin = headers["origin"]
-
+                val headers = parseHeaders(rawHeaders.substringAfter("\r\n", ""))
                 val localIp = sock.localAddress?.hostAddress
                     ?.takeIf { !it.startsWith("127.") && it != "0.0.0.0" }
                     ?: currentLocalIp
                     ?: resolvePrimaryIpv4()?.first
                     ?: "127.0.0.1"
 
+                val origin = headers["origin"]
+                val hostHeader = headers["host"]
+                if (!isAllowedHost(hostHeader, localIp)) {
+                    sendResponse(sock, 403, "Forbidden", ByteArray(0), null)
+                    return
+                }
+                if (!origin.isNullOrBlank() && !isAllowedOrigin(origin, localIp)) {
+                    sendResponse(sock, 403, "Forbidden", ByteArray(0), null)
+                    return
+                }
+
+                val isChunked = headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
+                val rawContentLength = headers["content-length"]?.toIntOrNull()
+                if (rawContentLength != null && (rawContentLength < 0 || rawContentLength > MAX_BODY_BYTES)) {
+                    sendResponse(sock, 413, "Payload Too Large", ByteArray(0), null)
+                    return
+                }
+                val contentLength = rawContentLength ?: 0
+                val bodyBytes = when {
+                    isChunked -> readChunkedBody(input, MAX_BODY_BYTES)
+                    contentLength > 0 -> readExact(input, contentLength)
+                    else -> ByteArray(0)
+                }
+                val body = String(bodyBytes, StandardCharsets.UTF_8)
+
                 when {
                     method == "OPTIONS" -> sendResponse(
                         sock, 200, "OK", ByteArray(0), null,
-                        extraHeaders = corsHeaders(origin, includePreflight = true),
+                        extraHeaders = corsHeaders(origin, localIp, includePreflight = true),
                     )
                     method == "GET" && (path == "/dd.xml" || path == "/ssdp/device-desc.xml") -> {
                         val xml = buildDeviceDescriptionXml().toByteArray(StandardCharsets.UTF_8)
                         sendResponse(
                             sock, 200, "OK", xml, "application/xml; charset=\"utf-8\"",
-                            extraHeaders = mapOf(
-                                "Application-URL" to "http://$localIp:$HTTP_PORT/apps/",
-                                "Access-Control-Allow-Origin" to (origin ?: "*"),
-                            ),
+                            extraHeaders = mapOf("Application-URL" to "http://$localIp:$HTTP_PORT/apps/") +
+                                corsHeaders(origin, localIp),
                         )
                     }
                     path.startsWith("/apps/") -> handleAppsEndpoint(
@@ -557,7 +616,7 @@ class DialCastService : Service() {
                         localIp = localIp,
                         remoteAddr = sock.inetAddress,
                     )
-                    else -> sendResponse(sock, 404, "Not Found", ByteArray(0), null, corsHeaders(origin))
+                    else -> sendResponse(sock, 404, "Not Found", ByteArray(0), null, corsHeaders(origin, localIp))
                 }
             } catch (e: IOException) {
                 Log.d(TAG, "HTTP client I/O closed: ${e.message}")
@@ -579,7 +638,7 @@ class DialCastService : Service() {
         val rest = path.removePrefix("/apps/").trimEnd('/')
         val segments = rest.split('/').filter { it.isNotEmpty() }
         if (segments.isEmpty()) {
-            sendResponse(sock, 404, "Not Found", ByteArray(0), null, corsHeaders(origin))
+            sendResponse(sock, 404, "Not Found", ByteArray(0), null, corsHeaders(origin, localIp))
             return
         }
         val appName = segments[0]
@@ -587,14 +646,14 @@ class DialCastService : Service() {
         val spec = supportedApps[appName]
         val installedPkg = spec?.let { findInstalledPackage(it) }
         if (spec == null || installedPkg == null) {
-            sendResponse(sock, 404, "Not Found", ByteArray(0), null, corsHeaders(origin))
+            sendResponse(sock, 404, "Not Found", ByteArray(0), null, corsHeaders(origin, localIp))
             return
         }
 
         // POST /apps/<App>/dial_data — local app posts screenId/loungeToken back per DIAL 2.1 §6.4
         if (sub == "dial_data" && method == "POST") {
             if (!isLocalClient(remoteAddr, localIp)) {
-                sendResponse(sock, 403, "Forbidden", ByteArray(0), null, corsHeaders(origin))
+                sendResponse(sock, 403, "Forbidden", ByteArray(0), null, corsHeaders(origin, localIp))
                 return
             }
             val state = activeApps.computeIfAbsent(appName) {
@@ -604,7 +663,7 @@ class DialCastService : Service() {
                 if (k.isNotBlank()) state.additionalData[k] = v
             }
             Log.i(TAG, "DIAL additionalData updated for $appName: keys=${state.additionalData.keys}")
-            sendResponse(sock, 200, "OK", ByteArray(0), null, corsHeaders(origin))
+            sendResponse(sock, 200, "OK", ByteArray(0), null, corsHeaders(origin, localIp))
             return
         }
 
@@ -612,7 +671,12 @@ class DialCastService : Service() {
         if (sub == "run" && method == "DELETE") {
             stopDialApp(spec, installedPkg)
             activeApps.remove(appName)
-            sendResponse(sock, 200, "OK", ByteArray(0), null, corsHeaders(origin))
+            stoppedAtMs[installedPkg] = System.currentTimeMillis()
+            synchronized(fgLock) {
+                if (cachedFgPackage == installedPkg) cachedFgPackage = null
+                cachedFgTimestampMs = 0L
+            }
+            sendResponse(sock, 200, "OK", ByteArray(0), null, corsHeaders(origin, localIp))
             return
         }
 
@@ -626,7 +690,7 @@ class DialCastService : Service() {
             val xml = buildAppStatusXml(spec.dialName, isRunning, addData).toByteArray(StandardCharsets.UTF_8)
             sendResponse(
                 sock, 200, "OK", xml, "application/xml; charset=\"utf-8\"",
-                extraHeaders = corsHeaders(origin) + ("Cache-Control" to "no-cache"),
+                extraHeaders = corsHeaders(origin, localIp) + ("Cache-Control" to "no-cache"),
             )
             return
         }
@@ -636,9 +700,10 @@ class DialCastService : Service() {
             val wasRunning = isPackageForegroundOrActive(installedPkg, appName)
             val launched = launchDialApp(spec, installedPkg, body, wasRunning)
             if (!launched) {
-                sendResponse(sock, 503, "Service Unavailable", ByteArray(0), null, corsHeaders(origin))
+                sendResponse(sock, 503, "Service Unavailable", ByteArray(0), null, corsHeaders(origin, localIp))
                 return
             }
+            stoppedAtMs.remove(installedPkg)
             activeApps[appName] = ActiveAppState(
                 packageName = installedPkg,
                 launchedAtMs = System.currentTimeMillis(),
@@ -648,14 +713,14 @@ class DialCastService : Service() {
             val statusText = if (wasRunning) "OK" else "Created"
             sendResponse(
                 sock, statusCode, statusText, ByteArray(0), null,
-                extraHeaders = corsHeaders(origin) + (
+                extraHeaders = corsHeaders(origin, localIp) + (
                     "LOCATION" to "http://$localIp:$HTTP_PORT/apps/${spec.dialName}/run"
                 ),
             )
             return
         }
 
-        sendResponse(sock, 405, "Method Not Allowed", ByteArray(0), null, corsHeaders(origin))
+        sendResponse(sock, 405, "Method Not Allowed", ByteArray(0), null, corsHeaders(origin, localIp))
     }
 
     private fun launchDialApp(
@@ -681,16 +746,20 @@ class DialCastService : Service() {
                 val queryParts = mutableListOf<String>()
                 if (wasRunning) queryParts += "inApp=true"
                 queryParts += "launch=dial"
-                if (spec.defaultThemeParam != null && !postBody.contains("theme=")) {
+                // Sanitize caller params: strip any injected additionalDataUrl so loungeToken can
+                // never be exfiltrated to an external LAN/internet host.
+                val sanitizedParams = postBody.trim().trimStart('?', '&')
+                    .split('&')
+                    .filter { part ->
+                        part.isNotBlank() && !part.substringBefore('=').equals("additionalDataUrl", ignoreCase = true)
+                    }
+                if (spec.defaultThemeParam != null &&
+                    sanitizedParams.none { it.substringBefore('=').equals("theme", ignoreCase = true) }
+                ) {
                     queryParts += "theme=${spec.defaultThemeParam}"
                 }
-                val trimmedBody = postBody.trim().trimStart('?', '&')
-                if (trimmedBody.isNotEmpty()) {
-                    queryParts += trimmedBody
-                }
-                if (!trimmedBody.contains("additionalDataUrl=")) {
-                    queryParts += "additionalDataUrl=${URLEncoder.encode(dialDataUrl, "UTF-8")}"
-                }
+                queryParts += sanitizedParams
+                queryParts += "additionalDataUrl=${URLEncoder.encode(dialDataUrl, "UTF-8")}"
                 val uri = Uri.parse("https://www.youtube.com/tv?${queryParts.joinToString("&")}")
                 Log.i(TAG, "DIAL launching $pkg (${spec.dialName}, inApp=$wasRunning)")
                 Intent(Intent.ACTION_VIEW, uri).apply {
@@ -710,10 +779,7 @@ class DialCastService : Service() {
             if (spec.isNetflix) {
                 sendBroadcast(Intent("com.netflix.action.DIAL_STOP").setPackage(pkg))
             }
-            val am = getSystemService(ActivityManager::class.java)
-            // Privileged forceStopPackage cleanly terminates the active DIAL session; fallback to Home.
-            val m = ActivityManager::class.java.getMethod("forceStopPackage", String::class.java)
-            m.invoke(am, pkg)
+            SystemTelemetry.forceStopApp(this, pkg)
         }.onFailure {
             runCatching {
                 startActivity(
@@ -748,32 +814,53 @@ class DialCastService : Service() {
         return state.packageName == pkg && (System.currentTimeMillis() - state.launchedAtMs) < 15_000L
     }
 
-    private fun currentForegroundPackage(): String? {
+    private fun currentForegroundPackage(): String? = synchronized(fgLock) {
         val now = System.currentTimeMillis()
         // Memoize for 1s so concurrent phone polls don't hammer UsageStatsManager binder IPC.
         if (now - cachedFgTimestampMs < 1_000L) {
-            return cachedFgPackage
+            return@synchronized cachedFgPackage
         }
-        val usm = getSystemService(UsageStatsManager::class.java) ?: return null
-        val events = runCatching { usm.queryEvents(now - 120_000L, now) }.getOrNull() ?: return null
+        val usm = getSystemService(UsageStatsManager::class.java) ?: return@synchronized null
+        val events = runCatching { usm.queryEvents(now - 120_000L, now) }.getOrNull() ?: return@synchronized null
         val event = UsageEvents.Event()
         var lastResumed: String? = null
+        var lastResumedTime = 0L
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
             if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
                 lastResumed = event.packageName
+                lastResumedTime = event.timeStamp
             }
         }
         if (lastResumed != null) {
-            cachedFgPackage = lastResumed
+            val stoppedAt = stoppedAtMs[lastResumed] ?: 0L
+            cachedFgPackage = if (lastResumedTime <= stoppedAt) null else lastResumed
         }
         cachedFgTimestampMs = now
-        return cachedFgPackage
+        cachedFgPackage
     }
 
     private fun isLocalClient(remoteAddr: InetAddress?, localIp: String): Boolean {
         val host = remoteAddr?.hostAddress ?: return false
         return remoteAddr.isLoopbackAddress || host == localIp || host == "127.0.0.1" || host == "::1"
+    }
+
+    private fun isAllowedHost(hostHeader: String?, localIp: String): Boolean {
+        if (hostHeader.isNullOrBlank()) return true
+        val host = hostHeader.trim().removePrefix("[").substringBefore("]").substringBefore(':')
+        return host == localIp || host == "127.0.0.1" || host == "::1" || host.equals("localhost", ignoreCase = true)
+    }
+
+    private fun isAllowedOrigin(origin: String, localIp: String): Boolean {
+        val trimmed = origin.trim()
+        // DIAL 2.1 §6.1: native mobile apps send "Origin: package:<app-id>" (e.g. YouTube/Netflix).
+        if (trimmed.startsWith("package:", ignoreCase = true)) {
+            val pkg = trimmed.substringAfter(':').trim()
+            return pkg.isNotEmpty() && pkg.all { it.isLetterOrDigit() || it == '.' || it == '_' || it == '-' }
+        }
+        val parsed = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
+        val host = parsed.host?.lowercase(Locale.US) ?: return false
+        return host == localIp || host == "127.0.0.1" || host == "::1" || host == "localhost"
     }
 
     private fun deviceUuid(): String {
@@ -783,12 +870,7 @@ class DialCastService : Service() {
         return UUID.nameUUIDFromBytes("franklin-dial-$androidId".toByteArray(StandardCharsets.UTF_8)).toString()
     }
 
-    private fun friendlyName(): String {
-        val custom = runCatching {
-            Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
-        }.getOrNull()?.trim()
-        return if (!custom.isNullOrEmpty()) custom else Build.MODEL
-    }
+    private fun friendlyName(): String = SystemTelemetry.deviceName(this)
 
     private fun buildDeviceDescriptionXml(): String {
         val name = xmlEscape(friendlyName())
@@ -842,15 +924,19 @@ class DialCastService : Service() {
         return sb.toString()
     }
 
-    private fun corsHeaders(origin: String?, includePreflight: Boolean = false): Map<String, String> {
+    private fun corsHeaders(
+        origin: String?,
+        localIp: String,
+        includePreflight: Boolean = false,
+    ): Map<String, String> {
         val map = linkedMapOf<String, String>()
-        if (!origin.isNullOrBlank()) {
+        if (!origin.isNullOrBlank() && isAllowedOrigin(origin, localIp)) {
             map["Access-Control-Allow-Origin"] = origin
+            map["Vary"] = "Origin"
         }
         if (includePreflight) {
             map["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
             map["Access-Control-Allow-Headers"] = "Content-Type"
-            map["Access-Control-Allow-Private-Network"] = "true"
             map["Access-Control-Max-Age"] = "86400"
         }
         return map
@@ -897,7 +983,7 @@ class DialCastService : Service() {
                 else -> 0
             }
             if (matched == 4) {
-                return out.toString(StandardCharsets.UTF_8.name()).trimEnd('\r', '\n')
+                return out.toString(StandardCharsets.UTF_8).trimEnd('\r', '\n')
             }
         }
         return null
@@ -937,13 +1023,15 @@ class DialCastService : Service() {
 
     private fun readLineCrLf(input: BufferedInputStream): String? {
         val out = ByteArrayOutputStream()
-        while (out.size() < 256) {
+        var sawAny = false
+        while (true) {
             val b = input.read()
-            if (b == -1) return if (out.size() > 0) out.toString(StandardCharsets.UTF_8.name()) else null
+            if (b == -1) return if (sawAny) out.toString(StandardCharsets.UTF_8) else null
+            sawAny = true
             if (b == '\n'.code) break
-            if (b != '\r'.code) out.write(b)
+            if (b != '\r'.code && out.size() < 256) out.write(b)
         }
-        return out.toString(StandardCharsets.UTF_8.name())
+        return out.toString(StandardCharsets.UTF_8)
     }
 
     private fun parseHeaders(raw: String): Map<String, String> {
@@ -1006,7 +1094,6 @@ class DialCastService : Service() {
         private const val MAX_HEADER_BYTES = 8192
         private const val MAX_BODY_BYTES = 16384
         private const val HTTP_WORKER_THREADS = 4
-        private const val ACTION_STOP = "com.jio.franklin.settings.ACTION_STOP_DIAL"
         private const val PREF_SETTING_KEY = "franklin_dial_cast_enabled"
 
         fun isEnabled(context: Context): Boolean {
@@ -1045,8 +1132,7 @@ class DialCastService : Service() {
 
 class DialCastBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        val action = intent?.action ?: return
-        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
             DialCastService.start(context.applicationContext)
         }
     }

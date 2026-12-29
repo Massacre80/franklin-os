@@ -7,10 +7,13 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_PRIVILEGED" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_ROUTING" />
+    <uses-permission android:name="android.permission.MODIFY_PHONE_STATE" />
+    <uses-permission android:name="android.permission.HDMI_CEC" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
@@ -28,6 +31,8 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.CHANGE_CONFIGURATION" />
+    <uses-permission android:name="android.permission.GET_ACCOUNTS_PRIVILEGED" />
     <uses-permission android:name="android.permission.MODIFY_HDR_CONVERSION_MODE" />
     <uses-permission android:name="android.permission.SET_TIME_ZONE" />
     <uses-permission android:name="android.permission.MANAGE_APP_OPS_MODES" />
@@ -35,11 +40,13 @@
     <uses-permission android:name="android.permission.MANAGE_ROLE_HOLDERS" />
     <uses-permission android:name="android.permission.OBSERVE_ROLE_HOLDERS" />
     <uses-permission android:name="android.permission.SET_PREFERRED_APPLICATIONS" />
+    <uses-permission android:name="android.permission.UPDATE_DOMAIN_VERIFICATION_USER_SELECTION" />
     <uses-permission android:name="android.permission.MODIFY_USER_PREFERRED_DISPLAY_MODE" />
     <uses-permission android:name="android.permission.MANAGE_ETHERNET_NETWORKS" />
     <uses-permission android:name="android.permission.MANAGE_USB" />
     <uses-permission android:name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
     <uses-permission android:name="android.permission.REBOOT" />
+    <uses-permission android:name="android.permission.RECOVERY" />
     <!-- App permissions (native grant / revoke, same as PermissionController) -->
     <uses-permission android:name="android.permission.GRANT_RUNTIME_PERMISSIONS" />
     <uses-permission android:name="android.permission.REVOKE_RUNTIME_PERMISSIONS" />
@@ -76,7 +83,7 @@
         android:label="Settings"
         android:roundIcon="@mipmap/ic_launcher_settings"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.Franklin.App">
 
         <!-- Main M3E Two-Panel TV Settings -->
         <activity
@@ -128,6 +135,24 @@
                 <action android:name="android.settings.DATE_SETTINGS" />
                 <action android:name="android.settings.INPUT_METHOD_SETTINGS" />
                 <action android:name="android.settings.APPLICATION_DEVELOPMENT_SETTINGS" />
+                <!-- Asked for by apps and by the system; each opens the pane that holds the setting. -->
+                <action android:name="android.settings.DREAM_SETTINGS" />
+                <action android:name="android.settings.BATTERY_SAVER_SETTINGS" />
+                <action android:name="android.settings.VPN_SETTINGS" />
+                <action android:name="android.settings.WIRELESS_SETTINGS" />
+                <action android:name="android.settings.AIRPLANE_MODE_SETTINGS" />
+                <action android:name="android.settings.DATA_USAGE_SETTINGS" />
+                <action android:name="android.settings.WIFI_IP_SETTINGS" />
+                <action android:name="android.net.wifi.PICK_WIFI_NETWORK" />
+                <action android:name="android.settings.CAST_SETTINGS" />
+                <action android:name="android.settings.LOCATION_SOURCE_SETTINGS" />
+                <action android:name="android.settings.NOTIFICATION_SETTINGS" />
+                <action android:name="android.settings.ALL_APPS_NOTIFICATION_SETTINGS" />
+                <action android:name="android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS" />
+                <action android:name="android.settings.WEBVIEW_SETTINGS" />
+                <action android:name="android.settings.APP_LOCALE_SETTINGS" />
+                <action android:name="android.settings.HARD_KEYBOARD_SETTINGS" />
+                <action android:name="android.os.storage.action.MANAGE_STORAGE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <!-- The same pages for one app (package:<name>), as apps normally send them. -->
@@ -139,6 +164,8 @@
                 <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
                 <action android:name="android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION" />
                 <action android:name="android.settings.REQUEST_SCHEDULE_EXACT_ALARM" />
+                <action android:name="android.settings.APP_LOCALE_SETTINGS" />
+                <action android:name="android.settings.APP_OPEN_BY_DEFAULT_SETTINGS" />
                 <action android:name="android.settings.PICTURE_IN_PICTURE_SETTINGS" />
                 <action android:name="com.jio.franklin.action.APP_PERMISSIONS" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -212,7 +239,8 @@
             android:directBootAware="true"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:screenOrientation="landscape">
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.Franklin.FallbackHome">
             <intent-filter android:priority="-1000">
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />

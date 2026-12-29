@@ -61,7 +61,7 @@ index 7d40103be8bbc82d60e0717ebd7d1da3b8cca74a..63559ee9a3b3d14d20625a78e4756cda
 -        <Include href="media_codecs_google_performance_video.xml"/>
  </MediaCodecs>
 diff --git a/configs/power/powerhint.json b/configs/power/powerhint.json
-index fb1f2a46e260ee11bf429cd19b47787c8847f89b..58555ba75086c0b98eda813eb74e7fca56aebfdc 100644
+index fb1f2a46e260ee11bf429cd19b47787c8847f89b..a765f4dd40b9785a19c62a73b09c9a2da608363e 100644
 --- a/configs/power/powerhint.json
 +++ b/configs/power/powerhint.json
 @@ -41,6 +41,17 @@
@@ -95,14 +95,14 @@ index fb1f2a46e260ee11bf429cd19b47787c8847f89b..58555ba75086c0b98eda813eb74e7fca
      {
        "PowerHint": "FIXED_PERFORMANCE",
        "Node": "CPUScalingGovernor",
-@@ -80,11 +85,23 @@
+@@ -80,11 +85,35 @@
        "Duration": 5000,
        "Value": "100"
      },
 +    {
 +      "PowerHint": "INTERACTION",
 +      "Node": "GPUMinFreq",
-+      "Duration": 1000,
++      "Duration": 1500,
 +      "Value": "2"
 +    },
 +    {
@@ -117,6 +117,18 @@ index fb1f2a46e260ee11bf429cd19b47787c8847f89b..58555ba75086c0b98eda813eb74e7fca
 +      "Node": "GPUMinFreq",
        "Duration": 0,
 -      "Value": "80"
++      "Value": "3"
++    },
++    {
++      "PowerHint": "LAUNCH",
++      "Node": "CPUScalingGovernor",
++      "Duration": 5000,
++      "Value": "performance"
++    },
++    {
++      "PowerHint": "LAUNCH",
++      "Node": "GPUMinFreq",
++      "Duration": 5000,
 +      "Value": "3"
      }
    ]

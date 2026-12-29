@@ -26,16 +26,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.jio.franklin.ui.components.FranklinInitialFocusEffect
 import com.jio.franklin.ui.components.FranklinSettingRow
 import com.jio.franklin.ui.components.FranklinTextField
 import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.Normalizer
 import java.util.Date
@@ -125,7 +126,7 @@ object TimeZones {
         if (tz.id != id) return null
         val region = runCatching { android.icu.util.TimeZone.getRegion(id) }.getOrNull()
             ?.takeIf { it.length == 2 }.orEmpty()
-        val countryName = if (region.isEmpty()) "" else Locale("", region).getDisplayCountry(locale)
+        val countryName = if (region.isEmpty()) "" else Locale.Builder().setRegion(region).build().getDisplayCountry(locale)
         val city = if (id == "UTC") {
             tz.getDisplayName(false, TimeZone.LONG, locale)
         } else {
@@ -162,6 +163,21 @@ fun rememberTimeZonePickerState(): TimeZonePickerState = remember { TimeZonePick
  * its cities. Search matches country, city, zone name or offset ("India", "Kolkata", "GMT+5:30").
  * The host handles Back with [TimeZonePickerState.canGoBack] / [TimeZonePickerState.back].
  */
+private class IndexedTimeZone(
+    val choice: TimeZoneChoice,
+    val foldedCountry: String,
+    val foldedCity: String,
+    val haystack: String,
+)
+
+private class TimeZoneCatalog(
+    val all: List<TimeZoneChoice> = emptyList(),
+    val indexed: List<IndexedTimeZone> = emptyList(),
+    val countries: List<TimeZoneCountry> = emptyList(),
+    val groupedCountries: Map<String, List<TimeZoneCountry>> = emptyMap(),
+    val utcZone: TimeZoneChoice? = null,
+)
+
 @Composable
 fun FranklinTimeZonePicker(
     currentId: String?,
@@ -174,13 +190,33 @@ fun FranklinTimeZonePicker(
     header: (LazyListScope.() -> Unit)? = null,
 ) {
     val colors = FranklinTheme.colors
-    val all by produceState(emptyList<TimeZoneChoice>()) {
-        value = withContext(Dispatchers.Default) { TimeZones.all() }
+    val catalog by produceState(TimeZoneCatalog()) {
+        value = withContext(Dispatchers.Default) {
+            val zones = TimeZones.all()
+            val countries = TimeZones.countries(zones)
+            val grouped = countries.groupBy { initial(it.name) }
+            val indexed = zones.map { z ->
+                val country = fold(z.countryName)
+                val city = fold(z.city)
+                val hay = "$country $city ${fold(z.subtitle)} ${fold(z.id.replace('_', ' '))} " +
+                    fold(z.subtitle.substringBefore(' ').replace(LeadingOffsetZeroRegex, "$1"))
+                IndexedTimeZone(z, country, city, hay)
+            }
+            TimeZoneCatalog(
+                all = zones,
+                indexed = indexed,
+                countries = countries,
+                groupedCountries = grouped,
+                utcZone = zones.firstOrNull { it.id == "UTC" },
+            )
+        }
     }
-    val countries = remember(all) { TimeZones.countries(all) }
-    val current = all.firstOrNull { it.id == currentId }
+    val all = catalog.all
+    val countries = catalog.countries
+    val groupedCountries = catalog.groupedCountries
+    val utcZone = catalog.utcZone
+    val current = remember(all, currentId) { all.firstOrNull { it.id == currentId } }
     val focus = remember { FocusRequester() }
-    var focusKey by remember { mutableStateOf<String?>(null) }
 
     // "Recommended": India first (where the box is sold), then this TV's current zone's country
     // and the language's country when they differ.
@@ -189,21 +225,31 @@ fun FranklinTimeZonePicker(
             .filter { it.isNotBlank() }.distinct()
             .mapNotNull { code -> countries.firstOrNull { it.code == code } }
     }
-    val openCountry = state.country?.let { code -> countries.firstOrNull { it.code == code } }
-    val results = remember(all, state.query) { search(all, state.query) }
+    val openCountry = remember(countries, state.country) {
+        state.country?.let { code -> countries.firstOrNull { it.code == code } }
+    }
+    val results = remember(catalog.indexed, state.query) { searchIndexed(catalog.indexed, state.query) }
+
+    LaunchedEffect(state.country) {
+        if (state.country != null) {
+            listState.scrollToItem(0)
+        }
+    }
 
     // Focus where you are: the current zone (or your country) on entry, the first city in a country.
-    LaunchedEffect(all.size, state.country) {
-        if (all.isEmpty()) return@LaunchedEffect
-        focusKey = when {
+    val focusKey = remember(all.size, openCountry, suggested, currentId) {
+        when {
+            all.isEmpty() -> null
             openCountry != null -> "z/${(openCountry.zones.firstOrNull { it.id == currentId } ?: openCountry.zones.first()).id}"
             suggested.isNotEmpty() -> "s/${(suggested.firstOrNull { c -> c.zones.any { it.id == currentId } } ?: suggested.first()).code}"
             else -> null
         }
-        if (focusKey == null) return@LaunchedEffect
-        delay(50)
-        runCatching { focus.requestFocus() }
     }
+    FranklinInitialFocusEffect(
+        requester = focus,
+        key = focusKey,
+        enabled = focusKey != null,
+    )
 
     fun Modifier.focusIf(key: String) = if (key == focusKey) this.focusRequester(focus) else this
 
@@ -218,7 +264,11 @@ fun FranklinTimeZonePicker(
     }
 
     fun LazyListScope.zoneRows(prefix: String, zones: List<TimeZoneChoice>, fullTitle: Boolean) {
-        itemsIndexed(zones, key = { _, z -> "$prefix/${z.id}" }) { idx, z ->
+        itemsIndexed(
+            items = zones,
+            key = { _, z -> "$prefix/${z.id}" },
+            contentType = { _, _ -> "tz_zone" },
+        ) { idx, z ->
             FranklinSettingRow(
                 title = if (fullTitle) z.title else z.city,
                 subtitle = z.subtitle,
@@ -232,7 +282,11 @@ fun FranklinTimeZonePicker(
     }
 
     fun LazyListScope.countryRows(prefix: String, rows: List<TimeZoneCountry>) {
-        itemsIndexed(rows, key = { _, c -> "$prefix/${c.code}" }) { idx, c ->
+        itemsIndexed(
+            items = rows,
+            key = { _, c -> "$prefix/${c.code}" },
+            contentType = { _, _ -> "tz_country" },
+        ) { idx, c ->
             val single = c.zones.singleOrNull()
             val selected = c.zones.any { it.id == currentId }
             FranklinSettingRow(
@@ -250,18 +304,19 @@ fun FranklinTimeZonePicker(
 
     LazyColumn(
         state = listState,
-        modifier = modifier,
+        modifier = modifier.focusRestorer(),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
     ) {
         header?.invoke(this)
-        item(key = "search") {
+        item(key = "search", contentType = "tz_search") {
             FranklinTextField(
                 value = state.query,
                 onValueChange = { state.query = it; state.country = null },
                 placeholder = "Search country, city or GMT+5:30",
                 leadingIcon = FranklinIcons.Search,
                 compact = true,
+                requireOkToEdit = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -279,11 +334,11 @@ fun FranklinTimeZonePicker(
                     pickerHeading("Recommended")
                     countryRows("s", suggested)
                 }
-                countries.groupBy { initial(it.name) }.forEach { (letter, rows) ->
+                groupedCountries.forEach { (letter, rows) ->
                     pickerHeading(letter)
                     countryRows("c", rows)
                 }
-                all.firstOrNull { it.id == "UTC" }?.let { utc ->
+                utcZone?.let { utc ->
                     pickerHeading("Other")
                     zoneRows("o", listOf(utc), fullTitle = true)
                 }
@@ -293,7 +348,7 @@ fun FranklinTimeZonePicker(
 }
 
 private fun LazyListScope.pickerHeading(title: String, trailing: String? = null) {
-    item(key = "h/$title") {
+    item(key = "h/$title", contentType = "tz_heading") {
         androidx.compose.foundation.layout.Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -308,8 +363,12 @@ private fun LazyListScope.pickerHeading(title: String, trailing: String? = null)
     }
 }
 
+private val DiacriticsRegex = Regex("\\p{M}+")
+private val WhitespaceRegex = Regex("\\s+")
+private val LeadingOffsetZeroRegex = Regex("([+-])0")
+
 private fun fold(s: String): String =
-    Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
+    Normalizer.normalize(s, Normalizer.Form.NFD).replace(DiacriticsRegex, "").lowercase(Locale.ROOT)
 
 /** The heading letter for a country: "Åland" under A, "Österreich" under O. */
 private fun initial(name: String): String = fold(name).firstOrNull()?.uppercase() ?: "#"
@@ -320,16 +379,14 @@ private fun initial(name: String): String = fold(name).firstOrNull()?.uppercase(
  * city, city prefix, a word of the country or city starting with the query, then anything that
  * merely contains it (zone names, offsets, ids). Ties keep the A–Z order.
  */
-private fun search(all: List<TimeZoneChoice>, query: String): List<TimeZoneChoice> {
-    val q = fold(query).trim().replace(Regex("\\s+"), " ")
+private fun searchIndexed(indexed: List<IndexedTimeZone>, query: String): List<TimeZoneChoice> {
+    val q = fold(query).trim().replace(WhitespaceRegex, " ")
     val words = q.split(' ').filter { it.isNotBlank() }
     if (words.isEmpty()) return emptyList()
-    return all.mapNotNull { z ->
-        val country = fold(z.countryName)
-        val city = fold(z.city)
-        val hay = "$country $city ${fold(z.subtitle)} ${fold(z.id.replace('_', ' '))} " +
-            fold(z.subtitle.substringBefore(' ').replace(Regex("([+-])0"), "$1"))
-        if (!words.all { hay.contains(it) }) return@mapNotNull null
+    return indexed.mapNotNull { item ->
+        if (!words.all { item.haystack.contains(it) }) return@mapNotNull null
+        val country = item.foldedCountry
+        val city = item.foldedCity
         fun wordPrefix(text: String) = text.split(' ', '-', '/').any { it.startsWith(q) }
         val rank = when {
             country == q -> 0
@@ -340,7 +397,7 @@ private fun search(all: List<TimeZoneChoice>, query: String): List<TimeZoneChoic
             country.contains(q) || city.contains(q) -> 5
             else -> 6
         }
-        rank to z
+        rank to item.choice
     }.sortedWith(compareBy<Pair<Int, TimeZoneChoice>>({ it.first }, { it.second.countryName }, { it.second.city }))
         .map { it.second }
 }

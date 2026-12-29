@@ -22,10 +22,13 @@ import android.os.UserHandle
 import android.os.storage.StorageManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.util.Log
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.jio.franklin.ui.icons.FranklinIcons
 import java.util.Locale
+
+private const val TAG = "FranklinAppAccess"
 
 /**
  * Real data and controls behind Privacy → Special app access, App permissions, device admin apps,
@@ -71,7 +74,8 @@ enum class SpecialAccessType(
     ),
     PictureInPicture(
         "Picture-in-picture", "Keep playing video in a small window over other apps",
-        FranklinIcons.PictureInPicture, null, AppOpsManager.OPSTR_PICTURE_IN_PICTURE, allowedVerb = "allowed",
+        FranklinIcons.PictureInPicture, null, AppOpsManager.OPSTR_PICTURE_IN_PICTURE,
+        denyMode = AppOpsManager.MODE_IGNORED, allowedVerb = "allowed",
     ),
     UsageAccess(
         "Usage access", "See which apps you use, how often, and your language and carrier",
@@ -125,7 +129,7 @@ data class PermissionGroupDef(
     val background: List<String> = emptyList(),
 )
 
-enum class GrantState { Allowed, AllowedForeground, AskEveryTime, Denied }
+enum class GrantState { Allowed, AllowedForeground, AllowedSelected, AskEveryTime, Denied }
 
 data class AppGroupGrant(
     val packageName: String,
@@ -135,7 +139,6 @@ data class AppGroupGrant(
     val group: PermissionGroupDef,
     val state: GrantState,
     val lockedReason: String?,
-    val legacy: Boolean,
 ) {
     val granted: Boolean get() = state != GrantState.Denied && state != GrantState.AskEveryTime
 }
@@ -160,7 +163,6 @@ data class AppDetails(
     val isUpdatedSystem: Boolean,
     val enabled: Boolean,
     val canDisable: Boolean,
-    val installedAt: Long,
     val updatedAt: Long,
     val installerLabel: String?,
     val storage: AppStorageInfo?,
@@ -179,10 +181,9 @@ data class DeviceStorageBreakdown(
     val cacheBytes: Long,
 ) {
     val usedBytes: Long get() = (totalBytes - freeBytes).coerceAtLeast(0L)
-    val otherBytes: Long get() = (usedBytes - appsBytes).coerceAtLeast(0L)
 }
 
-data class RecentAppItem(val app: InstalledAppItem, val lastUsed: Long, val sizeBytes: Long?)
+data class RecentAppItem(val app: InstalledAppItem, val sizeBytes: Long?)
 
 data class DeviceAdminPolicyInfo(val label: String, val policies: List<String>, val description: String?)
 
@@ -229,7 +230,13 @@ object AppAccess {
         list.sortedWith(compareBy<AccessAppEntry> { it.isSystem }.thenBy { it.label.lowercase(Locale.ROOT) })
 
     private fun rawMode(appOps: AppOpsManager?, op: String, uid: Int, pkg: String): Int = runCatching {
-        appOps?.unsafeCheckOpRawNoThrow(op, uid, pkg) ?: AppOpsManager.MODE_DEFAULT
+        if (appOps == null) return@runCatching AppOpsManager.MODE_DEFAULT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            appOps.checkOpRawNoThrow(op, uid, pkg, null)
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.unsafeCheckOpRawNoThrow(op, uid, pkg)
+        }
     }.getOrDefault(AppOpsManager.MODE_DEFAULT)
 
     private fun setPackageMode(appOps: AppOpsManager, op: String, uid: Int, pkg: String, mode: Int) {
@@ -379,10 +386,14 @@ object AppAccess {
 
     private fun enabledNotificationListeners(context: Context): Set<ComponentName> {
         val nm = context.getSystemService(android.app.NotificationManager::class.java)
-        val viaApi = runCatching {
-            @Suppress("UNCHECKED_CAST")
-            (nm.javaClass.getMethod("getEnabledNotificationListeners").invoke(nm) as List<ComponentName>).toSet()
-        }.getOrNull()
+        val viaApi = if (nm != null) {
+            runCatching {
+                @Suppress("UNCHECKED_CAST")
+                (nm.javaClass.getMethod("getEnabledNotificationListeners").invoke(nm) as List<ComponentName>).toSet()
+            }.getOrNull()
+        } else {
+            null
+        }
         if (viaApi != null) return viaApi
         return runCatching {
             Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
@@ -410,7 +421,9 @@ object AppAccess {
         // An active admin whose receiver no longer matches the query still has to be shown.
         val components = (fromReceivers.map { it.first } + active).distinct()
         return sortEntries(components.mapNotNull { cn ->
-            val ai = runCatching { pm.getApplicationInfo(cn.packageName, 0) }.getOrNull() ?: return@mapNotNull null
+            val ai = runCatching {
+                pm.getApplicationInfo(cn.packageName, PackageManager.ApplicationInfoFlags.of(0L))
+            }.getOrNull() ?: return@mapNotNull null
             if (ai.packageName == OWN_PACKAGE) return@mapNotNull null
             val ri = fromReceivers.firstOrNull { it.first == cn }?.second
             val desc = runCatching { ri?.let { DeviceAdminInfo(context, it).loadDescription(pm)?.toString() } }.getOrNull()
@@ -468,8 +481,13 @@ object AppAccess {
                     val appOps = context.getSystemService(AppOpsManager::class.java) ?: return false
                     val op = type.op ?: return false
                     val mode = if (allowed) AppOpsManager.MODE_ALLOWED else type.denyMode
-                    if (type.uidMode) setUidMode(appOps, op, entry.uid, mode)
-                    else setPackageMode(appOps, op, entry.uid, entry.packageName, mode)
+                    if (type.uidMode) {
+                        // Reset any stale package-mode override so uid-mode is always authoritative.
+                        runCatching { setPackageMode(appOps, op, entry.uid, entry.packageName, AppOpsManager.MODE_DEFAULT) }
+                        setUidMode(appOps, op, entry.uid, mode)
+                    } else {
+                        setPackageMode(appOps, op, entry.uid, entry.packageName, mode)
+                    }
                 }
             }
         }
@@ -489,7 +507,7 @@ object AppAccess {
     }
 
     private fun setNotificationListenerGranted(context: Context, component: ComponentName, granted: Boolean) {
-        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return
         val cls = nm.javaClass
         val withUserSet = runCatching {
             cls.getMethod("setNotificationListenerAccessGranted", ComponentName::class.java, boolType, boolType)
@@ -518,6 +536,7 @@ object AppAccess {
             listOf(
                 "android.permission.BLUETOOTH_SCAN", "android.permission.BLUETOOTH_CONNECT",
                 "android.permission.BLUETOOTH_ADVERTISE", "android.permission.NEARBY_WIFI_DEVICES",
+                "android.permission.ACCESS_LOCAL_NETWORK",
                 "android.permission.UWB_RANGING", "android.permission.RANGING",
             ),
         ),
@@ -615,10 +634,15 @@ object AppAccess {
         val anyFg = fg.any { isGranted(it, fgFlags.getValue(it)) }
         val anyBg = bg.any { isGranted(it, permissionFlags(pm, it, pkg.packageName)) }
         val oneTime = fgFlags.values.any { (it and FLAG_ONE_TIME) != 0 }
+        val selectedVisualOnly = group.id == "visual" && anyFg &&
+            fg.none {
+                (it == "android.permission.READ_MEDIA_IMAGES" || it == "android.permission.READ_MEDIA_VIDEO") &&
+                    isGranted(it, fgFlags.getValue(it))
+            }
         val state = when {
             anyFg && oneTime -> GrantState.AskEveryTime
-            anyFg && group.background.isNotEmpty() && bg.isNotEmpty() && !anyBg -> GrantState.AllowedForeground
-            anyFg && group.background.isNotEmpty() && bg.isEmpty() && group.id == "location" -> GrantState.AllowedForeground
+            selectedVisualOnly -> GrantState.AllowedSelected
+            anyFg && group.background.isNotEmpty() && !anyBg -> GrantState.AllowedForeground
             anyFg -> GrantState.Allowed
             else -> GrantState.Denied
         }
@@ -636,7 +660,6 @@ object AppAccess {
             group = group,
             state = state,
             lockedReason = locked,
-            legacy = legacy,
         )
     }
 
@@ -685,7 +708,7 @@ object AppAccess {
         targets.forEach { perm ->
             val flags = permissionFlags(pm, perm, packageName)
             if ((flags and (FLAG_SYSTEM_FIXED or FLAG_POLICY_FIXED)) != 0) return@forEach
-            runCatching {
+            val ok = runCatching {
                 if (legacy) {
                     updateFlags(pm, perm, packageName, FLAG_REVOKED_COMPAT, if (granted) 0 else FLAG_REVOKED_COMPAT)
                 } else if (granted) {
@@ -693,12 +716,15 @@ object AppAccess {
                 } else {
                     revokePerm(pm, packageName, perm)
                 }
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                updateFlags(
+                    pm, perm, packageName,
+                    FLAG_USER_SET or FLAG_USER_FIXED or FLAG_ONE_TIME or FLAG_REVIEW_REQUIRED,
+                    FLAG_USER_SET,
+                )
             }
-            updateFlags(
-                pm, perm, packageName,
-                FLAG_USER_SET or FLAG_USER_FIXED or FLAG_ONE_TIME or FLAG_REVIEW_REQUIRED,
-                FLAG_USER_SET,
-            )
         }
         return loadAppGroups(context, packageName).firstOrNull { it.group.id == groupId }
     }
@@ -720,7 +746,11 @@ object AppAccess {
         val notif = groups.firstOrNull { it.group.id == "notifications" }
         val installer = runCatching {
             pm.getInstallSourceInfo(packageName).installingPackageName?.let { inst ->
-                runCatching { pm.getApplicationLabel(pm.getApplicationInfo(inst, 0)).toString() }.getOrDefault(inst)
+                runCatching {
+                    pm.getApplicationLabel(
+                        pm.getApplicationInfo(inst, PackageManager.ApplicationInfoFlags.of(0L)),
+                    ).toString()
+                }.getOrDefault(inst)
             }
         }.getOrNull()
         val enabledSetting = runCatching { pm.getApplicationEnabledSetting(packageName) }
@@ -737,7 +767,6 @@ object AppAccess {
             isUpdatedSystem = (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
             enabled = enabled,
             canDisable = canDisable(context, pkg),
-            installedAt = pkg.firstInstallTime,
             updatedAt = pkg.lastUpdateTime,
             installerLabel = installer,
             storage = appStorage(context, ai),
@@ -746,7 +775,7 @@ object AppAccess {
             notificationsRequested = notif != null,
             notificationsAllowed = notif?.granted ?: true,
             notificationsLocked = notif?.lockedReason != null,
-            launchIntent = pm.getLeanbackLaunchIntentForPackage(packageName) ?: pm.getLaunchIntentForPackage(packageName),
+            launchIntent = SystemTelemetry.launchIntentFor(pm, packageName),
         )
     }
 
@@ -775,21 +804,62 @@ object AppAccess {
         AppStorageInfo(stats.appBytes, stats.dataBytes, stats.cacheBytes)
     }.getOrNull()
 
-    fun clearCache(context: Context, packageName: String): Boolean = runCatching {
-        val pm = context.packageManager
+    /**
+     * Builds a real Binder-backed `android.content.pm.IPackageDataObserver` proxy so asynchronous
+     * cache/data deletion completes before returning (prevents stale size reloads in App Info).
+     */
+    private fun awaitPackageDataOperation(
+        invoke: (observerClass: Class<*>, observer: Any) -> Boolean,
+    ): Boolean = runCatching {
         val observerClass = Class.forName("android.content.pm.IPackageDataObserver")
-        pmClass.getMethod("deleteApplicationCacheFiles", String::class.java, observerClass)
-            .invoke(pm, packageName, null)
-        true
-    }.getOrDefault(false)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicBoolean(false)
+        val binder = object : android.os.Binder() {
+            override fun onTransact(code: Int, data: android.os.Parcel, reply: android.os.Parcel?, flags: Int): Boolean {
+                if (code == FIRST_CALL_TRANSACTION) {
+                    data.enforceInterface("android.content.pm.IPackageDataObserver")
+                    data.readString() // packageName
+                    result.set(data.readInt() != 0)
+                    latch.countDown()
+                    return true
+                }
+                return super.onTransact(code, data, reply, flags)
+            }
+        }
+        val observer = java.lang.reflect.Proxy.newProxyInstance(
+            observerClass.classLoader,
+            arrayOf(observerClass),
+        ) { _, method, args ->
+            when (method.name) {
+                "asBinder" -> binder
+                "onRemoveCompleted" -> {
+                    result.set((args?.getOrNull(1) as? Boolean) ?: false)
+                    latch.countDown()
+                    null
+                }
+                else -> null
+            }
+        }
+        if (!invoke(observerClass, observer)) return@runCatching false
+        val completed = latch.await(3_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if (!completed) {
+            Log.w(TAG, "awaitPackageDataOperation timed out after 3000ms")
+        }
+        completed && result.get()
+    }.onFailure { Log.w(TAG, "awaitPackageDataOperation failed", it) }.getOrDefault(false)
 
-    fun clearData(context: Context, packageName: String): Boolean = runCatching {
-        val am = context.getSystemService(android.app.ActivityManager::class.java)
-        val observerClass = Class.forName("android.content.pm.IPackageDataObserver")
+    fun clearCache(context: Context, packageName: String): Boolean = awaitPackageDataOperation { observerClass, observer ->
+        pmClass.getMethod("deleteApplicationCacheFiles", String::class.java, observerClass)
+            .invoke(context.packageManager, packageName, observer)
+        true
+    }
+
+    fun clearData(context: Context, packageName: String): Boolean = awaitPackageDataOperation { observerClass, observer ->
+        val am = context.getSystemService(android.app.ActivityManager::class.java) ?: return@awaitPackageDataOperation false
         android.app.ActivityManager::class.java
             .getMethod("clearApplicationUserData", String::class.java, observerClass)
-            .invoke(am, packageName, null) as Boolean
-    }.getOrDefault(false)
+            .invoke(am, packageName, observer) as? Boolean ?: false
+    }
 
     fun setAppEnabled(context: Context, packageName: String, enabled: Boolean): Boolean = runCatching {
         context.packageManager.setApplicationEnabledSetting(
@@ -810,8 +880,8 @@ object AppAccess {
             packageName = packageName,
             label = label(pm, ai),
             versionName = info.versionName ?: "—",
-            isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
-            launchIntent = pm.getLeanbackLaunchIntentForPackage(packageName) ?: pm.getLaunchIntentForPackage(packageName),
+            isSystem = isSystem(ai),
+            launchIntent = SystemTelemetry.launchIntentFor(pm, packageName),
         )
     }
 
@@ -843,8 +913,13 @@ object AppAccess {
             .sortedByDescending { it.lastTimeUsed }
             .take(limit)
             .map { st ->
-                val ai = runCatching { context.packageManager.getApplicationInfo(st.packageName, 0) }.getOrNull()
-                RecentAppItem(byPkg.getValue(st.packageName), st.lastTimeUsed, ai?.let { appStorage(context, it)?.totalBytes })
+                val ai = runCatching {
+                    context.packageManager.getApplicationInfo(
+                        st.packageName,
+                        PackageManager.ApplicationInfoFlags.of(0L),
+                    )
+                }.getOrNull()
+                RecentAppItem(byPkg.getValue(st.packageName), ai?.let { appStorage(context, it)?.totalBytes })
             }
     }.getOrDefault(emptyList())
 

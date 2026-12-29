@@ -21,6 +21,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.jio.franklin.ui.bluetooth.FranklinBluetoothController
 import com.jio.franklin.ui.theme.FranklinTvTheme
+import com.jio.franklin.ui.wifi.FranklinWifiController
+import com.jio.franklin.ui.wifi.FranklinWifiUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -40,7 +42,7 @@ open class SetupActivity : ComponentActivity() {
     protected open val initialStep: SetupStep = SetupStep.RemotePairing
 
     private lateinit var bluetoothController: FranklinBluetoothController
-    protected lateinit var wifiController: WifiSetupController
+    protected lateinit var wifiController: FranklinWifiController
     protected val wizardState = MutableStateFlow(SetupWizardUiState())
     private var completed = false
 
@@ -62,7 +64,7 @@ open class SetupActivity : ComponentActivity() {
             autoPairJioRemote = true,
             hogpOnlyScan = true,
         )
-        wifiController = WifiSetupController(this)
+        wifiController = FranklinWifiController(this)
 
         wizardState.update {
             it.copy(
@@ -90,14 +92,37 @@ open class SetupActivity : ComponentActivity() {
                     onRescanRemote = { bluetoothController.startScan() },
                     onConfirmRemotePair = { bluetoothController.respondToPairingConfirmation(it) },
                     onGoToStep = { next ->
+                        val prevStep = wizardState.value.step
+                        if (prevStep == SetupStep.RemotePairing && next != SetupStep.RemotePairing) {
+                            // Stop BLE scanning before entering Wi-Fi so RTL8822CS 2.4 GHz radio isn't contended.
+                            bluetoothController.stopScanning()
+                        } else if (next == SetupStep.RemotePairing && prevStep != SetupStep.RemotePairing) {
+                            bluetoothController.acknowledgeConnected()
+                            bluetoothController.startScan()
+                        }
+                        if (next == SetupStep.Wifi) {
+                            wifiController.setVisible(true)
+                            wifiController.ensureEnabledAndScan()
+                        } else if (prevStep == SetupStep.Wifi) {
+                            wifiController.setVisible(false)
+                        }
                         if (next == SetupStep.GoogleSignIn || next == SetupStep.Ready) detectGappsAndAccounts()
                         wizardState.update { it.copy(step = next, regionsFor = null, regions = emptyList()) }
                     },
-                    onWifiVisible = { visible -> wifiController.setScanning(visible) },
+                    onWifiVisible = { visible ->
+                        wifiController.setVisible(visible)
+                        if (visible) wifiController.ensureEnabledAndScan()
+                    },
                     onSelectLanguage = ::selectLanguage,
                     onCloseRegions = { wizardState.update { it.copy(regionsFor = null, regions = emptyList()) } },
-                    onScanWifi = { wifiController.scan() },
-                    onConnectWifi = { option, password -> wifiController.connect(option, password) },
+                    onScanWifi = { wifiController.ensureEnabledAndScan() },
+                    onConnectWifi = { option, password ->
+                        if (option.savedNetworkId >= 0 && password == null) {
+                            wifiController.connectSaved(option.ssid, option.savedNetworkId)
+                        } else {
+                            wifiController.connect(option.ssid, password, option.security, hidden = false)
+                        }
+                    },
                     onClearWifiFailure = { wifiController.clearFailure(it) },
                     onLaunchGoogleSignIn = { launchGmsGoogleSignIn() },
                     onToggleLocation = ::setLocationEnabled,
@@ -126,7 +151,7 @@ open class SetupActivity : ComponentActivity() {
     }
 
     /** Hook for the debug preview to add sample rows; release returns the live state. */
-    protected open fun decorateWifi(state: WifiUiState): WifiUiState = state
+    protected open fun decorateWifi(state: FranklinWifiUiState): FranklinWifiUiState = state
 
     private fun startControllers() {
         wifiController.start()
@@ -187,12 +212,14 @@ open class SetupActivity : ComponentActivity() {
         }
         // A region with a single time zone (India: Asia/Kolkata) sets it straight away; nothing can
         // detect it on this box. Regions with several zones are chosen on the Location & time step.
-        // TimeZones.set also updates this process's zone at once, so later steps show it.
-        TimeZones.forCountry(choice.locale.country).singleOrNull()?.let { id ->
-            runCatching { TimeZones.set(this, id) }.onFailure { Log.w(TAG, "setTimeZone failed", it) }
-        }
         val locale = choice.locale
-        lifecycleScope.launch(Dispatchers.IO) { SetupLocales.apply(applicationContext, locale) }
+        lifecycleScope.launch(Dispatchers.IO) {
+            TimeZones.forCountry(locale.country).singleOrNull()?.let { id ->
+                runCatching { TimeZones.set(applicationContext, id) }
+                    .onFailure { Log.w(TAG, "setTimeZone failed", it) }
+            }
+            SetupLocales.apply(applicationContext, locale)
+        }
     }
 
     /** LocationManager.setLocationEnabledForUser (@SystemApi), as TvSettings LocationFragment does. */
@@ -218,14 +245,19 @@ open class SetupActivity : ComponentActivity() {
     }
 
     private fun detectGappsAndAccounts() {
-        val hasGms = runCatching {
-            packageManager.getPackageInfo("com.google.android.gms", PackageManager.PackageInfoFlags.of(0L))
-            true
-        }.getOrDefault(false)
-        val googleAccount = runCatching {
-            AccountManager.get(this).getAccountsByType("com.google").firstOrNull()?.name
-        }.getOrNull()
-        wizardState.update { it.copy(gappsAvailable = hasGms, signedInAccount = googleAccount) }
+        lifecycleScope.launch {
+            val (hasGms, googleAccount) = withContext(Dispatchers.IO) {
+                val gms = runCatching {
+                    packageManager.getPackageInfo("com.google.android.gms", PackageManager.PackageInfoFlags.of(0L))
+                    true
+                }.getOrDefault(false)
+                val acct = runCatching {
+                    AccountManager.get(applicationContext).getAccountsByType("com.google").firstOrNull()?.name
+                }.getOrNull()
+                gms to acct
+            }
+            wizardState.update { it.copy(gappsAvailable = hasGms, signedInAccount = googleAccount) }
+        }
     }
 
     private fun launchGmsGoogleSignIn() {
@@ -281,7 +313,7 @@ open class SetupActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (::wifiController.isInitialized) wifiController.stop()
+        if (::wifiController.isInitialized) wifiController.destroy()
         if (::bluetoothController.isInitialized) bluetoothController.destroy()
     }
 

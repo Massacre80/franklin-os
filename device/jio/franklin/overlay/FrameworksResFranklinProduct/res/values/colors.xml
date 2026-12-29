@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Colour of the layer the WM Shell puts behind every opaque task open/close transition
+         (DefaultTransitionHandler / DefaultPlanner read android:color/overview_background; the
+         framework value is a mid grey, and AOSP itself sets it to black on watches for this
+         reason). The transition animations keep one side opaque, so it only shows if the task
+         underneath has nothing drawn yet (for example Home restarting after being killed):
+         then it is Franklin graphite, the launcher's own background, instead of grey.
+         The framework also defines this colour in values-night, and a night-qualified framework
+         value beats an unqualified overlay value, so values-night/colors.xml repeats it. -->
+    <color name="overview_background">#FF191A1E</color>
+</resources>

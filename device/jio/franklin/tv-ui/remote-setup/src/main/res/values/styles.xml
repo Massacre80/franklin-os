@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Setup & Remote Pairing theme: Monochrome Graphite (#191A1E) starting window & Android 12+
+         SplashScreen so Setup / Pairing launches directly on Graphite without a #303030 flash. -->
+    <style name="Theme.Franklin.Setup" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#191A1E</item>
+        <item name="android:colorBackground">#191A1E</item>
+        <item name="android:windowSplashScreenBackground">#191A1E</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_remote</item>
+        <item name="android:windowSplashScreenBehavior">icon_preferred</item>
+    </style>
+</resources>

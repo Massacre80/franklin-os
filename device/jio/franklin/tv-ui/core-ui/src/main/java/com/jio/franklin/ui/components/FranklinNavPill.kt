@@ -1,6 +1,5 @@
 package com.jio.franklin.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -40,7 +39,6 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import com.jio.franklin.ui.motion.FranklinMotion
 import com.jio.franklin.ui.theme.FranklinLayout
 import com.jio.franklin.ui.theme.FranklinTheme
 
@@ -113,15 +111,11 @@ fun FranklinNavPill(
         items.forEachIndexed { index, item ->
             val selected = index == safeSelected
             var focused by remember { mutableStateOf(false) }
-            val content by animateColorAsState(
-                targetValue = when {
-                    focused -> colors.onPrimary
-                    selected -> colors.primary
-                    else -> colors.onSurfaceVariant
-                },
-                animationSpec = FranklinMotion.fastEffects(),
-                label = "navPillContent",
-            )
+            val content = when {
+                focused -> colors.onPrimary
+                selected -> colors.primary
+                else -> colors.onSurfaceVariant
+            }
             Surface(
                 onClick = { currentOnSelect(index) },
                 modifier = Modifier

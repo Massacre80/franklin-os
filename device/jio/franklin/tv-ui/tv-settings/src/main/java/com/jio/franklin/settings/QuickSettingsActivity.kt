@@ -7,18 +7,19 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import com.jio.franklin.ui.components.setFranklinContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.jio.franklin.ui.bluetooth.FranklinBluetoothController
+import com.jio.franklin.ui.components.setFranklinContent
 import com.jio.franklin.ui.theme.FranklinTvTheme
+import com.jio.franklin.ui.wifi.FranklinWifiController
+import com.jio.franklin.ui.wifi.WifiSecurity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,20 +30,11 @@ import kotlinx.coroutines.launch
 /** Deep link the launcher answers with its own settings screen. */
 private const val LAUNCHER_SETTINGS_URI = "nuvio://settings"
 
-/** How long a Wi-Fi scan or connection may take before the sheet stops showing progress. */
-private const val WIFI_SCAN_TIMEOUT_MS = 12_000L
-private const val WIFI_CONNECT_TIMEOUT_MS = 20_000L
-
 @Immutable
 internal data class QuickSettingsUiState(
     /** False until the first telemetry read finishes. */
     val loaded: Boolean = false,
-    val network: NetworkSnapshot = NetworkSnapshot(),
     val display: DisplaySnapshot = DisplaySnapshot(),
-    val isScanningWifi: Boolean = false,
-    /** SSID a connection was started to from the sheet, until it connects, fails or times out. */
-    val connectingSsid: String? = null,
-    val wifiError: String? = null,
     /** The current home app, when it answers [LAUNCHER_SETTINGS_URI]; null hides that option. */
     val launcherSettingsPackage: String? = null,
     val accessibility: AccessibilitySnapshot = AccessibilitySnapshot(),
@@ -66,10 +58,13 @@ enum class QuickSettingsDestination {
 internal interface QuickSettingsActions {
     fun setVolume(percent: Int)
     fun setMuted(muted: Boolean)
+    fun setWifiVisible(visible: Boolean)
     fun setWifiEnabled(enabled: Boolean)
     fun scanWifi()
     fun connectSavedWifi(ssid: String, networkId: Int)
     fun connectOpenWifi(ssid: String)
+    fun cancelWifiConnect()
+    fun clearWifiFailure(ssid: String)
     /** A secured network that is not saved: its password is entered in TV Settings. */
     fun joinSecuredWifi(ssid: String)
     fun turnOnBluetooth()
@@ -95,81 +90,101 @@ internal interface QuickSettingsActions {
 }
 
 /**
- * Right-docked Quick Settings sheet over any app. The status grid opens pages inside the sheet
- * (Network, Remotes & Bluetooth, Display & sound, Accessibility); cells marked as leaving the
- * sheet open TV Settings or the home app's own settings. System reads and writes run on
- * Dispatchers.IO.
+ * Right-docked Quick Settings sheet over any app. Powered by the shared [FranklinWifiController]
+ * and [FranklinBluetoothController] so Wi-Fi scanning, turning Wi-Fi off, and Bluetooth audio stay
+ * 100% consistent with TV Settings (zero stuck "SCANNING" when Wi-Fi is off).
  */
 class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
 
     private val uiState = MutableStateFlow(QuickSettingsUiState())
     private lateinit var bluetoothController: FranklinBluetoothController
-    private var wifiReceiverRegistered = false
-    private var scanTimeoutJob: Job? = null
-    private var connectTimeoutJob: Job? = null
+    private lateinit var wifiController: FranklinWifiController
+    private var refreshTelemetryJob: Job? = null
+    private var refreshDisplayJob: Job? = null
+    private var volumeReceiverRegistered = false
 
-    private val wifiReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent?) {
-            if (intent?.action == WifiManager.SCAN_RESULTS_AVAILABLE_ACTION) {
-                scanTimeoutJob?.cancel()
-                uiState.update { it.copy(isScanningWifi = false) }
-            }
-            refreshNetworkAsync()
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshDisplayAsync()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        enableEdgeToEdge()
 
         bluetoothController = FranklinBluetoothController(context = this)
+        wifiController = FranklinWifiController(context = this)
+        wifiController.start()
         observeDisplayChanges(this) { refreshDisplayAsync() }
         AudioOutputRouter.observeChanges(this) { refreshDisplayAsync() }
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
             bluetoothController.start(autoScan = false)
         }
+        lifecycleScope.launch {
+            Lullaby.runningFlow.collect { running ->
+                uiState.update { it.copy(lullaby = running) }
+            }
+        }
 
         setFranklinContent {
             FranklinTvTheme {
                 val state by uiState.collectAsStateWithLifecycle()
+                val wifi by wifiController.state.collectAsStateWithLifecycle()
                 val bluetooth by bluetoothController.state.collectAsStateWithLifecycle()
-                QuickSettingsSheet(state = state, bluetooth = bluetooth, actions = this)
+                QuickSettingsSheet(state = state, wifi = wifi, bluetooth = bluetooth, actions = this)
                 DisplayModeConfirmDialog(this@QuickSettingsActivity) { refreshDisplayAsync() }
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val act = intent.action
+        if (act == "com.jio.franklin.action.QUICK_SETTINGS" ||
+            act == "com.android.tv.action.OPEN_QUICK_SETTINGS" ||
+            act == "android.settings.QUICK_SETTINGS"
+        ) {
+            finish()
+        }
+    }
+
     override fun onStart() {
         super.onStart()
-        registerReceiver(
-            wifiReceiver,
-            IntentFilter().apply {
-                addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
-                addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
-                addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
-            },
-            Context.RECEIVER_EXPORTED,
-        )
-        wifiReceiverRegistered = true
+        if (!volumeReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+                addAction("android.media.STREAM_MUTE_CHANGED_ACTION")
+            }
+            runCatching { registerReceiver(volumeReceiver, filter, RECEIVER_NOT_EXPORTED) }
+            volumeReceiverRegistered = true
+        }
+        wifiController.refresh()
         refreshTelemetryAsync()
     }
 
     override fun onStop() {
-        if (wifiReceiverRegistered) {
-            unregisterReceiver(wifiReceiver)
-            wifiReceiverRegistered = false
+        if (volumeReceiverRegistered) {
+            runCatching { unregisterReceiver(volumeReceiver) }
+            volumeReceiverRegistered = false
+        }
+        wifiController.setVisible(false)
+        if (::bluetoothController.isInitialized) {
+            bluetoothController.stopScanning()
+            bluetoothController.setDiscoverable(false)
         }
         super.onStop()
     }
 
     override fun onDestroy() {
+        wifiController.destroy()
         bluetoothController.destroy()
         super.onDestroy()
     }
 
     private fun refreshTelemetryAsync() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val net = SystemTelemetry.readNetwork(this@QuickSettingsActivity)
+        refreshTelemetryJob?.cancel()
+        refreshTelemetryJob = lifecycleScope.launch(Dispatchers.IO) {
             val disp = SystemTelemetry.readDisplay(
                 this@QuickSettingsActivity,
                 display,
@@ -182,26 +197,19 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
             uiState.update {
                 it.copy(
                     loaded = true,
-                    network = net,
                     display = disp,
                     launcherSettingsPackage = launcherPackage,
                     accessibility = accessibility,
                     screensaverAvailable = screensaver,
                     lullaby = lullaby,
-                ).settleConnection()
+                )
             }
         }
     }
 
-    private fun refreshNetworkAsync() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val net = SystemTelemetry.readNetwork(this@QuickSettingsActivity)
-            uiState.update { it.copy(network = net).settleConnection() }
-        }
-    }
-
     private fun refreshDisplayAsync() {
-        lifecycleScope.launch(Dispatchers.IO) {
+        refreshDisplayJob?.cancel()
+        refreshDisplayJob = lifecycleScope.launch(Dispatchers.IO) {
             val disp = SystemTelemetry.readDisplay(
                 this@QuickSettingsActivity,
                 display,
@@ -211,21 +219,12 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
         }
     }
 
-    /** A pending connection is finished once the network it was for is the connected one. */
-    private fun QuickSettingsUiState.settleConnection(): QuickSettingsUiState {
-        val pending = connectingSsid ?: return this
-        if (network.connectedWifi?.ssid != pending) return this
-        connectTimeoutJob?.cancel()
-        return copy(connectingSsid = null, wifiError = null)
-    }
-
-    /**
-     * The package of the current home app if it handles [LAUNCHER_SETTINGS_URI]. When no home
-     * app is chosen the resolver activity answers HOME, and it does not handle the link either.
-     */
     private fun resolveLauncherSettingsPackage(): String? {
         val home = SystemTelemetry.homePackage(this) ?: return null
-        val handled = packageManager.resolveActivity(launcherSettingsIntent(home), 0) != null
+        val handled = packageManager.resolveActivity(
+            launcherSettingsIntent(home),
+            PackageManager.ResolveInfoFlags.of(0L),
+        ) != null
         return home.takeIf { handled }
     }
 
@@ -237,70 +236,50 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
     // region QuickSettingsActions
 
     override fun setVolume(percent: Int) {
-        val applied = SystemTelemetry.setMediaVolumePercent(this, percent)
-        // Changing the level unmutes, as the remote's volume keys do.
-        val wasMuted = uiState.value.display.mediaMuted
-        val muted = if (wasMuted && applied > 0) SystemTelemetry.setMediaMuted(this, false) else wasMuted
-        uiState.update { it.copy(display = it.display.copy(mediaVolumePercent = applied, mediaMuted = muted)) }
+        uiState.update { it.copy(display = it.display.copy(mediaVolumePercent = percent, mediaMuted = if (percent > 0) false else it.display.mediaMuted)) }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val applied = SystemTelemetry.setMediaVolumePercent(this@QuickSettingsActivity, percent)
+            val audio = getSystemService(android.media.AudioManager::class.java)
+            val isMutedNow = runCatching { audio?.isStreamMute(android.media.AudioManager.STREAM_MUSIC) == true }.getOrDefault(false)
+            val muted = if (isMutedNow && applied > 0) SystemTelemetry.setMediaMuted(this@QuickSettingsActivity, false) else isMutedNow
+            uiState.update { it.copy(display = it.display.copy(mediaVolumePercent = applied, mediaMuted = muted)) }
+        }
     }
 
     override fun setMuted(muted: Boolean) {
-        val now = SystemTelemetry.setMediaMuted(this, muted)
-        uiState.update { it.copy(display = it.display.copy(mediaMuted = now)) }
+        uiState.update { it.copy(display = it.display.copy(mediaMuted = muted)) }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val now = SystemTelemetry.setMediaMuted(this@QuickSettingsActivity, muted)
+            uiState.update { it.copy(display = it.display.copy(mediaMuted = now)) }
+        }
+    }
+
+    override fun setWifiVisible(visible: Boolean) {
+        wifiController.setVisible(visible)
     }
 
     override fun setWifiEnabled(enabled: Boolean) {
-        uiState.update {
-            it.copy(network = it.network.copy(wifiEnabled = enabled), wifiError = null, connectingSsid = null)
-        }
-        // Turning Wi-Fi on makes the platform scan by itself; show it until results arrive.
-        if (enabled) showScanProgress()
-        lifecycleScope.launch(Dispatchers.IO) { SystemTelemetry.setWifiEnabled(this@QuickSettingsActivity, enabled) }
+        wifiController.setWifiEnabled(enabled)
     }
 
     override fun scanWifi() {
-        if (!uiState.value.network.wifiEnabled) return
-        showScanProgress()
-        lifecycleScope.launch(Dispatchers.IO) { SystemTelemetry.triggerWifiScan(this@QuickSettingsActivity) }
-    }
-
-    private fun showScanProgress() {
-        uiState.update { it.copy(isScanningWifi = true) }
-        scanTimeoutJob?.cancel()
-        scanTimeoutJob = lifecycleScope.launch {
-            delay(WIFI_SCAN_TIMEOUT_MS)
-            uiState.update { it.copy(isScanningWifi = false) }
-        }
+        wifiController.requestManualScan()
     }
 
     override fun connectSavedWifi(ssid: String, networkId: Int) {
-        startConnecting(ssid) { onFailure ->
-            SystemTelemetry.connectSavedWifi(this, networkId, onActionFailure = onFailure)
-        }
+        wifiController.connectSaved(ssid, networkId)
     }
 
     override fun connectOpenWifi(ssid: String) {
-        startConnecting(ssid) { onFailure ->
-            SystemTelemetry.connectWifi(this, ssid, passphrase = null, secured = false, onActionFailure = onFailure)
-        }
+        wifiController.connect(ssid = ssid, passphrase = null, security = WifiSecurity.Open, hidden = false)
     }
 
-    private fun startConnecting(ssid: String, connect: (onFailure: (String) -> Unit) -> Boolean) {
-        uiState.update { it.copy(connectingSsid = ssid, wifiError = null) }
-        val fail = {
-            uiState.update {
-                if (it.connectingSsid == ssid) it.copy(connectingSsid = null, wifiError = "Couldn't connect to $ssid") else it
-            }
-        }
-        connectTimeoutJob?.cancel()
-        connectTimeoutJob = lifecycleScope.launch {
-            delay(WIFI_CONNECT_TIMEOUT_MS)
-            fail()
-        }
-        lifecycleScope.launch(Dispatchers.IO) {
-            val started = connect { _ -> fail() }
-            if (!started) fail()
-        }
+    override fun cancelWifiConnect() {
+        wifiController.cancelConnect()
+    }
+
+    override fun clearWifiFailure(ssid: String) {
+        wifiController.clearFailure(ssid)
     }
 
     override fun joinSecuredWifi(ssid: String) {
@@ -322,21 +301,12 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
 
     override fun useBluetoothForAudio(address: String) {
         lifecycleScope.launch(Dispatchers.IO) {
-            bluetoothController.setActiveAudioDevice(address)
-            val current = AudioOutputRouter.readState(
-                this@QuickSettingsActivity,
-                bluetoothController.connectedAudioDevices(),
+            AudioOutputRouter.switchBluetoothAudio(
+                context = this@QuickSettingsActivity,
+                btController = bluetoothController,
+                address = address,
+                useForTvAudio = true,
             )
-            val btOpt = current.options.firstOrNull {
-                it.isBluetooth && it.address.equals(address, ignoreCase = true)
-            }
-            if (btOpt != null) {
-                AudioOutputRouter.selectOutput(
-                    this@QuickSettingsActivity,
-                    btOpt,
-                    bluetoothController.connectedAudioDevices(),
-                )
-            }
             delay(240L)
             refreshDisplayAsync()
         }
@@ -345,9 +315,9 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
     override fun selectAudioOutput(option: AudioOutputOption) {
         lifecycleScope.launch(Dispatchers.IO) {
             AudioOutputRouter.selectOutput(
-                this@QuickSettingsActivity,
-                option,
-                bluetoothController.connectedAudioDevices(),
+                context = this@QuickSettingsActivity,
+                option = option,
+                connectedBtAudio = bluetoothController.connectedAudioDevices(),
             )
             delay(240L)
             refreshDisplayAsync()
@@ -358,7 +328,6 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
         val option = uiState.value.display.let { it.supportedModes + it.moreModes }.firstOrNull { it.modeId == modeId } ?: return
         uiState.update { it.copy(display = it.display.copy(currentModeId = modeId, currentModeLabel = option.label)) }
         DisplayModeGuard.apply(this, modeId) { refreshDisplayAsync() }
-        refreshDisplayAsync()
     }
 
     override fun selectMatchFrameRate(mode: Int) = writeDisplaySetting({ copy(matchFrameRateMode = mode) }) {
@@ -400,15 +369,19 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
 
     override fun cycleLullaby() {
         val next = Lullaby.nextStep(uiState.value.lullaby?.minutes ?: 0)
-        val running = Lullaby.set(this, next)
-        uiState.update { it.copy(lullaby = running) }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val running = Lullaby.set(this@QuickSettingsActivity, next)
+            uiState.update { it.copy(lullaby = running) }
+        }
     }
 
     override fun startScreensaver() {
-        if (SystemPower.startScreensaver(this)) finish()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ok = SystemPower.startScreensaver(this@QuickSettingsActivity)
+            if (ok) runOnUiThread { finish() }
+        }
     }
 
-    /** Shows [change] at once and writes the setting on Dispatchers.IO. */
     private fun writeDisplaySetting(change: DisplaySnapshot.() -> DisplaySnapshot, write: () -> Unit) {
         uiState.update { it.copy(display = it.display.change()) }
         lifecycleScope.launch(Dispatchers.IO) { write() }
@@ -433,16 +406,19 @@ class QuickSettingsActivity : ComponentActivity(), QuickSettingsActions {
         Intent(this, TvSettingsActivity::class.java).setAction(action)
 
     override fun sleep() {
-        // A lullaby belongs to this viewing: sleeping now ends it (and undoes any fade).
-        Lullaby.cancel(this, restoreVolume = true)
-        SystemPower.goToSleep(this)
-        finish()
+        lifecycleScope.launch(Dispatchers.IO) {
+            Lullaby.cancel(this@QuickSettingsActivity, restoreVolume = true)
+            SystemPower.goToSleep(this@QuickSettingsActivity)
+            runOnUiThread { finish() }
+        }
     }
 
     override fun restart() {
-        Lullaby.cancel(this, restoreVolume = true)
-        SystemTelemetry.requestReboot(this, null)
-        finish()
+        lifecycleScope.launch(Dispatchers.IO) {
+            Lullaby.cancel(this@QuickSettingsActivity, restoreVolume = true)
+            SystemTelemetry.requestReboot(this@QuickSettingsActivity, null)
+            runOnUiThread { finish() }
+        }
     }
 
     override fun dismiss() {

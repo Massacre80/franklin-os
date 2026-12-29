@@ -30,7 +30,7 @@
         android:directBootAware="true"
         android:label="Setup"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.Franklin.Setup">
 
         <!-- Sole first-boot setup wizard (SetupWraith's setup entry is disabled by sysconfig component-override) -->
         <activity

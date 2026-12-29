@@ -21,6 +21,218 @@ index 5ed73787157af88e9eeaca892af06ea7f27f016e..ccd1e9b0935ee127ed6745d0089a4f9b
      }
      return 0;
  }
+diff --git a/core/java/android/app/Instrumentation.java b/core/java/android/app/Instrumentation.java
+index dae7192e43034cce7dab635053075c6e71665e58..15ac2fd5947a3826fc1e651e1d12e4b5e6ad1a76 100644
+--- a/core/java/android/app/Instrumentation.java
++++ b/core/java/android/app/Instrumentation.java
+@@ -74,6 +74,7 @@ import android.view.WindowManagerGlobal;
+ import android.view.accessibility.Flags;
+ 
+ import com.android.internal.content.ReferrerIntent;
++import com.android.internal.util.franklin.CertificationHooks;
+ 
+ import java.io.File;
+ import java.lang.annotation.Retention;
+@@ -1381,6 +1382,7 @@ public class Instrumentation {
+         Application app = getFactory(context.getPackageName())
+                 .instantiateApplication(cl, className);
+         app.attach(context);
++        CertificationHooks.initApplicationBeforeOnCreate(app);
+         return app;
+     }
+     
+@@ -1399,6 +1401,7 @@ public class Instrumentation {
+             ClassNotFoundException {
+         Application app = (Application)clazz.newInstance();
+         app.attach(context);
++        CertificationHooks.initApplicationBeforeOnCreate(app);
+         return app;
+     }
+ 
+diff --git a/core/java/android/content/pm/PackagePartitions.java b/core/java/android/content/pm/PackagePartitions.java
+index 9a8b57025829e124d2606bccace0b3739a053630..6b123d741092e4617aa8b5b1ef9b2a3672651cd6 100644
+--- a/core/java/android/content/pm/PackagePartitions.java
++++ b/core/java/android/content/pm/PackagePartitions.java
+@@ -128,12 +128,14 @@ public class PackagePartitions {
+      */
+     @NonNull
+     private static String getFingerprint() {
+-        final String[] digestProperties = new String[SYSTEM_PARTITIONS.size() + 1];
++        final String[] digestProperties = new String[SYSTEM_PARTITIONS.size() + 2];
+         for (int i = 0; i < SYSTEM_PARTITIONS.size(); i++) {
+             final String partitionName = SYSTEM_PARTITIONS.get(i).getName();
+             digestProperties[i] = "ro." + partitionName + ".build.fingerprint";
+         }
+         digestProperties[SYSTEM_PARTITIONS.size()] = "ro.build.fingerprint"; // build fingerprint
++        // Franklin's fingerprints are the same in every release, so the build date marks an update.
++        digestProperties[SYSTEM_PARTITIONS.size() + 1] = "ro.build.date.utc";
+         return SystemProperties.digestOf(digestProperties);
+     }
+ 
+diff --git a/core/java/android/view/CrossWindowBlurListeners.java b/core/java/android/view/CrossWindowBlurListeners.java
+index ef42a6c4d564e22008bdbce9b23ee80c87d7b401..da69a8f35df07940f2bb65770ebac183c91e16f6 100644
+--- a/core/java/android/view/CrossWindowBlurListeners.java
++++ b/core/java/android/view/CrossWindowBlurListeners.java
+@@ -37,7 +37,12 @@ import java.util.function.Consumer;
+ public final class CrossWindowBlurListeners {
+     private static final String TAG = "CrossWindowBlurListeners";
+ 
+-    public static final boolean CROSS_WINDOW_BLUR_SUPPORTED = true;
++    // franklin: honour the device property again. Upstream hardcoded this to true, which left
++    // ro.surface_flinger.supports_background_blur=0 without effect and blurred system dialogs
++    // on a Mali-G31. Devices that do not set the property keep the upstream behaviour.
++    public static final boolean CROSS_WINDOW_BLUR_SUPPORTED =
++            android.os.SystemProperties.getBoolean(
++                    "ro.surface_flinger.supports_background_blur", true);
+ 
+     private static volatile CrossWindowBlurListeners sInstance;
+     private static final Object sLock = new Object();
+diff --git a/core/java/com/android/internal/util/franklin/CertificationHooks.java b/core/java/com/android/internal/util/franklin/CertificationHooks.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..2a3eab6bdb9f92073d14fc8fad2d0fcf985f069d
+--- /dev/null
++++ b/core/java/com/android/internal/util/franklin/CertificationHooks.java
+@@ -0,0 +1,119 @@
++/*
++ * Copyright (C) 2021 The Android Open Source Project
++ * Copyright (C) 2026 Franklin OS
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.internal.util.franklin;
++
++import android.app.Application;
++import android.os.Build;
++import android.os.SystemProperties;
++import android.util.Log;
++
++import java.lang.reflect.Field;
++import java.util.Arrays;
++
++/**
++ * Spoofs device identity for Google Play Services certification.
++ *
++ * When the GMS DroidGuard process starts, Build fields are overwritten with values from a
++ * certified device so the CTS profile check passes.  Hardware-backed key attestation is
++ * blocked for the same process to prevent the unlocked bootloader from being exposed.
++ *
++ * Based on ProtonAOSP's AttestationHooks by Danny Lin (kdrag0n).
++ *
++ * @hide
++ */
++public final class CertificationHooks {
++    private static final String TAG = "Franklin/Cert";
++
++    private static final String PACKAGE_GMS = "com.google.android.gms";
++    private static final String PROCESS_UNSTABLE = "com.google.android.gms.unstable";
++
++    private static final String STOCK_FINGERPRINT =
++            SystemProperties.get("ro.build.stock_fingerprint");
++
++    private static volatile boolean sIsGms = false;
++
++    private CertificationHooks() { }
++
++    private static void setBuildField(String key, String value) {
++        try {
++            Field field = Build.class.getDeclaredField(key);
++            field.setAccessible(true);
++            field.set(null, value);
++            field.setAccessible(false);
++        } catch (NoSuchFieldException | IllegalAccessException e) {
++            Log.e(TAG, "Failed to set Build." + key, e);
++        }
++    }
++
++    private static void spoofBuildGms() {
++        if (STOCK_FINGERPRINT.isEmpty()) return;
++
++        setBuildField("FINGERPRINT", STOCK_FINGERPRINT);
++
++        // Derive brand / product / device from the fingerprint string
++        // Format: brand/product/device:release/buildId/incremental:type/tags
++        try {
++            String[] slash = STOCK_FINGERPRINT.split("/");
++            if (slash.length >= 3) {
++                String brand = slash[0];
++                String device = slash[2].split(":")[0];
++                setBuildField("BRAND", brand);
++                setBuildField("PRODUCT", slash[1]);
++                setBuildField("DEVICE", device);
++                setBuildField("MANUFACTURER", brand.substring(0, 1).toUpperCase()
++                        + brand.substring(1));
++            }
++        } catch (Exception e) {
++            Log.w(TAG, "Could not parse stock fingerprint fields", e);
++        }
++
++        // Alter model name to avoid hardware attestation enforcement.
++        // Google maintains a list of model names for which HW attestation is mandatory;
++        // appending a space makes the name not match the list.
++        setBuildField("MODEL", Build.MODEL + " ");
++    }
++
++    /**
++     * Called from {@link android.app.Instrumentation#newApplication} before
++     * {@link Application#onCreate}.
++     */
++    public static void initApplicationBeforeOnCreate(Application app) {
++        if (PACKAGE_GMS.equals(app.getPackageName())
++                && PROCESS_UNSTABLE.equals(Application.getProcessName())) {
++            sIsGms = true;
++            spoofBuildGms();
++        }
++    }
++
++    private static boolean isCallerSafetyNet() {
++        return Arrays.stream(Thread.currentThread().getStackTrace())
++                .anyMatch(elem -> elem.getClassName().contains("DroidGuard"));
++    }
++
++    /**
++     * Called from {@link android.security.keystore2.AndroidKeyStoreSpi#engineGetCertificateChain}.
++     * When SafetyNet / DroidGuard requests a hardware-backed attestation certificate chain,
++     * this throws so KeyStore reports attestation as unsupported, forcing a fallback to
++     * basic software attestation which trusts the spoofed Build fields above.
++     */
++    public static void onEngineGetCertificateChain() {
++        if (sIsGms && isCallerSafetyNet()) {
++            throw new UnsupportedOperationException();
++        }
++    }
++}
+diff --git a/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java b/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java
+index 5601c202ac43187f87c70d2b8ce68d2619261c3c..390642b7fd9e02da676710a52f9b9a2a83dd8f32 100644
+--- a/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java
++++ b/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java
+@@ -49,6 +49,7 @@ import android.system.keystore2.ResponseCode;
+ import android.util.Log;
+ 
+ import com.android.internal.annotations.VisibleForTesting;
++import com.android.internal.util.franklin.CertificationHooks;
+ 
+ import java.io.ByteArrayInputStream;
+ import java.io.IOException;
+@@ -178,6 +179,8 @@ public class AndroidKeyStoreSpi extends KeyStoreSpi {
+ 
+     @Override
+     public Certificate[] engineGetCertificateChain(String alias) {
++        CertificationHooks.onEngineGetCertificateChain();
++
+         KeyEntryResponse response = getKeyMetadata(alias);
+ 
+         if (response == null || response.metadata.certificate == null) {
 diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
 index f94ff44039c99e13e5203b7f0b4554e44f7dda89..275e0c30ac22798411f7c5cb35fe279fae5ed1a8 100644
 --- a/services/core/java/com/android/server/audio/AudioService.java

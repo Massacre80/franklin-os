@@ -15,10 +15,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.DeadObjectException
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.ParcelUuid
+import android.os.RemoteException
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +49,7 @@ enum class PairingPhase {
     Error,
 }
 
+@Immutable
 data class BluetoothAccessory(
     val address: String,
     val name: String,
@@ -58,8 +64,16 @@ data class BluetoothAccessory(
     val isAudioDevice: Boolean = false,
     val isActiveAudio: Boolean = false,
     val isConnecting: Boolean = false,
+    val isDisconnecting: Boolean = false,
+    val connectError: String? = null,
+    val droppedMessage: String? = null,
+    val audioCodecLabel: String? = null,
+    val hdAudioSupported: Boolean = false,
+    val hdAudioEnabled: Boolean = false,
+    val isLeAudio: Boolean = false,
 )
 
+@Immutable
 data class PairingConfirmationPrompt(
     val deviceAddress: String,
     val deviceName: String,
@@ -67,9 +81,11 @@ data class PairingConfirmationPrompt(
     val variant: Int,
 )
 
+@Immutable
 data class BluetoothUiState(
     val isBluetoothAvailable: Boolean = true,
     val isBluetoothEnabled: Boolean = false,
+    val isDiscoverable: Boolean = false,
     val adapterName: String = "Franklin TV",
     val phase: PairingPhase = PairingPhase.Idle,
     val activeDeviceName: String? = null,
@@ -88,25 +104,31 @@ data class BluetoothUiState(
 /**
  * Unified Android 17 Bluetooth + BLE HOGP (0x1812) + A2DP / LE Audio controller for Franklin TV.
  *
- * Follows stock AOSP TvSettings (`BluetoothDevicePairer`, `BluetoothA2dpConnector`,
- * `BluetoothLeAudioConnector`, `AccessoryUtils`) edge-case handling:
- * - Stable first-seen list ordering with coalesced scan updates (never re-sorts on RSSI ticks).
- * - Filters non-connectable BLE beacon noise; preserves active device visibility through
- *   Pairing -> Connecting -> Connected until the UI acknowledges completion.
- * - Selects proper bond transport (`TRANSPORT_LE` for pure BLE / HOGP remotes; `TRANSPORT_AUTO`
- *   for Classic & Dual-mode audio headphones/speakers/gamepads).
- * - Fetches SDP UUIDs (`fetchUuidsWithSdp()` + `ACTION_UUID` with timeout fallback) before
- *   connecting matching profiles (`HID_HOST`, `A2DP`, `HEADSET`, `LE_AUDIO`), and activates
- *   connected audio sinks via `BluetoothAdapter.setActiveDevice(..., ACTIVE_DEVICE_AUDIO)`.
+ * Follows AOSP `SettingsLib` (`CachedBluetoothDevice`, `LocalBluetoothProfileManager`,
+ * `BluetoothEventManager`, `AlwaysDiscoverable`) & `TvSettings` (`BluetoothDevicePairer`,
+ * `A2dpDeviceCriteria`, `InputDeviceCriteria`) with RTL8822CS combo-radio hardening:
+ * - Dedicated `HandlerThread("FranklinBtWorker")` for all binder IPC (zero main-thread jank).
+ * - Syncs `Settings.Global.DEVICE_NAME` -> `adapter.setName()` and enables
+ *   `SCAN_MODE_CONNECTABLE_DISCOVERABLE` while Bluetooth settings / pairing is open (restoring
+ *   `SCAN_MODE_CONNECTABLE` on exit), plus handles inbound `ACTION_PAIRING_REQUEST`.
+ * - Registers `ACTION_CLASS_CHANGED`, `ACTION_LOCAL_NAME_CHANGED`, `ACTION_SCAN_MODE_CHANGED`,
+ *   and `ACTION_CODEC_CONFIG_CHANGED`.
+ * - Preserves already-found devices across `Scan again` (prunes stale >35 s after scan ends)
+ *   and pins rows in first-seen order so D-pad focus never jumps.
+ * - Never sets `CONNECTION_POLICY_FORBIDDEN` on Disconnect (preserves auto-reconnect), gates
+ *   profile connect calls by device type/CoD to prevent ACL collisions, backs off BLE scan mode
+ *   after 10 s, and pauses background Classic inquiry while A2DP audio is actively streaming.
  */
 @SuppressLint("MissingPermission")
 class FranklinBluetoothController(
     context: Context,
     private val autoPairJioRemote: Boolean = false,
     private val hogpOnlyScan: Boolean = false,
+    private val autoCompleteIfAlreadyConnected: Boolean = autoPairJioRemote,
 ) {
     private val appContext = context.applicationContext
-    private val handler = Handler(Looper.getMainLooper())
+    private val workerThread = HandlerThread("FranklinBtWorker").apply { start() }
+    private val handler = Handler(workerThread.looper)
     private val adapter: BluetoothAdapter? =
         appContext.getSystemService(BluetoothManager::class.java)?.adapter
 
@@ -114,7 +136,10 @@ class FranklinBluetoothController(
         BluetoothUiState(
             isBluetoothAvailable = adapter != null,
             isBluetoothEnabled = adapter?.isEnabled == true,
-            adapterName = runCatching { adapter?.name }.getOrNull() ?: "Franklin TV",
+            isDiscoverable = runCatching {
+                adapter?.scanMode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+            }.getOrDefault(false),
+            adapterName = runCatching { adapter?.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Franklin TV",
         )
     )
     val state: StateFlow<BluetoothUiState> = _state.asStateFlow()
@@ -123,20 +148,30 @@ class FranklinBluetoothController(
     private val discoveredMap = LinkedHashMap<String, BluetoothDevice>()
     private val discoveredNames = HashMap<String, String>()
     private val discoveredRssi = HashMap<String, Int>()
+    private val discoveredLastSeen = HashMap<String, Long>()
     private val discoveredBle = HashSet<String>()
     private val discoveredClassic = HashSet<String>()
-    /** Class of device from the inquiry result; the stack can drop it again (e.g. after Forget). */
     private val discoveredClass = HashMap<String, BluetoothClass>()
-    /** Addresses whose BLE advertisement lists a service the TV can use (HOGP / LE Audio). */
     private val discoveredUsableLe = HashSet<String>()
     private val nearbyOrder = LinkedHashMap<String, Int>()
     private val batteryLevels = HashMap<String, Int>()
-    private val connectingAddresses = HashSet<String>()
 
-    private var hidProxy: BluetoothProfile? = null
-    private var a2dpProxy: BluetoothProfile? = null
-    private var headsetProxy: BluetoothProfile? = null
-    private var leAudioProxy: BluetoothProfile? = null
+    // Per-device connection lifecycle tracking (CachedBluetoothDevice.isBusy() parity).
+    private val connectingAddresses = HashSet<String>()
+    private val disconnectingAddresses = HashSet<String>()
+    private val userInitiatedDisconnects = HashSet<String>()
+    private val connectTimeouts = HashMap<String, Runnable>()
+    private val connectErrors = HashMap<String, String>()
+    private val connectErrorClears = HashMap<String, Runnable>()
+    private val droppedMessages = HashMap<String, String>()
+    private val droppedMessageClears = HashMap<String, Runnable>()
+    private val lastActiveAudioAddresses = HashSet<String>()
+    private var lastHdToggleElapsedMs = 0L
+
+    @Volatile private var hidProxy: BluetoothProfile? = null
+    @Volatile private var a2dpProxy: BluetoothProfile? = null
+    @Volatile private var headsetProxy: BluetoothProfile? = null
+    @Volatile private var leAudioProxy: BluetoothProfile? = null
     private var leScanner: BluetoothLeScanner? = null
 
     private var targetDevice: BluetoothDevice? = null
@@ -147,10 +182,12 @@ class FranklinBluetoothController(
     private var waitingUnbondBeforePair = false
     private var retriedStaleBond = false
     private var autoPairTriggered = false
+    @Volatile private var discoverableRequested = false
+    private var lastDiscoverableReassertMs = 0L
     private var scanInitRetries = 0
     private var classicScanCycles = 0
     private var scanRefreshScheduled = false
-    private var destroyed = false
+    @Volatile private var destroyed = false
 
     private val scanRefreshRunnable = Runnable {
         scanRefreshScheduled = false
@@ -166,24 +203,36 @@ class FranklinBluetoothController(
         }
     }
 
-    /**
-     * Every delayed scan restart goes through this one runnable so a successful connection can
-     * cancel all of them (prevents stale restarts from overwriting PairingPhase.Connected).
-     */
     private val restartScan = Runnable {
         if (!destroyed && _state.value.phase != PairingPhase.Connected && targetDevice == null) {
-            startScan()
+            startScanInternal(clearExisting = false)
         }
     }
 
-    /**
-     * Ends a pairing scan after its window. Stock TvSettings keeps discovering while its pairing
-     * screen is open; here the scan is bounded so a connected Bluetooth speaker doesn't stutter
-     * (inquiry shares the radio with A2DP), and "Scan again" starts another window.
-     */
+    /** Steps BLE scan down from LOW_LATENCY to BALANCED after 10 s to protect 2.4 GHz combo audio/Wi-Fi. */
+    private val stepDownLeScanRunnable = Runnable {
+        if (destroyed || !isLeScanning || _state.value.phase != PairingPhase.Scanning) return@Runnable
+        val bt = adapter ?: return@Runnable
+        if (!bt.isEnabled) return@Runnable
+        val scanner = leScanner ?: return@Runnable
+        runCatching {
+            scanner.stopScan(leScanCallback)
+            val filters = if (hogpOnlyScan) {
+                listOf(ScanFilter.Builder().setServiceUuid(HOGP_SERVICE_UUID).build())
+            } else {
+                emptyList()
+            }
+            val balanced = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+                .build()
+            scanner.startScan(filters, balanced, leScanCallback)
+        }
+    }
+
     private val scanWindowRunnable = Runnable {
         if (!destroyed && _state.value.phase == PairingPhase.Scanning && targetDevice == null) {
-            stopScanning()
+            stopScanningInternal(pruneStale = true)
         }
     }
 
@@ -192,21 +241,24 @@ class FranklinBluetoothController(
             return@Runnable
         }
         val bt = adapter ?: return@Runnable
+        // RTL8822CS combo-radio protection: skip background Classic inquiry while A2DP is actively streaming.
+        if (isAnyA2dpStreaming()) return@Runnable
         if (bt.isEnabled && !bt.isDiscovering && classicScanCycles < MAX_CLASSIC_SCAN_CYCLES) {
             classicScanCycles++
             runCatching { bt.startDiscovery() }
         }
     }
 
-    /** The target (or, while auto-pairing, the bundled remote) is connected: settle on Connected. */
     private fun markConnected(device: BluetoothDevice, name: String) {
         handler.removeCallbacks(bondTimeoutRunnable)
         handler.removeCallbacks(sdpFallbackRunnable)
         handler.removeCallbacks(restartScan)
         handler.removeCallbacks(restartClassicDiscovery)
         pendingSdpAddress = null
-        connectingAddresses.remove(device.address)
-        stopScan()
+        clearConnectAttempt(device.address)
+        clearConnectError(device.address)
+        clearDroppedMessage(device.address)
+        stopScanInternal()
         _state.update {
             it.copy(
                 phase = PairingPhase.Connected,
@@ -225,7 +277,7 @@ class FranklinBluetoothController(
         Log.w(TAG, "Pairing/connection timed out for ${timedOut.address}")
         handler.removeCallbacks(sdpFallbackRunnable)
         pendingSdpAddress = null
-        connectingAddresses.remove(timedOut.address)
+        clearConnectAttempt(timedOut.address)
         if (timedOut.bondState == BluetoothDevice.BOND_BONDING) {
             cancelBondProcessPrivileged(timedOut)
         }
@@ -258,105 +310,113 @@ class FranklinBluetoothController(
 
     private val profileListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-            if (destroyed) return
-            when (profile) {
-                PROFILE_HID_HOST -> {
-                    hidProxy = proxy
-                    Log.i(TAG, "HID_HOST proxy connected")
-                    if (autoPairJioRemote && targetDevice == null) {
-                        val existingJio = proxy.connectedDevices.firstOrNull {
-                            isJioRemote(safeName(it), it.address)
-                        }
-                        if (existingJio != null) {
-                            markConnected(existingJio, safeName(existingJio).ifBlank { JIO_REMOTE_NAME })
+            handler.post {
+                if (destroyed) return@post
+                when (profile) {
+                    PROFILE_HID_HOST -> {
+                        hidProxy = proxy
+                        Log.i(TAG, "HID_HOST proxy connected")
+                        if (autoCompleteIfAlreadyConnected && targetDevice == null) {
+                            val existingJio = runCatching { proxy.connectedDevices }.getOrDefault(emptyList())
+                                .firstOrNull { isJioRemote(safeName(it), it.address) }
+                            if (existingJio != null) {
+                                markConnected(existingJio, safeName(existingJio).ifBlank { JIO_REMOTE_NAME })
+                            }
                         }
                     }
+                    BluetoothProfile.A2DP -> {
+                        a2dpProxy = proxy
+                        Log.i(TAG, "A2DP proxy connected")
+                    }
+                    BluetoothProfile.HEADSET -> {
+                        headsetProxy = proxy
+                        Log.i(TAG, "HEADSET proxy connected")
+                    }
+                    PROFILE_LE_AUDIO -> {
+                        leAudioProxy = proxy
+                        Log.i(TAG, "LE_AUDIO proxy connected")
+                    }
                 }
-                BluetoothProfile.A2DP -> {
-                    a2dpProxy = proxy
-                    Log.i(TAG, "A2DP proxy connected")
+                val target = targetDevice
+                if (target != null && !waitingUnbondBeforePair && pendingSdpAddress == null &&
+                    target.bondState == BluetoothDevice.BOND_BONDED && !isConnected(target)
+                ) {
+                    connectProfiles(target)
                 }
-                BluetoothProfile.HEADSET -> {
-                    headsetProxy = proxy
-                    Log.i(TAG, "HEADSET proxy connected")
-                }
-                PROFILE_LE_AUDIO -> {
-                    leAudioProxy = proxy
-                    Log.i(TAG, "LE_AUDIO proxy connected")
-                }
+                refreshDeviceLists()
             }
-            val target = targetDevice
-            if (target != null && !waitingUnbondBeforePair && pendingSdpAddress == null &&
-                target.bondState == BluetoothDevice.BOND_BONDED && !isConnected(target)
-            ) {
-                connectProfiles(target)
-            }
-            refreshDeviceLists()
         }
 
         override fun onServiceDisconnected(profile: Int) {
-            when (profile) {
-                PROFILE_HID_HOST -> hidProxy = null
-                BluetoothProfile.A2DP -> a2dpProxy = null
-                BluetoothProfile.HEADSET -> headsetProxy = null
-                PROFILE_LE_AUDIO -> leAudioProxy = null
+            handler.post {
+                when (profile) {
+                    PROFILE_HID_HOST -> hidProxy = null
+                    BluetoothProfile.A2DP -> a2dpProxy = null
+                    BluetoothProfile.HEADSET -> headsetProxy = null
+                    PROFILE_LE_AUDIO -> leAudioProxy = null
+                }
+                if (!destroyed) refreshDeviceLists()
             }
-            refreshDeviceLists()
         }
     }
 
     private val leScanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult?) {
             if (destroyed || result == null) return
-            val device = result.device ?: return
-            val addr = device.address ?: return
-            if (device.bondState == BluetoothDevice.BOND_BONDING) return
+            handler.post {
+                if (destroyed) return@post
+                val device = result.device ?: return@post
+                val addr = device.address ?: return@post
+                if (device.bondState == BluetoothDevice.BOND_BONDING) return@post
 
-            val recordName = result.scanRecord?.deviceName?.trim().orEmpty()
-            val rawName = safeName(device).ifBlank { recordName }
-            val isJio = isJioRemote(rawName, addr)
+                val recordName = result.scanRecord?.deviceName?.trim().orEmpty()
+                val rawName = safeName(device).ifBlank { recordName }
+                val isJio = isJioRemote(rawName, addr)
 
-            // Drop non-connectable BLE beacons (Apple Continuity, Fast Pair spam, trackers).
-            if (!result.isConnectable && !isJio) return
-            if (!hogpOnlyScan && rawName.isBlank() && !isJio) return
+                if (!result.isConnectable && !isJio) return@post
+                if (!hogpOnlyScan && rawName.isBlank() && !isJio) return@post
 
-            val isNew = !discoveredMap.containsKey(addr)
-            discoveredMap[addr] = device
-            discoveredRssi[addr] = result.rssi
-            discoveredBle.add(addr)
-            val advertised = result.scanRecord?.serviceUuids.orEmpty()
-                .map { it.uuid.toString().lowercase(Locale.US) }
-            if (advertised.any { u -> USABLE_LE_SERVICE_PREFIXES.any { u.startsWith(it) } }) {
-                discoveredUsableLe.add(addr)
-            }
-            val nameImproved = updateCachedName(addr, rawName)
+                val isNew = !discoveredMap.containsKey(addr)
+                discoveredMap[addr] = device
+                discoveredRssi[addr] = result.rssi
+                discoveredLastSeen[addr] = SystemClock.elapsedRealtime()
+                discoveredBle.add(addr)
+                val advertised = result.scanRecord?.serviceUuids.orEmpty()
+                    .map { it.uuid.toString().lowercase(Locale.US) }
+                if (advertised.any { u -> USABLE_LE_SERVICE_PREFIXES.any { u.startsWith(it) } }) {
+                    discoveredUsableLe.add(addr)
+                }
+                val nameImproved = updateCachedName(addr, rawName)
 
-            if (isNew || nameImproved) {
-                scheduleScanRefresh()
-            }
+                if (isNew || nameImproved) {
+                    scheduleScanRefresh()
+                }
 
-            if (autoPairJioRemote && isJio && !autoPairTriggered && targetDevice == null) {
-                autoPairTriggered = true
-                pairDevice(addr, fromActiveAdv = true)
+                if (autoPairJioRemote && isJio && !autoPairTriggered && targetDevice == null) {
+                    autoPairTriggered = true
+                    pairDeviceInternal(addr, fromActiveAdv = true)
+                }
             }
         }
 
         override fun onScanFailed(errorCode: Int) {
-            Log.e(TAG, "BLE scan failed: $errorCode")
-            isLeScanning = false
-            if (errorCode == SCAN_FAILED_ALREADY_STARTED) {
-                isLeScanning = true
-                return
-            }
-            if (scanInitRetries < MAX_SCAN_INIT_RETRIES && !destroyed) {
-                scanInitRetries++
-                handler.postDelayed(restartScan, 1000L)
-            } else {
-                _state.update {
-                    it.copy(
-                        phase = PairingPhase.Error,
-                        statusDetail = "Bluetooth scan error ($errorCode)",
-                    )
+            handler.post {
+                Log.e(TAG, "BLE scan failed: $errorCode")
+                isLeScanning = false
+                if (errorCode == SCAN_FAILED_ALREADY_STARTED) {
+                    isLeScanning = true
+                    return@post
+                }
+                if (scanInitRetries < MAX_SCAN_INIT_RETRIES && !destroyed) {
+                    scanInitRetries++
+                    handler.postDelayed(restartScan, 1000L)
+                } else {
+                    _state.update {
+                        it.copy(
+                            phase = PairingPhase.Error,
+                            statusDetail = "Bluetooth scan error ($errorCode)",
+                        )
+                    }
                 }
             }
         }
@@ -365,358 +425,503 @@ class FranklinBluetoothController(
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
             if (destroyed || intent?.action == null) return
-            when (intent.action) {
-                BluetoothAdapter.ACTION_STATE_CHANGED -> {
-                    val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
-                    if (btState == BluetoothAdapter.STATE_TURNING_ON || btState == BluetoothAdapter.STATE_TURNING_OFF) {
-                        // SettingsLib ignores profile changes while turning off; the UI only
-                        // shows the transition on the toggle.
-                        _state.update { it.copy(isAdapterChanging = true) }
-                        if (btState == BluetoothAdapter.STATE_TURNING_OFF) stopScan()
-                        return
-                    }
-                    val enabled = btState == BluetoothAdapter.STATE_ON
+            // Broadcasts are delivered directly on [handler] (FranklinBtWorker) via registerReceiver(..., handler).
+            handleBroadcast(intent, isOrderedBroadcast) { abortBroadcast() }
+        }
+    }
+
+    private fun handleBroadcast(
+        intent: Intent,
+        isOrdered: Boolean,
+        abortOrderedBroadcast: () -> Unit,
+    ) {
+        when (intent.action) {
+            BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                if (btState == BluetoothAdapter.STATE_TURNING_ON || btState == BluetoothAdapter.STATE_TURNING_OFF) {
+                    _state.update { it.copy(isAdapterChanging = true) }
+                    if (btState == BluetoothAdapter.STATE_TURNING_OFF) stopScanInternal()
+                    return
+                }
+                val enabled = btState == BluetoothAdapter.STATE_ON
+                val syncedName = if (enabled) syncAdapterNameFromDeviceName() else _state.value.adapterName
+                _state.update {
+                    it.copy(
+                        isBluetoothEnabled = enabled,
+                        isAdapterChanging = false,
+                        isDiscoverable = enabled && runCatching {
+                            adapter?.scanMode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+                        }.getOrDefault(false),
+                        adapterName = syncedName,
+                    )
+                }
+                if (!enabled && !autoPairJioRemote) {
+                    handler.removeCallbacks(bondTimeoutRunnable)
+                    handler.removeCallbacks(sdpFallbackRunnable)
+                    handler.removeCallbacks(scanWindowRunnable)
+                    targetDevice = null
+                    targetName = null
+                    pendingSdpAddress = null
+                    waitingUnbondBeforePair = false
+                    clearAllConnectAttempts()
                     _state.update {
                         it.copy(
-                            isBluetoothEnabled = enabled,
-                            isAdapterChanging = false,
-                            adapterName = if (enabled) runCatching { adapter?.name }.getOrNull() ?: it.adapterName else it.adapterName,
+                            phase = PairingPhase.Idle,
+                            activeDeviceName = null,
+                            activeDeviceAddress = null,
+                            confirmationPrompt = null,
+                            statusDetail = null,
+                            failedDeviceAddress = null,
+                            failedDeviceName = null,
                         )
                     }
-                    if (!enabled && !autoPairJioRemote) {
-                        // A pairing can't survive the adapter going off: end it cleanly.
-                        handler.removeCallbacks(bondTimeoutRunnable)
-                        handler.removeCallbacks(sdpFallbackRunnable)
-                        handler.removeCallbacks(scanWindowRunnable)
-                        targetDevice = null
-                        targetName = null
-                        pendingSdpAddress = null
-                        waitingUnbondBeforePair = false
-                        _state.update {
-                            it.copy(
-                                phase = PairingPhase.Idle,
-                                activeDeviceName = null,
-                                activeDeviceAddress = null,
-                                confirmationPrompt = null,
-                                statusDetail = null,
-                                failedDeviceAddress = null,
-                                failedDeviceName = null,
-                            )
-                        }
+                }
+                if (enabled) {
+                    scanInitRetries = 0
+                    bindProxies()
+                    if (discoverableRequested) {
+                        applyScanMode(discoverable = true)
                     }
-                    if (enabled) {
-                        scanInitRetries = 0
-                        bindProxies()
-                        refreshDeviceLists()
-                        if (autoPairJioRemote) {
-                            handler.postDelayed(restartScan, 400L)
-                        }
-                    } else {
-                        stopScan()
-                        connectingAddresses.clear()
-                        refreshDeviceLists()
+                    refreshDeviceLists()
+                    if (autoPairJioRemote) {
+                        handler.postDelayed(restartScan, 400L)
+                    }
+                } else {
+                    stopScanInternal()
+                    clearAllConnectAttempts()
+                    refreshDeviceLists()
+                }
+            }
+
+            BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED -> {
+                val newName = intent.getStringExtra(BluetoothAdapter.EXTRA_LOCAL_NAME)?.trim()
+                    ?: runCatching { adapter?.name }.getOrNull()?.trim()
+                if (!newName.isNullOrBlank()) {
+                    _state.update { it.copy(adapterName = newName) }
+                }
+            }
+
+            BluetoothAdapter.ACTION_SCAN_MODE_CHANGED -> {
+                val mode = intent.getIntExtra(BluetoothAdapter.EXTRA_SCAN_MODE, BluetoothAdapter.SCAN_MODE_NONE)
+                val disc = mode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+                _state.update { it.copy(isDiscoverable = disc) }
+                // AOSP AlwaysDiscoverable pattern: Android times out discoverable mode after ~120 s;
+                // re-assert it automatically while the user is still on Bluetooth Settings / Pairing.
+                if (!disc && discoverableRequested && !destroyed && adapter?.isEnabled == true) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastDiscoverableReassertMs >= DISCOVERABLE_REASSERT_COOLDOWN_MS) {
+                        lastDiscoverableReassertMs = now
+                        applyScanMode(discoverable = true)
                     }
                 }
+            }
 
-                BluetoothDevice.ACTION_FOUND -> {
-                    val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                        ?: return
-                    val addr = device.address ?: return
-                    val extraName = intent.getStringExtra(BluetoothDevice.EXTRA_NAME)?.trim().orEmpty()
-                    val name = safeName(device).ifBlank { extraName }
-                    val isJio = isJioRemote(name, addr)
-                    if (name.isBlank() && !isJio) return
+            BluetoothDevice.ACTION_FOUND -> {
+                val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    ?: return
+                val addr = device.address ?: return
+                val extraName = intent.getStringExtra(BluetoothDevice.EXTRA_NAME)?.trim().orEmpty()
+                val name = safeName(device).ifBlank { extraName }
+                val isJio = isJioRemote(name, addr)
+                if (name.isBlank() && !isJio) return
 
-                    val isNew = !discoveredMap.containsKey(addr)
-                    val newlyClassic = discoveredClassic.add(addr)
-                    discoveredMap[addr] = device
-                    intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS, BluetoothClass::class.java)
-                        ?.let { discoveredClass[addr] = it }
-                    val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE).toInt()
-                    if (rssi != Short.MIN_VALUE.toInt()) {
-                        discoveredRssi[addr] = rssi
-                    }
-                    val nameImproved = updateCachedName(addr, name)
-                    if (isNew || nameImproved || newlyClassic) {
+                val isNew = !discoveredMap.containsKey(addr)
+                val newlyClassic = discoveredClassic.add(addr)
+                discoveredMap[addr] = device
+                discoveredLastSeen[addr] = SystemClock.elapsedRealtime()
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS, BluetoothClass::class.java)
+                    ?.let { discoveredClass[addr] = it }
+                val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE).toInt()
+                if (rssi != Short.MIN_VALUE.toInt()) {
+                    discoveredRssi[addr] = rssi
+                }
+                val nameImproved = updateCachedName(addr, name)
+                if (isNew || nameImproved || newlyClassic) {
+                    scheduleScanRefresh()
+                }
+            }
+
+            BluetoothDevice.ACTION_CLASS_CHANGED -> {
+                val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    ?: return
+                val addr = device.address ?: return
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS, BluetoothClass::class.java)
+                    ?.let { discoveredClass[addr] = it }
+                if (discoveredMap.containsKey(addr)) {
+                    scheduleScanRefresh()
+                }
+            }
+
+            BluetoothDevice.ACTION_NAME_CHANGED -> {
+                val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    ?: return
+                val addr = device.address ?: return
+                val extraName = intent.getStringExtra(BluetoothDevice.EXTRA_NAME)?.trim().orEmpty()
+                val name = safeName(device).ifBlank { extraName }
+                if (updateCachedName(addr, name)) {
+                    if (device.bondState == BluetoothDevice.BOND_BONDED) {
+                        refreshDeviceLists()
+                    } else {
                         scheduleScanRefresh()
                     }
                 }
+            }
 
-                BluetoothDevice.ACTION_NAME_CHANGED -> {
-                    val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                        ?: return
-                    val addr = device.address ?: return
-                    val extraName = intent.getStringExtra(BluetoothDevice.EXTRA_NAME)?.trim().orEmpty()
-                    val name = safeName(device).ifBlank { extraName }
-                    if (updateCachedName(addr, name)) {
-                        if (device.bondState == BluetoothDevice.BOND_BONDED) {
-                            refreshDeviceLists()
-                        } else {
-                            scheduleScanRefresh()
+            ACTION_ALIAS_CHANGED -> refreshDeviceLists()
+
+            BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                if (_state.value.phase == PairingPhase.Scanning && !hogpOnlyScan && targetDevice == null) {
+                    handler.removeCallbacks(restartClassicDiscovery)
+                    handler.postDelayed(restartClassicDiscovery, 600L)
+                }
+            }
+
+            BluetoothDevice.ACTION_UUID -> {
+                val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    ?: return
+                if (pendingSdpAddress == device.address && device.bondState == BluetoothDevice.BOND_BONDED) {
+                    pendingSdpAddress = null
+                    handler.removeCallbacks(sdpFallbackRunnable)
+                    connectProfiles(device)
+                }
+            }
+
+            BluetoothDevice.ACTION_PAIRING_REQUEST -> {
+                val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    ?: return
+                val variant = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, BluetoothDevice.ERROR)
+                val passkeyInt = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_KEY, BluetoothDevice.ERROR)
+                val passkey = if (passkeyInt != BluetoothDevice.ERROR) {
+                    String.format(Locale.US, "%06d", passkeyInt)
+                } else {
+                    null
+                }
+                val isTarget = targetDevice?.address == device.address
+                val isInbound = targetDevice == null && discoverableRequested
+                val isJio = isJioRemote(resolvedName(device), device.address)
+
+                if (isTarget && isJio && autoPairJioRemote) {
+                    runCatching { device.setPairingConfirmation(true) }
+                    if (isOrdered) abortOrderedBroadcast()
+                } else if (isTarget) {
+                    if (isOrdered) abortOrderedBroadcast()
+                    if (variant == VARIANT_CONSENT || variant == VARIANT_PASSKEY_CONFIRMATION) {
+                        val confirmed = runCatching { device.setPairingConfirmation(true) }
+                            .getOrDefault(false)
+                        if (confirmed) return
+                        Log.w(TAG, "Auto-confirm failed for ${device.address}, asking the user")
+                    }
+                    when (variant) {
+                        VARIANT_DISPLAY_PASSKEY -> runCatching { device.setPairingConfirmation(true) }
+                        VARIANT_DISPLAY_PIN -> passkeyInt.takeIf { it != BluetoothDevice.ERROR }?.let {
+                            runCatching { device.setPin(String.format(Locale.US, "%04d", it).toByteArray()) }
                         }
+                    }
+                    handler.removeCallbacks(bondTimeoutRunnable)
+                    val shownKey = when (variant) {
+                        VARIANT_DISPLAY_PIN -> passkeyInt.takeIf { it != BluetoothDevice.ERROR }
+                            ?.let { String.format(Locale.US, "%04d", it) }
+                        else -> passkey
+                    }
+                    _state.update {
+                        it.copy(
+                            confirmationPrompt = PairingConfirmationPrompt(
+                                deviceAddress = device.address,
+                                deviceName = resolvedName(device).ifBlank { device.address },
+                                passkey = shownKey,
+                                variant = variant,
+                            )
+                        )
+                    }
+                } else if (isInbound) {
+                    // Another device (phone/laptop/accessory) initiated pairing while the TV is discoverable.
+                    if (isOrdered) abortOrderedBroadcast()
+                    targetDevice = device
+                    targetName = resolvedName(device).ifBlank { device.address }
+                    val shownKey = when (variant) {
+                        VARIANT_DISPLAY_PIN -> passkeyInt.takeIf { it != BluetoothDevice.ERROR }
+                            ?.let { String.format(Locale.US, "%04d", it) }
+                        else -> passkey
+                    }
+                    _state.update {
+                        it.copy(
+                            phase = PairingPhase.Pairing,
+                            activeDeviceName = targetName,
+                            activeDeviceAddress = device.address,
+                            confirmationPrompt = PairingConfirmationPrompt(
+                                deviceAddress = device.address,
+                                deviceName = targetName ?: device.address,
+                                passkey = shownKey,
+                                variant = variant,
+                            ),
+                        )
                     }
                 }
+            }
 
-                ACTION_ALIAS_CHANGED -> refreshDeviceLists()
+            BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    ?: return
+                val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
+                val prevState = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.BOND_NONE)
 
-                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
-                    if (_state.value.phase == PairingPhase.Scanning && !hogpOnlyScan && targetDevice == null) {
-                        handler.removeCallbacks(restartClassicDiscovery)
-                        handler.postDelayed(restartClassicDiscovery, 600L)
-                    }
+                // Purge cached state whenever ANY device is unbonded (locally or externally).
+                if (bondState == BluetoothDevice.BOND_NONE && prevState == BluetoothDevice.BOND_BONDED) {
+                    purgeDeviceCache(device.address)
                 }
 
-                BluetoothDevice.ACTION_UUID -> {
-                    val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                        ?: return
-                    if (pendingSdpAddress == device.address && device.bondState == BluetoothDevice.BOND_BONDED) {
-                        pendingSdpAddress = null
-                        handler.removeCallbacks(sdpFallbackRunnable)
-                        connectProfiles(device)
-                    }
+                if (targetDevice?.address != device.address) {
+                    refreshDeviceLists()
+                    return
                 }
 
-                BluetoothDevice.ACTION_PAIRING_REQUEST -> {
-                    val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                        ?: return
-                    val variant = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, BluetoothDevice.ERROR)
-                    val passkeyInt = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_KEY, BluetoothDevice.ERROR)
-                    val passkey = if (passkeyInt != BluetoothDevice.ERROR) {
-                        String.format(Locale.US, "%06d", passkeyInt)
-                    } else {
-                        null
-                    }
-                    val isTarget = targetDevice?.address == device.address
-                    val isJio = isJioRemote(resolvedName(device), device.address)
+                if (bondState == BluetoothDevice.BOND_NONE && waitingUnbondBeforePair) {
+                    waitingUnbondBeforePair = false
+                    refreshDeviceLists()
+                    handler.postDelayed({ startBond(device) }, 350L)
+                    return
+                }
 
-                    if (isTarget && isJio && autoPairJioRemote) {
-                        runCatching { device.setPairingConfirmation(true) }
-                        if (isOrderedBroadcast) abortBroadcast()
-                    } else if (isTarget) {
-                        if (isOrderedBroadcast) abortBroadcast()
-                        // Stock Android TV: a pairing the user started from system Settings
-                        // needs no second "Pair?" question for consent / numeric-comparison
-                        // pairing; the accessory has no screen to compare a code on anyway.
-                        if (variant == VARIANT_CONSENT || variant == VARIANT_PASSKEY_CONFIRMATION) {
-                            val confirmed = runCatching { device.setPairingConfirmation(true) }
-                                .getOrDefault(false)
-                            if (confirmed) return
-                            Log.w(TAG, "Auto-confirm failed for ${device.address}, asking the user")
-                        }
-                        // The keyboard variants only show a code to type on the accessory; the TV
-                        // side answers straight away, as stock does.
-                        when (variant) {
-                            VARIANT_DISPLAY_PASSKEY -> runCatching { device.setPairingConfirmation(true) }
-                            VARIANT_DISPLAY_PIN -> passkeyInt.takeIf { it != BluetoothDevice.ERROR }?.let {
-                                runCatching { device.setPin(String.format(Locale.US, "%04d", it).toByteArray()) }
-                            }
-                        }
-                        // The user may take a while to read or type: the pairing timeout must not
-                        // fire while the prompt is on screen. It restarts when they answer.
-                        handler.removeCallbacks(bondTimeoutRunnable)
-                        val shownKey = when (variant) {
-                            VARIANT_DISPLAY_PIN -> passkeyInt.takeIf { it != BluetoothDevice.ERROR }
-                                ?.let { String.format(Locale.US, "%04d", it) }
-                            else -> passkey
-                        }
+                when (bondState) {
+                    BluetoothDevice.BOND_BONDING -> {
                         _state.update {
                             it.copy(
-                                confirmationPrompt = PairingConfirmationPrompt(
-                                    deviceAddress = device.address,
-                                    deviceName = resolvedName(device).ifBlank { device.address },
-                                    passkey = shownKey,
-                                    variant = variant,
-                                )
+                                phase = PairingPhase.Pairing,
+                                activeDeviceName = targetName,
+                                activeDeviceAddress = device.address,
                             )
                         }
-                    }
-                }
-
-                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
-                    val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                        ?: return
-                    val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
-                    val prevState = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.BOND_NONE)
-
-                    if (targetDevice?.address != device.address) {
                         refreshDeviceLists()
-                        return
                     }
-
-                    if (bondState == BluetoothDevice.BOND_NONE && waitingUnbondBeforePair) {
-                        waitingUnbondBeforePair = false
-                        refreshDeviceLists()
-                        handler.postDelayed({ startBond(device) }, 350L)
-                        return
-                    }
-
-                    when (bondState) {
-                        BluetoothDevice.BOND_BONDING -> {
+                    BluetoothDevice.BOND_BONDED -> {
+                        if (isConnected(device)) {
+                            activateIfAudio(device)
+                            markConnected(device, targetName ?: resolvedName(device))
+                        } else {
                             _state.update {
                                 it.copy(
-                                    phase = PairingPhase.Pairing,
-                                    activeDeviceName = targetName,
-                                    activeDeviceAddress = device.address,
+                                    phase = PairingPhase.Connecting,
+                                    confirmationPrompt = null,
                                 )
                             }
                             refreshDeviceLists()
+                            initiatePostBondConnect(device)
                         }
-                        BluetoothDevice.BOND_BONDED -> {
-                            // HOGP remotes can establish HID before the bond broadcast arrives.
-                            if (isConnected(device)) {
-                                activateIfAudio(device)
-                                markConnected(device, targetName ?: resolvedName(device))
+                    }
+                    BluetoothDevice.BOND_NONE -> {
+                        if (prevState == BluetoothDevice.BOND_BONDING) {
+                            handler.removeCallbacks(bondTimeoutRunnable)
+                            handler.removeCallbacks(sdpFallbackRunnable)
+                            pendingSdpAddress = null
+                            if (!retriedStaleBond && isJioRemote(resolvedName(device), device.address)) {
+                                retriedStaleBond = true
+                                handler.postDelayed({ startBond(device) }, STALE_BOND_RETRY_DELAY_MS)
                             } else {
+                                val failedName = targetName ?: resolvedName(device).ifBlank { device.address }
+                                val reason = intent.getIntExtra(EXTRA_UNBOND_REASON, BluetoothDevice.ERROR)
+                                targetDevice = null
+                                targetName = null
+                                autoPairTriggered = false
                                 _state.update {
                                     it.copy(
-                                        phase = PairingPhase.Connecting,
+                                        phase = PairingPhase.Error,
+                                        activeDeviceName = null,
+                                        activeDeviceAddress = null,
                                         confirmationPrompt = null,
+                                        failedDeviceAddress = device.address,
+                                        failedDeviceName = failedName,
+                                        statusDetail = unbondReasonText(reason, failedName),
                                     )
                                 }
                                 refreshDeviceLists()
-                                initiatePostBondConnect(device)
-                            }
-                        }
-                        BluetoothDevice.BOND_NONE -> {
-                            if (prevState == BluetoothDevice.BOND_BONDING) {
-                                handler.removeCallbacks(bondTimeoutRunnable)
-                                handler.removeCallbacks(sdpFallbackRunnable)
-                                pendingSdpAddress = null
-                                if (!retriedStaleBond && isJioRemote(resolvedName(device), device.address)) {
-                                    retriedStaleBond = true
-                                    handler.postDelayed({ startBond(device) }, STALE_BOND_RETRY_DELAY_MS)
-                                } else {
-                                    val failedName = targetName ?: resolvedName(device).ifBlank { device.address }
-                                    val reason = intent.getIntExtra(EXTRA_UNBOND_REASON, BluetoothDevice.ERROR)
-                                    targetDevice = null
-                                    targetName = null
-                                    autoPairTriggered = false
-                                    _state.update {
-                                        it.copy(
-                                            phase = PairingPhase.Error,
-                                            activeDeviceName = null,
-                                            activeDeviceAddress = null,
-                                            confirmationPrompt = null,
-                                            failedDeviceAddress = device.address,
-                                            failedDeviceName = failedName,
-                                            statusDetail = unbondReasonText(reason, failedName),
-                                        )
-                                    }
-                                    refreshDeviceLists()
-                                    if (autoPairJioRemote) {
-                                        handler.postDelayed(restartScan, 2500L)
-                                    }
+                                if (autoPairJioRemote) {
+                                    handler.postDelayed(restartScan, 2500L)
                                 }
-                            } else {
-                                refreshDeviceLists()
                             }
+                        } else {
+                            refreshDeviceLists()
+                        }
+                    }
+                }
+            }
+
+            ACTION_HID_CONNECTION_STATE_CHANGED,
+            ACTION_A2DP_CONNECTION_STATE_CHANGED,
+            ACTION_HEADSET_CONNECTION_STATE_CHANGED,
+            ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED -> {
+                val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    ?: return
+                val connState = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED)
+                val prevState = intent.getIntExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, BluetoothProfile.STATE_DISCONNECTED)
+                val isAudioAction = intent.action == ACTION_A2DP_CONNECTION_STATE_CHANGED ||
+                    intent.action == ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED
+
+                when (connState) {
+                    BluetoothProfile.STATE_DISCONNECTING -> {
+                        disconnectingAddresses.add(device.address)
+                    }
+                    BluetoothProfile.STATE_CONNECTED -> {
+                        disconnectingAddresses.remove(device.address)
+                        userInitiatedDisconnects.remove(device.address)
+                        clearConnectAttempt(device.address)
+                        clearConnectError(device.address)
+                        clearDroppedMessage(device.address)
+                    }
+                    BluetoothProfile.STATE_DISCONNECTED -> {
+                        disconnectingAddresses.remove(device.address)
+                        val wasUserDisconnect = userInitiatedDisconnects.remove(device.address)
+                        if (connectingAddresses.contains(device.address) && prevState == BluetoothProfile.STATE_CONNECTING) {
+                            clearConnectAttempt(device.address)
+                            recordConnectError(device.address, "Couldn't connect. Is it on and nearby?")
+                        } else if (isAudioAction && !wasUserDisconnect && prevState == BluetoothProfile.STATE_CONNECTED &&
+                            lastActiveAudioAddresses.contains(device.address)
+                        ) {
+                            recordDroppedMessage(device.address, "Disconnected · Sound is back on TV speakers")
                         }
                     }
                 }
 
-                ACTION_HID_CONNECTION_STATE_CHANGED,
-                ACTION_A2DP_CONNECTION_STATE_CHANGED,
-                ACTION_HEADSET_CONNECTION_STATE_CHANGED,
-                ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED -> {
-                    val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                        ?: return
-                    val connState = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED)
-                    val isAudioAction = intent.action == ACTION_A2DP_CONNECTION_STATE_CHANGED ||
-                        intent.action == ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED
+                val matchesTarget = targetDevice?.address == device.address
+                val isJio = isJioRemote(resolvedName(device), device.address)
 
-                    if (connState == BluetoothProfile.STATE_CONNECTED || connState == BluetoothProfile.STATE_DISCONNECTED) {
-                        connectingAddresses.remove(device.address)
+                if (connState == BluetoothProfile.STATE_CONNECTED) {
+                    if (isAudioAction) {
+                        activateIfAudio(device)
                     }
-
-                    val matchesTarget = targetDevice?.address == device.address
-                    val isJio = isJioRemote(resolvedName(device), device.address)
-
-                    if (connState == BluetoothProfile.STATE_CONNECTED) {
-                        if (isAudioAction) {
-                            // Make newly connected A2DP / LE Audio sink the active audio device.
-                            activateIfAudio(device)
-                        }
-                        if (matchesTarget || (autoPairJioRemote && isJio)) {
-                            val connectedName = targetName
-                                ?: resolvedName(device).ifBlank { if (isJio) JIO_REMOTE_NAME else device.address }
-                            markConnected(device, connectedName)
-                            return
-                        }
+                    if (matchesTarget || (autoPairJioRemote && isJio)) {
+                        val connectedName = targetName
+                            ?: resolvedName(device).ifBlank { if (isJio) JIO_REMOTE_NAME else device.address }
+                        markConnected(device, connectedName)
+                        return
                     }
+                }
+                refreshDeviceLists()
+            }
+
+            ACTION_A2DP_ACTIVE_DEVICE_CHANGED,
+            ACTION_LE_AUDIO_ACTIVE_DEVICE_CHANGED,
+            ACTION_A2DP_CODEC_CONFIG_CHANGED,
+            BluetoothDevice.ACTION_ACL_CONNECTED,
+            BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                refreshDeviceLists()
+            }
+
+            ACTION_BATTERY_LEVEL_CHANGED -> {
+                val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    ?: return
+                val level = intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1)
+                if (level in 0..100) {
+                    batteryLevels[device.address] = level
                     refreshDeviceLists()
-                }
-
-                ACTION_A2DP_ACTIVE_DEVICE_CHANGED,
-                ACTION_LE_AUDIO_ACTIVE_DEVICE_CHANGED,
-                BluetoothDevice.ACTION_ACL_CONNECTED,
-                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
-                    refreshDeviceLists()
-                }
-
-                ACTION_BATTERY_LEVEL_CHANGED -> {
-                    val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                        ?: return
-                    val level = intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1)
-                    if (level in 0..100) {
-                        batteryLevels[device.address] = level
-                        refreshDeviceLists()
-                    }
                 }
             }
         }
     }
 
     fun start(autoScan: Boolean = true) {
-        registerReceivers()
-        if (adapter == null) {
+        handler.post {
+            if (destroyed) return@post
+            registerReceivers()
+            if (adapter == null) {
+                _state.update {
+                    it.copy(
+                        isBluetoothAvailable = false,
+                        phase = PairingPhase.Error,
+                        statusDetail = "Bluetooth hardware unavailable.",
+                    )
+                }
+                return@post
+            }
+            if (!adapter.isEnabled) {
+                _state.update {
+                    it.copy(
+                        isBluetoothEnabled = false,
+                        isDiscoverable = false,
+                        phase = if (autoPairJioRemote) PairingPhase.EnablingBluetooth else PairingPhase.Idle,
+                    )
+                }
+                if (autoPairJioRemote) {
+                    enableBluetoothPrivileged(true)
+                }
+                return@post
+            }
+            val syncedName = syncAdapterNameFromDeviceName()
+            val bt = adapter
             _state.update {
                 it.copy(
-                    isBluetoothAvailable = false,
-                    phase = PairingPhase.Error,
-                    statusDetail = "Bluetooth hardware unavailable.",
+                    isBluetoothEnabled = true,
+                    adapterName = syncedName,
+                    isDiscoverable = runCatching {
+                        bt.scanMode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+                    }.getOrDefault(false),
                 )
             }
-            return
-        }
-        if (!adapter.isEnabled) {
-            _state.update { it.copy(isBluetoothEnabled = false, phase = PairingPhase.EnablingBluetooth) }
-            if (autoPairJioRemote) {
-                enableBluetoothPrivileged(true)
+            bindProxies()
+            refreshDeviceLists()
+            if (autoScan) {
+                startScanInternal(clearExisting = true)
             }
-            return
         }
-        _state.update { it.copy(isBluetoothEnabled = true) }
-        bindProxies()
-        refreshDeviceLists()
-        if (autoScan) {
-            startScan()
+    }
+
+    /**
+     * AOSP `AlwaysDiscoverable` pattern: makes this TV broadcast its real device name
+     * (`SCAN_MODE_CONNECTABLE_DISCOVERABLE`) while the user is on Bluetooth Settings / Pairing,
+     * and restores `SCAN_MODE_CONNECTABLE` as soon as they leave.
+     */
+    fun setDiscoverable(discoverable: Boolean) {
+        handler.post {
+            if (destroyed) return@post
+            discoverableRequested = discoverable
+            if (adapter?.isEnabled == true) {
+                if (discoverable) {
+                    val synced = syncAdapterNameFromDeviceName()
+                    _state.update { it.copy(adapterName = synced) }
+                }
+                applyScanMode(discoverable)
+            }
         }
     }
 
     fun setBluetoothEnabled(enabled: Boolean) {
-        if (adapter == null) return
-        enableBluetoothPrivileged(enabled)
-        if (!enabled) {
-            stopScan()
+        handler.post {
+            if (destroyed || adapter == null) return@post
+            if (!enabled) {
+                discoverableRequested = false
+                applyScanMode(false)
+                stopScanInternal()
+            }
+            enableBluetoothPrivileged(enabled)
         }
     }
 
     fun startScan() {
+        handler.post {
+            // Keep existing discovered devices pinned in place on manual Scan again (zero blank flash).
+            startScanInternal(clearExisting = false)
+        }
+    }
+
+    private fun startScanInternal(clearExisting: Boolean) {
         if (destroyed || adapter == null || !adapter.isEnabled) return
-        stopScan()
+        stopScanInternal()
         handler.removeCallbacks(scanRefreshRunnable)
         handler.removeCallbacks(restartClassicDiscovery)
+        handler.removeCallbacks(stepDownLeScanRunnable)
         scanRefreshScheduled = false
         classicScanCycles = 0
 
-        discoveredMap.clear()
-        discoveredNames.clear()
-        discoveredRssi.clear()
-        discoveredBle.clear()
-        discoveredClassic.clear()
-        discoveredClass.clear()
-        discoveredUsableLe.clear()
-        nearbyOrder.clear()
+        if (clearExisting) {
+            discoveredMap.clear()
+            discoveredNames.clear()
+            discoveredRssi.clear()
+            discoveredLastSeen.clear()
+            discoveredBle.clear()
+            discoveredClassic.clear()
+            discoveredClass.clear()
+            discoveredUsableLe.clear()
+            nearbyOrder.clear()
+        }
         targetDevice = null
         targetName = null
         pendingSdpAddress = null
@@ -739,7 +944,7 @@ class FranklinBluetoothController(
             return
         }
 
-        val bt = adapter ?: return
+        val bt = adapter
         val filters = if (hogpOnlyScan) {
             listOf(ScanFilter.Builder().setServiceUuid(HOGP_SERVICE_UUID).build())
         } else {
@@ -769,6 +974,11 @@ class FranklinBluetoothController(
                     failedDeviceName = null,
                 )
             }
+            // Always step down BLE LOW_LATENCY -> BALANCED to protect the RTL8822CS 2.4 GHz combo radio.
+            handler.postDelayed(
+                stepDownLeScanRunnable,
+                if (autoPairJioRemote) LE_AUTOPAIR_LOW_LATENCY_WINDOW_MS else LE_LOW_LATENCY_WINDOW_MS,
+            )
             if (!autoPairJioRemote) {
                 handler.postDelayed(scanWindowRunnable, SCAN_WINDOW_MS)
             }
@@ -785,7 +995,12 @@ class FranklinBluetoothController(
     }
 
     fun stopScan() {
+        handler.post { stopScanInternal() }
+    }
+
+    private fun stopScanInternal() {
         handler.removeCallbacks(scanWindowRunnable)
+        handler.removeCallbacks(stepDownLeScanRunnable)
         handler.removeCallbacks(restartClassicDiscovery)
         handler.removeCallbacks(scanRefreshRunnable)
         scanRefreshScheduled = false
@@ -799,70 +1014,106 @@ class FranklinBluetoothController(
         }
     }
 
-    /** The user stopped the scan (or it ran its window): found devices stay listed. */
     fun stopScanning() {
-        stopScan()
+        handler.post { stopScanningInternal(pruneStale = false) }
+    }
+
+    private fun stopScanningInternal(pruneStale: Boolean) {
+        stopScanInternal()
+        if (pruneStale) {
+            val cutoff = SystemClock.elapsedRealtime() - STALE_NEARBY_MS
+            val staleAddrs = discoveredLastSeen.entries
+                .filter { it.value < cutoff && it.key != targetDevice?.address }
+                .map { it.key }
+            staleAddrs.forEach { addr ->
+                discoveredMap.remove(addr)
+                discoveredLastSeen.remove(addr)
+                discoveredRssi.remove(addr)
+                nearbyOrder.remove(addr)
+            }
+        }
         _state.update {
             if (it.phase == PairingPhase.Scanning || it.phase == PairingPhase.EnablingBluetooth) {
                 it.copy(phase = PairingPhase.Idle)
             } else it
         }
+        if (pruneStale) refreshDeviceLists()
     }
 
-    /** "Close" on Couldn't pair: SettingsLib/TvSettings restart discovery after a failure. */
     fun dismissPairingError() {
-        _state.update {
-            it.copy(
-                failedDeviceAddress = null,
-                failedDeviceName = null,
-                statusDetail = null,
-                phase = if (it.phase == PairingPhase.Error) PairingPhase.Idle else it.phase,
-            )
+        handler.post {
+            _state.update {
+                it.copy(
+                    failedDeviceAddress = null,
+                    failedDeviceName = null,
+                    statusDetail = null,
+                    phase = if (it.phase == PairingPhase.Error) PairingPhase.Idle else it.phase,
+                )
+            }
+            startScanInternal(clearExisting = false)
         }
-        startScan()
     }
 
-    /**
-     * Sets the name this TV shows for a paired accessory (stock Rename: ignored when empty or
-     * unchanged). The accessory keeps its own name; ALIAS_CHANGED refreshes the lists.
-     */
     fun renameDevice(address: String, alias: String) {
-        val clean = alias.trim()
-        if (clean.isEmpty()) return
-        val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return
-        if (clean == resolvedName(device)) return
-        runCatching { device.setAlias(clean) }
-            .onFailure { Log.w(TAG, "setAlias failed for $address", it) }
-        handler.postDelayed({ if (!destroyed) refreshDeviceLists() }, 300L)
+        handler.post {
+            val clean = alias.trim()
+            if (clean.isEmpty()) return@post
+            val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return@post
+            if (clean == resolvedName(device)) return@post
+            runCatching { device.setAlias(clean) }
+                .onFailure { Log.w(TAG, "setAlias failed for $address", it) }
+            handler.postDelayed({ if (!destroyed) refreshDeviceLists() }, 300L)
+        }
     }
 
     /**
-     * Called by Settings after showing the brief "Connected" confirmation and transitioning
-     * back to the Paired Accessories view, so future pairing sessions start from a clean Idle state.
+     * Toggles A2DP optional/HD codecs (AAC / aptX / LDAC) with a 2 s debounce to prevent codec storms.
      */
-    fun acknowledgeConnected() {
-        handler.removeCallbacks(bondTimeoutRunnable)
-        handler.removeCallbacks(sdpFallbackRunnable)
-        handler.removeCallbacks(restartScan)
-        pendingSdpAddress = null
-        targetDevice = null
-        targetName = null
-        autoPairTriggered = false
-        _state.update {
-            it.copy(
-                phase = PairingPhase.Idle,
-                activeDeviceName = null,
-                activeDeviceAddress = null,
-                confirmationPrompt = null,
-                statusDetail = null,
-                failedDeviceAddress = null,
-                failedDeviceName = null,
-            )
+    fun setHdAudioEnabled(address: String, enabled: Boolean) {
+        handler.post {
+            if (destroyed) return@post
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastHdToggleElapsedMs < CODEC_DEBOUNCE_MS) return@post
+            lastHdToggleElapsedMs = now
+            val proxy = a2dpProxy ?: return@post
+            val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return@post
+            safeProxyCall(BluetoothProfile.A2DP) {
+                val methodName = if (enabled) "enableOptionalCodecs" else "disableOptionalCodecs"
+                proxy.javaClass.getMethod(methodName, BluetoothDevice::class.java).invoke(proxy, device)
+            }
+            handler.postDelayed({ if (!destroyed) refreshDeviceLists() }, 450L)
         }
-        refreshDeviceLists()
+    }
+
+    fun acknowledgeConnected() {
+        handler.post {
+            handler.removeCallbacks(bondTimeoutRunnable)
+            handler.removeCallbacks(sdpFallbackRunnable)
+            handler.removeCallbacks(restartScan)
+            pendingSdpAddress = null
+            targetDevice = null
+            targetName = null
+            autoPairTriggered = false
+            _state.update {
+                it.copy(
+                    phase = PairingPhase.Idle,
+                    activeDeviceName = null,
+                    activeDeviceAddress = null,
+                    confirmationPrompt = null,
+                    statusDetail = null,
+                    failedDeviceAddress = null,
+                    failedDeviceName = null,
+                )
+            }
+            refreshDeviceLists()
+        }
     }
 
     fun pairDevice(address: String, fromActiveAdv: Boolean = true) {
+        handler.post { pairDeviceInternal(address, fromActiveAdv) }
+    }
+
+    private fun pairDeviceInternal(address: String, fromActiveAdv: Boolean) {
         val bt = adapter ?: return
         if (destroyed) return
         val device = discoveredMap[address]
@@ -872,7 +1123,7 @@ class FranklinBluetoothController(
             if (isJioRemote("", address)) JIO_REMOTE_NAME else address
         }
 
-        stopScan()
+        stopScanInternal()
         _state.update { it.copy(failedDeviceAddress = null, failedDeviceName = null, statusDetail = null) }
         targetDevice = device
         targetName = name
@@ -888,7 +1139,6 @@ class FranklinBluetoothController(
 
         if (device.bondState == BluetoothDevice.BOND_BONDED) {
             val isJio = isJioRemote(name, address)
-            // Only clear stale bonds automatically for Jio BLE HOGP remotes re-advertising in pairing mode.
             if (fromActiveAdv && isJio) {
                 waitingUnbondBeforePair = true
                 _state.update {
@@ -931,36 +1181,45 @@ class FranklinBluetoothController(
     }
 
     fun respondToPairingConfirmation(accept: Boolean) {
-        val prompt = _state.value.confirmationPrompt ?: return
-        val device = runCatching { adapter?.getRemoteDevice(prompt.deviceAddress) }.getOrNull()
-        val proceed = accept && prompt.variant != VARIANT_PASSKEY
-        if (device != null) {
-            if (proceed) {
-                when (prompt.variant) {
-                    // Legacy PIN accessories: the TV has no PIN pad here; 0000 is the default PIN
-                    // of practically every such accessory.
-                    VARIANT_PIN -> runCatching { device.setPin(DEFAULT_LEGACY_PIN.toByteArray()) }
-                    // Already answered when the code was shown; the keyboard finishes it.
-                    VARIANT_DISPLAY_PASSKEY, VARIANT_DISPLAY_PIN -> Unit
-                    else -> runCatching { device.setPairingConfirmation(true) }
+        handler.post {
+            val prompt = _state.value.confirmationPrompt ?: return@post
+            val device = runCatching { adapter?.getRemoteDevice(prompt.deviceAddress) }.getOrNull()
+            if (device != null) {
+                if (accept) {
+                    when (prompt.variant) {
+                        VARIANT_PIN -> runCatching { device.setPin(DEFAULT_LEGACY_PIN.toByteArray()) }
+                            .onFailure { Log.w(TAG, "setPin failed", it) }
+                        VARIANT_PASSKEY -> {
+                            // Numeric passkey confirmation: passkey entry without numeric input falls back to confirmation.
+                            runCatching { device.setPairingConfirmation(true) }
+                                .onFailure { Log.w(TAG, "setPairingConfirmation(passkey) failed", it) }
+                        }
+                        VARIANT_DISPLAY_PASSKEY, VARIANT_DISPLAY_PIN -> Unit
+                        else -> runCatching { device.setPairingConfirmation(true) }
+                            .onFailure { Log.w(TAG, "setPairingConfirmation failed", it) }
+                    }
+                } else {
+                    if (prompt.variant != VARIANT_DISPLAY_PASSKEY && prompt.variant != VARIANT_DISPLAY_PIN) {
+                        runCatching { device.setPairingConfirmation(false) }
+                    }
+                    runCatching { cancelBondProcessPrivileged(device) }
                 }
-            } else {
-                if (prompt.variant != VARIANT_DISPLAY_PASSKEY && prompt.variant != VARIANT_DISPLAY_PIN) {
-                    runCatching { device.setPairingConfirmation(false) }
-                }
-                runCatching { cancelBondProcessPrivileged(device) }
             }
-        }
-        _state.update { it.copy(confirmationPrompt = null) }
-        if (proceed) {
-            handler.removeCallbacks(bondTimeoutRunnable)
-            handler.postDelayed(bondTimeoutRunnable, BOND_TIMEOUT_MS)
-        } else {
-            cancelPairing()
+            _state.update { it.copy(confirmationPrompt = null) }
+            if (accept) {
+                handler.removeCallbacks(bondTimeoutRunnable)
+                handler.postDelayed(bondTimeoutRunnable, BOND_TIMEOUT_MS)
+            } else {
+                cancelPairingInternal(resumeScan = true)
+            }
         }
     }
 
     fun cancelPairing(resumeScan: Boolean = true) {
+        handler.post { cancelPairingInternal(resumeScan) }
+    }
+
+    private fun cancelPairingInternal(resumeScan: Boolean) {
         handler.removeCallbacks(bondTimeoutRunnable)
         handler.removeCallbacks(sdpFallbackRunnable)
         handler.removeCallbacks(restartScan)
@@ -975,9 +1234,9 @@ class FranklinBluetoothController(
         autoPairTriggered = false
         waitingUnbondBeforePair = false
         if (resumeScan) {
-            startScan()
+            startScanInternal(clearExisting = false)
         } else {
-            stopScan()
+            stopScanInternal()
             _state.update {
                 it.copy(
                     phase = PairingPhase.Idle,
@@ -992,40 +1251,71 @@ class FranklinBluetoothController(
     }
 
     fun connectBondedDevice(address: String) {
-        val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return
-        stopScan()
-        connectingAddresses.add(address)
-        refreshDeviceLists()
-        connectProfiles(device)
-        handler.postDelayed({
-            if (connectingAddresses.remove(address) && !destroyed) {
-                refreshDeviceLists()
+        handler.post {
+            if (destroyed) return@post
+            if (connectingAddresses.contains(address) || disconnectingAddresses.contains(address)) return@post
+            val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return@post
+            stopScanInternal()
+            clearConnectError(address)
+            clearDroppedMessage(address)
+            userInitiatedDisconnects.remove(address)
+            connectingAddresses.add(address)
+            connectTimeouts.remove(address)?.let { handler.removeCallbacks(it) }
+            val timeout = Runnable {
+                connectTimeouts.remove(address)
+                if (connectingAddresses.remove(address) && !destroyed && !isConnected(device)) {
+                    recordConnectError(address, "Couldn't connect. Is it on and nearby?")
+                    refreshDeviceLists()
+                }
             }
-        }, CONNECT_INDICATOR_TIMEOUT_MS)
+            connectTimeouts[address] = timeout
+            handler.postDelayed(timeout, CONNECT_INDICATOR_TIMEOUT_MS)
+            refreshDeviceLists()
+            connectProfiles(device)
+        }
     }
 
     fun disconnectDevice(address: String) {
-        val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return
-        connectingAddresses.remove(address)
-        disconnectProxyPrivileged(hidProxy, device)
-        disconnectProxyPrivileged(a2dpProxy, device)
-        disconnectProxyPrivileged(headsetProxy, device)
-        disconnectProxyPrivileged(leAudioProxy, device)
-        handler.postDelayed({ if (!destroyed) refreshDeviceLists() }, 500L)
+        handler.post {
+            if (destroyed) return@post
+            if (disconnectingAddresses.contains(address)) return@post
+            val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return@post
+            clearConnectAttempt(address)
+            clearConnectError(address)
+            userInitiatedDisconnects.add(address)
+            disconnectingAddresses.add(address)
+            refreshDeviceLists()
+            // AOSP CachedBluetoothDevice.disconnect(): disconnect profiles ONLY — never set
+            // CONNECTION_POLICY_FORBIDDEN, which would permanently block auto-reconnect later.
+            disconnectProxyOnly(PROFILE_HID_HOST, hidProxy, device)
+            disconnectProxyOnly(BluetoothProfile.A2DP, a2dpProxy, device)
+            disconnectProxyOnly(BluetoothProfile.HEADSET, headsetProxy, device)
+            disconnectProxyOnly(PROFILE_LE_AUDIO, leAudioProxy, device)
+            handler.postDelayed({
+                disconnectingAddresses.remove(address)
+                if (!destroyed) refreshDeviceLists()
+            }, 900L)
+        }
     }
 
     fun forgetDevice(address: String) {
-        val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return
-        connectingAddresses.remove(address)
-        disconnectProxyPrivileged(hidProxy, device)
-        disconnectProxyPrivileged(a2dpProxy, device)
-        disconnectProxyPrivileged(headsetProxy, device)
-        disconnectProxyPrivileged(leAudioProxy, device)
-        removeBondPrivileged(device)
-        handler.postDelayed({ if (!destroyed) refreshDeviceLists() }, 500L)
+        handler.post {
+            if (destroyed) return@post
+            val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return@post
+            if (targetDevice?.address == address) {
+                cancelPairingInternal(resumeScan = false)
+            }
+            userInitiatedDisconnects.add(address)
+            purgeDeviceCache(address)
+            disconnectProxyOnly(PROFILE_HID_HOST, hidProxy, device)
+            disconnectProxyOnly(BluetoothProfile.A2DP, a2dpProxy, device)
+            disconnectProxyOnly(BluetoothProfile.HEADSET, headsetProxy, device)
+            disconnectProxyOnly(PROFILE_LE_AUDIO, leAudioProxy, device)
+            removeBondPrivileged(device)
+            handler.postDelayed({ if (!destroyed) refreshDeviceLists() }, 500L)
+        }
     }
 
-    /** Activates a connected Bluetooth A2DP / LE Audio accessory as the system audio device. */
     fun setActiveAudioDevice(address: String): Boolean {
         val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return false
         val ok = activateIfAudio(device)
@@ -1033,7 +1323,6 @@ class FranklinBluetoothController(
         return ok
     }
 
-    /** Deactivates Bluetooth audio routing (keeps the device connected so HDMI/TV can play). */
     fun clearActiveAudioDevice(): Boolean {
         val bt = adapter ?: return false
         val ok = runCatching {
@@ -1044,7 +1333,7 @@ class FranklinBluetoothController(
         return ok
     }
 
-    /** Currently connected Bluetooth A2DP or LE Audio devices (even if not currently active). */
+    /** Currently connected Bluetooth A2DP or LE Audio devices (safe to call from any thread). */
     fun connectedAudioDevices(): List<BluetoothDevice> {
         val out = LinkedHashMap<String, BluetoothDevice>()
         runCatching { a2dpProxy?.connectedDevices.orEmpty() }.getOrDefault(emptyList())
@@ -1054,22 +1343,206 @@ class FranklinBluetoothController(
         return out.values.toList()
     }
 
+    /** Returns true if [address] is currently connected over LE Audio (vs Classic A2DP). */
+    fun isConnectedLeAudio(address: String): Boolean =
+        runCatching {
+            leAudioProxy?.connectedDevices.orEmpty().any { it.address.equals(address, ignoreCase = true) }
+        }.getOrDefault(false)
+
     fun destroy() {
+        if (destroyed) return
         destroyed = true
         handler.removeCallbacksAndMessages(null)
-        stopScan()
-        if (receiversRegistered) {
-            runCatching { appContext.unregisterReceiver(receiver) }
-            receiversRegistered = false
+        handler.post {
+            if (discoverableRequested && adapter?.isEnabled == true) {
+                applyScanMode(false)
+            }
+            discoverableRequested = false
+            stopScanInternal()
+            if (receiversRegistered) {
+                runCatching { appContext.unregisterReceiver(receiver) }
+                receiversRegistered = false
+            }
+            hidProxy?.let { runCatching { adapter?.closeProfileProxy(PROFILE_HID_HOST, it) } }
+            a2dpProxy?.let { runCatching { adapter?.closeProfileProxy(BluetoothProfile.A2DP, it) } }
+            headsetProxy?.let { runCatching { adapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) } }
+            leAudioProxy?.let { runCatching { adapter?.closeProfileProxy(PROFILE_LE_AUDIO, it) } }
+            hidProxy = null
+            a2dpProxy = null
+            headsetProxy = null
+            leAudioProxy = null
+            workerThread.quitSafely()
         }
-        hidProxy?.let { adapter?.closeProfileProxy(PROFILE_HID_HOST, it) }
-        a2dpProxy?.let { adapter?.closeProfileProxy(BluetoothProfile.A2DP, it) }
-        headsetProxy?.let { adapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) }
-        leAudioProxy?.let { adapter?.closeProfileProxy(PROFILE_LE_AUDIO, it) }
-        hidProxy = null
-        a2dpProxy = null
-        headsetProxy = null
-        leAudioProxy = null
+    }
+
+    // region Worker-thread helpers
+
+    private fun clearConnectAttempt(address: String) {
+        connectingAddresses.remove(address)
+        connectTimeouts.remove(address)?.let { handler.removeCallbacks(it) }
+    }
+
+    private fun clearAllConnectAttempts() {
+        connectingAddresses.clear()
+        disconnectingAddresses.clear()
+        connectTimeouts.values.forEach { handler.removeCallbacks(it) }
+        connectTimeouts.clear()
+    }
+
+    private fun recordConnectError(address: String, message: String) {
+        connectErrors[address] = message
+        connectErrorClears.remove(address)?.let { handler.removeCallbacks(it) }
+        val clear = Runnable {
+            connectErrorClears.remove(address)
+            if (connectErrors.remove(address) != null && !destroyed) refreshDeviceLists()
+        }
+        connectErrorClears[address] = clear
+        handler.postDelayed(clear, CONNECT_ERROR_CLEAR_MS)
+    }
+
+    private fun clearConnectError(address: String) {
+        connectErrors.remove(address)
+        connectErrorClears.remove(address)?.let { handler.removeCallbacks(it) }
+    }
+
+    private fun recordDroppedMessage(address: String, message: String) {
+        droppedMessages[address] = message
+        droppedMessageClears.remove(address)?.let { handler.removeCallbacks(it) }
+        val clear = Runnable {
+            droppedMessageClears.remove(address)
+            if (droppedMessages.remove(address) != null && !destroyed) refreshDeviceLists()
+        }
+        droppedMessageClears[address] = clear
+        handler.postDelayed(clear, DROPPED_MESSAGE_CLEAR_MS)
+    }
+
+    private fun clearDroppedMessage(address: String) {
+        droppedMessages.remove(address)
+        droppedMessageClears.remove(address)?.let { handler.removeCallbacks(it) }
+    }
+
+    private fun purgeDeviceCache(address: String) {
+        clearConnectAttempt(address)
+        clearConnectError(address)
+        clearDroppedMessage(address)
+        disconnectingAddresses.remove(address)
+        batteryLevels.remove(address)
+        discoveredNames.remove(address)
+        discoveredClass.remove(address)
+    }
+
+    private fun syncAdapterNameFromDeviceName(): String {
+        val bt = adapter ?: return "Franklin TV"
+        val current = runCatching { bt.name?.trim() }.getOrNull().orEmpty()
+        val desired = runCatching {
+            Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)?.trim()
+        }.getOrNull().orEmpty()
+        if (desired.isNotBlank() && desired != current) {
+            runCatching { bt.setName(desired) }
+            return desired
+        }
+        return current.ifBlank { desired.ifBlank { "Franklin TV" } }
+    }
+
+    private fun applyScanMode(discoverable: Boolean) {
+        val bt = adapter ?: return
+        if (!bt.isEnabled) return
+        val mode = if (discoverable) {
+            BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+        } else {
+            BluetoothAdapter.SCAN_MODE_CONNECTABLE
+        }
+        val status = runCatching {
+            val m = BluetoothAdapter::class.java.getMethod("setScanMode", Int::class.javaPrimitiveType)
+            m.invoke(bt, mode)
+        }.onFailure { Log.w(TAG, "setScanMode($mode) reflection failed", it) }.getOrNull()
+        val succeeded = (status as? Int == 0) || (status as? Boolean == true)
+        if (!succeeded) {
+            runCatching {
+                val m = BluetoothAdapter::class.java.getMethod(
+                    "setScanMode",
+                    Int::class.javaPrimitiveType,
+                    Long::class.javaPrimitiveType,
+                )
+                m.invoke(bt, mode, 0L)
+            }.onFailure { Log.w(TAG, "setScanMode($mode, 0) fallback failed", it) }
+        }
+        _state.update {
+            it.copy(
+                isDiscoverable = runCatching {
+                    bt.scanMode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+                }.getOrDefault(false),
+            )
+        }
+    }
+
+    private fun isAnyA2dpStreaming(): Boolean {
+        val proxy = a2dpProxy ?: return false
+        return safeProxyCall(BluetoothProfile.A2DP) {
+            val isPlaying = proxy.javaClass.getMethod("isA2dpPlaying", BluetoothDevice::class.java)
+            proxy.connectedDevices.any { dev -> isPlaying.invoke(proxy, dev) as? Boolean == true }
+        } ?: false
+    }
+
+    private fun readCodecInfo(device: BluetoothDevice, isLeAudioConnected: Boolean): CodecInfo {
+        if (isLeAudioConnected) {
+            return CodecInfo(label = "LE Audio", hdSupported = false, hdEnabled = false)
+        }
+        val proxy = a2dpProxy ?: return CodecInfo(null, false, false)
+        return safeProxyCall(BluetoothProfile.A2DP) {
+            val status = proxy.javaClass.getMethod("getCodecStatus", BluetoothDevice::class.java)
+                .invoke(proxy, device)
+            val config = status?.javaClass?.getMethod("getCodecConfig")?.invoke(status)
+            val codecType = config?.javaClass?.getMethod("getCodecType")?.invoke(config) as? Int
+            val codecLabel = when (codecType) {
+                0 -> "SBC · Stereo"
+                1 -> "AAC · Stereo"
+                2 -> "aptX"
+                3 -> "aptX HD"
+                4 -> "LDAC"
+                5 -> "LC3"
+                6 -> "Opus"
+                else -> null
+            }
+            val optSupported = (proxy.javaClass.getMethod("isOptionalCodecsSupported", BluetoothDevice::class.java)
+                .invoke(proxy, device) as? Int) == FEATURE_SUPPORTED
+            val optEnabled = (proxy.javaClass.getMethod("isOptionalCodecsEnabled", BluetoothDevice::class.java)
+                .invoke(proxy, device) as? Int) == FEATURE_ENABLED
+            CodecInfo(codecLabel, optSupported, optEnabled)
+        } ?: CodecInfo(null, false, false)
+    }
+
+    private data class CodecInfo(
+        val label: String?,
+        val hdSupported: Boolean,
+        val hdEnabled: Boolean,
+    )
+
+    private inline fun <T> safeProxyCall(profile: Int, block: () -> T): T? = try {
+        block()
+    } catch (e: DeadObjectException) {
+        Log.w(TAG, "Bluetooth proxy $profile died; rebinding", e)
+        invalidateProxy(profile)
+        bindProxies()
+        null
+    } catch (e: RemoteException) {
+        Log.w(TAG, "Bluetooth proxy $profile remote error", e)
+        null
+    } catch (t: Throwable) {
+        if (t.cause is DeadObjectException) {
+            invalidateProxy(profile)
+            bindProxies()
+        }
+        null
+    }
+
+    private fun invalidateProxy(profile: Int) {
+        when (profile) {
+            PROFILE_HID_HOST -> hidProxy = null
+            BluetoothProfile.A2DP -> a2dpProxy = null
+            BluetoothProfile.HEADSET -> headsetProxy = null
+            PROFILE_LE_AUDIO -> leAudioProxy = null
+        }
     }
 
     private fun scheduleScanRefresh() {
@@ -1083,7 +1556,6 @@ class FranklinBluetoothController(
         if (clean.isBlank()) return false
         val prev = discoveredNames[address]
         if (prev == clean) return false
-        // Never overwrite a fuller name with a shorter truncated BLE advertisement name.
         if (prev != null && prev.length > clean.length && prev.startsWith(clean, ignoreCase = true)) {
             return false
         }
@@ -1105,8 +1577,11 @@ class FranklinBluetoothController(
         if (receiversRegistered) return
         val filter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED)
+            addAction(BluetoothAdapter.ACTION_SCAN_MODE_CHANGED)
             addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
             addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothDevice.ACTION_CLASS_CHANGED)
             addAction(BluetoothDevice.ACTION_NAME_CHANGED)
             addAction(ACTION_ALIAS_CHANGED)
             addAction(BluetoothDevice.ACTION_UUID)
@@ -1117,13 +1592,14 @@ class FranklinBluetoothController(
             addAction(ACTION_HID_CONNECTION_STATE_CHANGED)
             addAction(ACTION_A2DP_CONNECTION_STATE_CHANGED)
             addAction(ACTION_A2DP_ACTIVE_DEVICE_CHANGED)
+            addAction(ACTION_A2DP_CODEC_CONFIG_CHANGED)
             addAction(ACTION_HEADSET_CONNECTION_STATE_CHANGED)
             addAction(ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED)
             addAction(ACTION_LE_AUDIO_ACTIVE_DEVICE_CHANGED)
             addAction(ACTION_BATTERY_LEVEL_CHANGED)
             priority = IntentFilter.SYSTEM_HIGH_PRIORITY
         }
-        appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        appContext.registerReceiver(receiver, filter, null, handler, Context.RECEIVER_EXPORTED)
         receiversRegistered = true
     }
 
@@ -1146,9 +1622,7 @@ class FranklinBluetoothController(
     private fun startBond(device: BluetoothDevice) {
         if (destroyed) return
         val isJio = isJioRemote(resolvedName(device), device.address)
-        val isAudioClass = device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO
-        // Stock AOSP rule: only force TRANSPORT_LE for pure BLE devices / HOGP remotes.
-        // Dual-mode headphones, speakers & controllers MUST use TRANSPORT_AUTO (createBond()).
+        val isAudioClass = effectiveClass(device)?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO
         val pureBle = device.type == BluetoothDevice.DEVICE_TYPE_LE &&
             !discoveredClassic.contains(device.address) &&
             !isAudioClass
@@ -1169,10 +1643,6 @@ class FranklinBluetoothController(
         }
     }
 
-    /**
-     * Stock TvSettings pattern: fetch SDP UUIDs after bonding so A2DP/LE Audio/HID profile
-     * selection knows exact remote capabilities, with a short fallback timer if SDP is silent.
-     */
     private fun initiatePostBondConnect(device: BluetoothDevice) {
         if (destroyed) return
         if (isConnected(device)) {
@@ -1192,6 +1662,10 @@ class FranklinBluetoothController(
         }
     }
 
+    /**
+     * Connects only the profiles that match the device's actual transport & CoD/UUIDs so
+     * single-antenna combo radios (RTL8822CS) don't suffer simultaneous HID+A2DP+LE Audio collisions.
+     */
     private fun connectProfiles(device: BluetoothDevice) {
         if (destroyed) return
         if (isConnected(device)) {
@@ -1199,7 +1673,7 @@ class FranklinBluetoothController(
             if (targetDevice?.address == device.address) {
                 markConnected(device, targetName ?: resolvedName(device))
             } else {
-                connectingAddresses.remove(device.address)
+                clearConnectAttempt(device.address)
                 refreshDeviceLists()
             }
             return
@@ -1208,35 +1682,51 @@ class FranklinBluetoothController(
         val uuids = runCatching { device.uuids?.map { it.uuid.toString().lowercase(Locale.US) }.orEmpty() }
             .getOrDefault(emptyList())
         val hasUuids = uuids.isNotEmpty()
-        val major = device.bluetoothClass?.majorDeviceClass
+        val major = effectiveClass(device)?.majorDeviceClass
         val isJio = isJioRemote(resolvedName(device), device.address)
+        val isPureLe = device.type == BluetoothDevice.DEVICE_TYPE_LE && !discoveredClassic.contains(device.address)
 
-        val wantsHid = isJio ||
-            major == BluetoothClass.Device.Major.PERIPHERAL ||
-            uuids.any { it.startsWith(UUID_PREFIX_HID) || it.startsWith(UUID_PREFIX_HOGP) } ||
-            !hasUuids
-        val wantsA2dp = !isJio && (
-            major == BluetoothClass.Device.Major.AUDIO_VIDEO ||
-                uuids.any { it.startsWith(UUID_PREFIX_A2DP_SINK) } ||
-                !hasUuids
-            )
-        val wantsHeadset = !isJio && uuids.any { it.startsWith(UUID_PREFIX_HFP) || it.startsWith(UUID_PREFIX_HSP) }
+        val hasHidUuid = uuids.any { it.startsWith(UUID_PREFIX_HID) || it.startsWith(UUID_PREFIX_HOGP) }
+        val hasA2dpUuid = uuids.any { it.startsWith(UUID_PREFIX_A2DP_SINK) }
+        val hasHfpUuid = uuids.any { it.startsWith(UUID_PREFIX_HFP) || it.startsWith(UUID_PREFIX_HSP) }
+        val hasLeAudioUuid = uuids.any {
+            it.startsWith(UUID_PREFIX_LE_AUDIO) || it.startsWith(UUID_PREFIX_LE_AUDIO_BAP)
+        }
+
+        val wantsHid = when {
+            isJio -> true
+            hasUuids -> hasHidUuid
+            major == BluetoothClass.Device.Major.PERIPHERAL -> true
+            major == BluetoothClass.Device.Major.AUDIO_VIDEO -> false
+            else -> isPureLe
+        }
         val wantsLeAudio = !isJio && (
-            uuids.any { it.startsWith(UUID_PREFIX_LE_AUDIO) || it.startsWith(UUID_PREFIX_LE_AUDIO_BAP) } ||
-                (!hasUuids && device.type == BluetoothDevice.DEVICE_TYPE_LE)
-            )
+            hasLeAudioUuid || (!hasUuids && isPureLe && major == BluetoothClass.Device.Major.AUDIO_VIDEO)
+        )
+        val wantsA2dp = !isJio && !isPureLe && !wantsLeAudio && when {
+            hasUuids -> hasA2dpUuid
+            major == BluetoothClass.Device.Major.AUDIO_VIDEO -> true
+            major == BluetoothClass.Device.Major.PERIPHERAL -> false
+            else -> true
+        }
+        val wantsHeadset = !isJio && !isPureLe && hasHfpUuid
 
-        if (wantsHid) allowAndConnectProxy(hidProxy, device)
-        if (wantsA2dp) allowAndConnectProxy(a2dpProxy, device)
-        if (wantsHeadset) allowAndConnectProxy(headsetProxy, device)
-        if (wantsLeAudio) allowAndConnectProxy(leAudioProxy, device)
+        if (wantsHid) allowAndConnectProxy(PROFILE_HID_HOST, hidProxy, device)
+        if (wantsLeAudio) allowAndConnectProxy(PROFILE_LE_AUDIO, leAudioProxy, device)
+        if (wantsA2dp) allowAndConnectProxy(BluetoothProfile.A2DP, a2dpProxy, device)
+        if (wantsHeadset) allowAndConnectProxy(BluetoothProfile.HEADSET, headsetProxy, device)
     }
 
     private fun activateIfAudio(device: BluetoothDevice): Boolean {
         val bt = adapter ?: return false
-        val isA2dp = runCatching { a2dpProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)
-        val isLeAudio = runCatching { leAudioProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)
-        if (!isA2dp && !isLeAudio && !isAudioCapable(device)) return false
+        val isA2dp = safeProxyCall(BluetoothProfile.A2DP) {
+            a2dpProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        } ?: false
+        val isLeAudio = safeProxyCall(PROFILE_LE_AUDIO) {
+            leAudioProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        } ?: false
+        // Only activate once an audio profile is actually STATE_CONNECTED (AOSP setActiveDevice rule).
+        if (!isA2dp && !isLeAudio) return false
 
         val setOnAdapter = runCatching {
             val m = BluetoothAdapter::class.java.getMethod(
@@ -1248,11 +1738,12 @@ class FranklinBluetoothController(
         }.getOrDefault(false)
         if (setOnAdapter) return true
 
+        val targetProfile = if (isLeAudio) PROFILE_LE_AUDIO else BluetoothProfile.A2DP
         val proxy = if (isLeAudio) leAudioProxy else a2dpProxy
-        return runCatching {
+        return safeProxyCall(targetProfile) {
             proxy?.javaClass?.getMethod("setActiveDevice", BluetoothDevice::class.java)
                 ?.invoke(proxy, device) as? Boolean ?: false
-        }.getOrDefault(false)
+        } ?: false
     }
 
     private fun activeAudioAddresses(): Set<String> {
@@ -1270,17 +1761,31 @@ class FranklinBluetoothController(
     }
 
     private fun isConnected(device: BluetoothDevice): Boolean {
-        val hidConn = runCatching { hidProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)
-        val a2dpConn = runCatching { a2dpProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)
-        val hfpConn = runCatching { headsetProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)
-        val leConn = runCatching { leAudioProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)
+        val hidConn = safeProxyCall(PROFILE_HID_HOST) {
+            hidProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        } ?: false
+        val a2dpConn = safeProxyCall(BluetoothProfile.A2DP) {
+            a2dpProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        } ?: false
+        val hfpConn = safeProxyCall(BluetoothProfile.HEADSET) {
+            headsetProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        } ?: false
+        val leConn = safeProxyCall(PROFILE_LE_AUDIO) {
+            leAudioProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        } ?: false
         return hidConn || a2dpConn || hfpConn || leConn
     }
 
     private fun isAudioCapable(device: BluetoothDevice): Boolean {
-        if (runCatching { a2dpProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)) return true
-        if (runCatching { leAudioProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)) return true
-        if (device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO) return true
+        val a2dpConn = safeProxyCall(BluetoothProfile.A2DP) {
+            a2dpProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        } ?: false
+        if (a2dpConn) return true
+        val leConn = safeProxyCall(PROFILE_LE_AUDIO) {
+            leAudioProxy?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        } ?: false
+        if (leConn) return true
+        if (effectiveClass(device)?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO) return true
         val uuids = runCatching { device.uuids?.map { it.uuid.toString().lowercase(Locale.US) }.orEmpty() }
             .getOrDefault(emptyList())
         return uuids.any {
@@ -1294,12 +1799,20 @@ class FranklinBluetoothController(
         val bondedSet = runCatching { adapter?.bondedDevices.orEmpty() }.getOrDefault(emptySet())
         val bondedAddresses = bondedSet.map { it.address }.toSet()
         val activeAudio = activeAudioAddresses()
+        lastActiveAudioAddresses.clear()
+        lastActiveAudioAddresses.addAll(activeAudio)
 
         val paired = bondedSet.map { dev ->
             val name = resolvedName(dev).ifBlank { dev.address }
             val jio = isJioRemote(name, dev.address)
             val connected = isConnected(dev)
             val audioCapable = !jio && isAudioCapable(dev)
+            val leAudioConn = connected && isConnectedLeAudio(dev.address)
+            val codecInfo = if (connected && audioCapable) {
+                readCodecInfo(dev, leAudioConn)
+            } else {
+                CodecInfo(null, false, false)
+            }
             val battery = batteryLevels[dev.address] ?: getBatteryLevelPrivileged(dev)
             BluetoothAccessory(
                 address = dev.address,
@@ -1314,6 +1827,13 @@ class FranklinBluetoothController(
                 isAudioDevice = audioCapable,
                 isActiveAudio = connected && activeAudio.contains(dev.address),
                 isConnecting = !connected && connectingAddresses.contains(dev.address),
+                isDisconnecting = connected && disconnectingAddresses.contains(dev.address),
+                connectError = if (!connected) connectErrors[dev.address] else null,
+                droppedMessage = if (!connected) droppedMessages[dev.address] else null,
+                audioCodecLabel = codecInfo.label,
+                hdAudioSupported = codecInfo.hdSupported,
+                hdAudioEnabled = codecInfo.hdEnabled,
+                isLeAudio = leAudioConn,
             )
         }.sortedWith(
             compareByDescending<BluetoothAccessory> { it.isActiveAudio }
@@ -1373,7 +1893,6 @@ class FranklinBluetoothController(
                 compareByDescending<BluetoothAccessory> { it.isJioRemote }
                     .thenBy { nearbyOrder[it.address] ?: Int.MAX_VALUE }
             } else {
-                // Strictly preserve first-seen order so D-pad rows NEVER jump while scanning.
                 compareBy { nearbyOrder[it.address] ?: Int.MAX_VALUE }
             }
         )
@@ -1399,10 +1918,10 @@ class FranklinBluetoothController(
             return AccessoryCategory.Gamepad
         }
         if ("keyboard" in lower) return AccessoryCategory.Keyboard
-        if ("speaker" in lower || "soundbar" in lower || "boombox" in lower || "homepod" in lower) {
+        if ("speaker" in lower || "soundbar" in lower || "boombox" in lower || "homepod" in lower || "echo" in lower) {
             return AccessoryCategory.Speaker
         }
-        if ("airpods" in lower || "buds" in lower || "headphone" in lower || "earbud" in lower || "wh-1000" in lower || "wf-1000" in lower) {
+        if ("airpods" in lower || "buds" in lower || "headphone" in lower || "earbud" in lower || "airdopes" in lower || "rockerz" in lower || "wh-1000" in lower || "wf-1000" in lower) {
             return AccessoryCategory.Headphones
         }
         val btClass = effectiveClass(dev)
@@ -1431,7 +1950,6 @@ class FranklinBluetoothController(
         }
     }
 
-    /** The stack's class of device, or the one seen at inquiry when the stack has none. */
     private fun effectiveClass(dev: BluetoothDevice): BluetoothClass? {
         val live = runCatching { dev.bluetoothClass }.getOrNull()
         val liveMajor = live?.majorDeviceClass
@@ -1441,13 +1959,6 @@ class FranklinBluetoothController(
         return discoveredClass[dev.address] ?: live
     }
 
-    /**
-     * Nearby-list filter, after AOSP TvSettings `A2dpDeviceCriteria` / `InputDeviceCriteria`: show
-     * only what a TV can use (audio sinks and input peripherals), plus BLE accessories that
-     * advertise HID-over-GATT or LE Audio. Phones, watches, PCs and the extra uncategorized
-     * addresses that smart speakers (e.g. an Echo's Alexa/BLE side) advertise next to their real
-     * audio address are left out, so each accessory appears once and under its real type.
-     */
     private fun isUsableAccessory(dev: BluetoothDevice): Boolean {
         if (hogpOnlyScan) return true
         if (isJioRemote(resolvedName(dev), dev.address)) return true
@@ -1465,12 +1976,10 @@ class FranklinBluetoothController(
         }
     }
 
-    /** The alias (the user's rename, else the device name), as SettingsLib's getName(). */
     private fun safeName(device: BluetoothDevice): String =
         runCatching { device.alias.orEmpty().trim().trimEnd('\u0000') }.getOrDefault("")
             .ifBlank { runCatching { device.name.orEmpty().trim().trimEnd('\u0000') }.getOrDefault("") }
 
-    /** SettingsLib BluetoothEventManager's bond-failure messages, worded for a TV. */
     private fun unbondReasonText(reason: Int, name: String): String = when (reason) {
         UNBOND_REASON_AUTH_FAILED -> "The PIN or code didn't match. Try again and check the code on $name."
         UNBOND_REASON_AUTH_REJECTED -> "$name rejected the pairing."
@@ -1504,22 +2013,18 @@ class FranklinBluetoothController(
         }
     }
 
-    private fun allowAndConnectProxy(proxy: BluetoothProfile?, device: BluetoothDevice) {
+    private fun allowAndConnectProxy(profile: Int, proxy: BluetoothProfile?, device: BluetoothDevice) {
         if (proxy == null) return
-        setConnectionPolicyPrivileged(proxy, device, CONNECTION_POLICY_ALLOWED)
-        // setConnectionPolicy(ALLOWED) can be a no-op if already ALLOWED; also call connect(device).
-        runCatching {
+        safeProxyCall(profile) {
+            setConnectionPolicyPrivileged(proxy, device, CONNECTION_POLICY_ALLOWED)
             proxy.javaClass.getMethod("connect", BluetoothDevice::class.java).invoke(proxy, device)
         }
     }
 
-    private fun disconnectProxyPrivileged(proxy: BluetoothProfile?, device: BluetoothDevice) {
+    private fun disconnectProxyOnly(profile: Int, proxy: BluetoothProfile?, device: BluetoothDevice) {
         if (proxy == null) return
-        val disconnected = runCatching {
-            proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java).invoke(proxy, device) as? Boolean ?: false
-        }.getOrDefault(false)
-        if (!disconnected) {
-            setConnectionPolicyPrivileged(proxy, device, CONNECTION_POLICY_FORBIDDEN)
+        safeProxyCall(profile) {
+            proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java).invoke(proxy, device)
         }
     }
 
@@ -1537,13 +2042,16 @@ class FranklinBluetoothController(
             if (level in 0..100) level else null
         }.getOrNull()
 
+    // endregion
+
     companion object {
         private const val TAG = "FranklinBluetooth"
         private const val PROFILE_HID_HOST = 4
         private const val PROFILE_LE_AUDIO = 22
         private const val ACTIVE_DEVICE_AUDIO = 0
-        private const val CONNECTION_POLICY_FORBIDDEN = 0
         private const val CONNECTION_POLICY_ALLOWED = 100
+        private const val FEATURE_SUPPORTED = 1
+        private const val FEATURE_ENABLED = 1
 
         private const val ACTION_HID_CONNECTION_STATE_CHANGED =
             "android.bluetooth.input.profile.action.CONNECTION_STATE_CHANGED"
@@ -1551,6 +2059,8 @@ class FranklinBluetoothController(
             "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED"
         private const val ACTION_A2DP_ACTIVE_DEVICE_CHANGED =
             "android.bluetooth.a2dp.profile.action.ACTIVE_DEVICE_CHANGED"
+        private const val ACTION_A2DP_CODEC_CONFIG_CHANGED =
+            "android.bluetooth.a2dp.profile.action.CODEC_CONFIG_CHANGED"
         private const val ACTION_HEADSET_CONNECTION_STATE_CHANGED =
             "android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED"
         private const val ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED =
@@ -1571,7 +2081,6 @@ class FranklinBluetoothController(
         private const val UUID_PREFIX_LE_AUDIO = "0000184e"
         private const val UUID_PREFIX_LE_AUDIO_BAP = "00001853"
 
-        // BluetoothDevice.PAIRING_VARIANT_* values.
         private const val VARIANT_PIN = 0
         private const val VARIANT_PASSKEY = 1
         private const val VARIANT_PASSKEY_CONFIRMATION = 2
@@ -1580,10 +2089,8 @@ class FranklinBluetoothController(
         private const val VARIANT_DISPLAY_PIN = 5
         private const val DEFAULT_LEGACY_PIN = "0000"
 
-        /** BLE services a TV can use: HID over GATT, LE Audio (PACS, BAP/ASCS, CAP). */
         private val USABLE_LE_SERVICE_PREFIXES = listOf("00001812", "00001850", "0000184e", "00001853")
 
-        /** AOSP TvSettings `A2dpDeviceCriteria` audio classes. */
         private val TV_AUDIO_CLASSES = setOf(
             BluetoothClass.Device.AUDIO_VIDEO_UNCATEGORIZED,
             BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET,
@@ -1594,10 +2101,9 @@ class FranklinBluetoothController(
             BluetoothClass.Device.AUDIO_VIDEO_VIDEO_DISPLAY_AND_LOUDSPEAKER,
             BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE,
             BluetoothClass.Device.AUDIO_VIDEO_SET_TOP_BOX,
-            1036, // AUDIO_VIDEO_RESERVED, as in AOSP
+            1036,
         )
 
-        /** AOSP TvSettings `InputDeviceCriteria`: pointing, joystick, gamepad, keyboard, remote. */
         private const val TV_INPUT_MINOR_MASK = 0x80 or 0x04 or 0x08 or 0x40 or 0x0C
 
         private const val JIO_REMOTE_NAME = "JIO BLE Remote"
@@ -1607,26 +2113,29 @@ class FranklinBluetoothController(
             "D4:B8:FF",
             "18:46:44",
             "00:E0:46",
-            "00:E0:4C",
         )
 
         private const val SCAN_REFRESH_COALESCE_MS = 250L
         private const val HID_CONNECT_DELAY_MS = 250L
         private const val SDP_TIMEOUT_MS = 1400L
         private const val STALE_BOND_RETRY_DELAY_MS = 1800L
-        // TvSettings AddAccessoryActivity allows 60 s for CONNECTING (120 s for PAIRING); one
-        // 60 s limit covers both here and restarts whenever the user answers a prompt.
-        private const val BOND_TIMEOUT_MS = 60000L
-        private const val SCAN_WINDOW_MS = 30000L
+        private const val BOND_TIMEOUT_MS = 60_000L
+        private const val LE_LOW_LATENCY_WINDOW_MS = 10_000L
+        private const val LE_AUTOPAIR_LOW_LATENCY_WINDOW_MS = 12_000L
+        private const val SCAN_WINDOW_MS = 30_000L
+        private const val STALE_NEARBY_MS = 35_000L
+        private const val CONNECT_INDICATOR_TIMEOUT_MS = 15_000L
+        private const val CONNECT_ERROR_CLEAR_MS = 8_000L
+        private const val DROPPED_MESSAGE_CLEAR_MS = 10_000L
+        private const val DISCOVERABLE_REASSERT_COOLDOWN_MS = 1_500L
+        private const val CODEC_DEBOUNCE_MS = 2_000L
         private const val ACTION_ALIAS_CHANGED = "android.bluetooth.device.action.ALIAS_CHANGED"
         private const val EXTRA_UNBOND_REASON = "android.bluetooth.device.extra.REASON"
-        // BluetoothDevice.UNBOND_REASON_* (hidden).
         private const val UNBOND_REASON_AUTH_FAILED = 1
         private const val UNBOND_REASON_AUTH_REJECTED = 2
         private const val UNBOND_REASON_REMOTE_DEVICE_DOWN = 4
         private const val UNBOND_REASON_AUTH_TIMEOUT = 6
         private const val UNBOND_REASON_REMOTE_AUTH_CANCELED = 8
-        private const val CONNECT_INDICATOR_TIMEOUT_MS = 12000L
         private const val MAX_SCAN_INIT_RETRIES = 6
         private const val MAX_CLASSIC_SCAN_CYCLES = 3
 

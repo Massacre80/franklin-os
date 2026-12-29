@@ -75,7 +75,19 @@ PRODUCT_PACKAGES += \
 
 ## Stage 2: Native Vulkan RenderEngine (Mali-G31 r47p0: 179->0 GPU missed frames, 24ms->1ms GPU)
 ## + system/default props moved cleanly out of vendor.prop (zero vendor_init SELinux denials)
-PRODUCT_SYSTEM_PROPERTIES +=     debug.renderengine.backend=skiavkthreaded     ro.minui.blacklist_input_devices=cec_input     ro.recovery.batteryless=true     ro.adb.secure=0     persist.sys.usb.config=adb
+## Stable/release posture: adb is SECURE (ro.adb.secure=1) so new hosts must be authorised via the
+## "Allow USB debugging?" dialog (TvSystemUI com.android.systemui/.usb.UsbDebuggingActivity). adb is
+## enabled through Developer Options rather than force-on, so persist.sys.usb.config=adb is dropped.
+PRODUCT_SYSTEM_PROPERTIES +=     debug.renderengine.backend=skiavkthreaded     ro.minui.blacklist_input_devices=cec_input     ro.recovery.batteryless=true     ro.adb.secure=1
+
+## Play certification: the certified build ID itself is BUILD_FINGERPRINT in BoardConfig.mk, which puts
+## it in every partition. ro.build.fingerprint is set here because init would otherwise derive it from
+## the Jio brand/name. (Setting the ro.<partition>.build.fingerprint names here does NOT work: this only
+## reaches system/build.prop, and the other partitions' build.prop load later and win.)
+## stock_fingerprint is read by CertificationHooks to spoof Build.* fields for GMS only.
+PRODUCT_SYSTEM_PROPERTIES += \
+    ro.build.fingerprint=google/kirkwood/kirkwood:14/UTTK.260317.003/15205007:user/release-keys \
+    ro.build.stock_fingerprint=google/kirkwood/kirkwood:14/UTTK.260317.003/15205007:user/release-keys
 
 ## Stage 3: Stock JHSD200 OP-TEE 2.4 (HSTO 0x0204) Video FW Preload + Widevine L1
 PRODUCT_PACKAGES += \
@@ -126,7 +138,9 @@ PRODUCT_PACKAGES += \
     FranklinRemoteSetup \
     FranklinTvSettings \
     FranklinKeyboard \
-    FranklinVoiceOverlay
+    FranklinVoiceOverlay \
+    FranklinFiles \
+    FranklinBrowser
 
 # Boot animation: Pixel "Gemini Intelligence" animation re-cut for 1920x1080
 # (centre kept pixel-exact, edge glow widened to 16:9, frames trimmed via trim.txt).

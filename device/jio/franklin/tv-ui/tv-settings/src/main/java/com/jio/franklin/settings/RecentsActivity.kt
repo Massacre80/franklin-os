@@ -7,11 +7,12 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.jio.franklin.ui.components.setFranklinContent
@@ -40,13 +41,20 @@ internal data class RecentsUiState(
     val cards: List<RecentCard>? = null,
     /** Card focused first: the app before the one on screen, so OK switches back (AOSP TV recents). */
     val initialIndex: Int = 0,
+    /** Set when Recent apps is closing in place: the screen fades out, then reports [RecentsActions.dismissed]. */
+    val closing: Boolean = false,
 )
 
 internal interface RecentsActions {
     fun open(card: RecentCard)
     fun close(card: RecentCard)
     fun closeAll()
+
+    /** Close Recent apps with its fade-out (Back, nothing left to show). */
     fun dismiss()
+
+    /** The fade-out has finished. */
+    fun dismissed()
 }
 
 /**
@@ -56,10 +64,12 @@ internal interface RecentsActions {
  */
 class RecentsActivity : ComponentActivity(), RecentsActions {
     private val uiState = MutableStateFlow(RecentsUiState())
+    private val closingTaskIds = HashSet<Int>()
+    private var closingAll = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        enableEdgeToEdge()
         load()
         setFranklinContent {
             FranklinTvTheme {
@@ -75,17 +85,34 @@ class RecentsActivity : ComponentActivity(), RecentsActions {
                 val apps = RecentTasks.load(this@RecentsActivity)
                 // Capture the app we opened over while it is still visible behind us.
                 apps.firstOrNull { it.wasVisible }?.let { RecentTasks.captureVisible(this@RecentsActivity, it) }
+                Previews.pruneUninstalled(this@RecentsActivity, apps.map { it.packageName }.toSet())
                 apps.map { card(this@RecentsActivity, it) }
             }
             val initial = if (cards.size >= 2 && cards.first().app.wasVisible) 1 else 0
-            uiState.value = RecentsUiState(cards = cards, initialIndex = initial)
+            uiState.update { it.copy(cards = cards, initialIndex = initial) }
         }
     }
 
     /** A second double press of Home while this is open closes it (Recents is a toggle). */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == ACTION_RECENT_APPS) finish()
+        if (intent.action == ACTION_RECENT_APPS) dismiss()
+    }
+
+    /**
+     * Fades the screen out, then finishes. The fade runs on the frame clock, so when the window
+     * is not on screen to draw it (stopped) this finishes straight away instead.
+     */
+    override fun dismiss() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            finish()
+            return
+        }
+        uiState.update { it.copy(closing = true) }
+    }
+
+    override fun dismissed() {
+        finish()
     }
 
     /** Once anything covers it (an app was opened, Home was pressed), Recent apps is done. */
@@ -95,54 +122,85 @@ class RecentsActivity : ComponentActivity(), RecentsActions {
     }
 
     override fun open(card: RecentCard) {
-        RecentTasks.open(this, card.app)
-        finish()
-    }
-
-    override fun close(card: RecentCard) {
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { RecentTasks.close(card.app) }
-            uiState.update { s -> s.copy(cards = s.cards?.filterNot { it.app.taskId == card.app.taskId }) }
-            if (uiState.value.cards.isNullOrEmpty()) finish()
-        }
-    }
-
-    override fun closeAll() {
-        val cards = uiState.value.cards.orEmpty()
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) { cards.forEach { RecentTasks.close(it.app) } }
-            startActivity(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
+            withContext(Dispatchers.IO) { RecentTasks.open(this@RecentsActivity, card.app) }
             finish()
         }
     }
 
-    override fun dismiss() = finish()
+    override fun close(card: RecentCard) {
+        if (!closingTaskIds.add(card.app.taskId)) return
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    RecentTasks.close(card.app)
+                    Previews.forget(this@RecentsActivity, card.app.packageName)
+                }
+                uiState.update { s -> s.copy(cards = s.cards?.filterNot { it.app.taskId == card.app.taskId }) }
+                if (uiState.value.cards.isNullOrEmpty()) dismiss()
+            } finally {
+                closingTaskIds.remove(card.app.taskId)
+            }
+        }
+    }
+
+    override fun closeAll() {
+        if (closingAll) return
+        val cards = uiState.value.cards.orEmpty()
+        if (cards.isEmpty()) {
+            dismiss()
+            return
+        }
+        closingAll = true
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                cards.forEach {
+                    RecentTasks.close(it.app)
+                    Previews.forget(this@RecentsActivity, it.app.packageName)
+                }
+            }
+            runCatching {
+                startActivity(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            finish()
+        }
+    }
 }
 
 private fun card(context: Context, app: RecentApp): RecentCard {
     val pm = context.packageManager
-    val banner = runCatching { pm.getApplicationBanner(app.packageName) }.getOrNull()
-        ?: runCatching { pm.getLeanbackLaunchIntentForPackage(app.packageName)?.let { pm.getActivityBanner(it) } }.getOrNull()
+    val preview = Previews.load(context, app.packageName)?.asImageBitmap()
+    // Skip decoding 768x432 ARGB_8888 banner (~1.3 MB) when a live screenshot preview already exists.
+    val banner = if (preview == null) {
+        val drawable = runCatching { pm.getApplicationBanner(app.packageName) }.getOrNull()
+            ?: runCatching { pm.getLeanbackLaunchIntentForPackage(app.packageName)?.let { pm.getActivityBanner(it) } }.getOrNull()
+        drawable?.let {
+            val (w, h) = previewSize(context)
+            it.toImageBitmap(w, h)
+        }
+    } else {
+        null
+    }
     val icon = runCatching { pm.getApplicationIcon(app.packageName) }.getOrNull()
     return RecentCard(
         app = app,
-        preview = Previews.load(context, app.packageName)?.asImageBitmap(),
-        // Up to the tile's pixel size, so a banner is never upscaled.
-        banner = banner?.let { val (w, h) = previewSize(context); it.toImageBitmap(w, h) },
-        icon = icon?.toImageBitmap(96, 96),
+        preview = preview,
+        banner = banner,
+        icon = icon?.toImageBitmap(64, 64),
     )
 }
 
 private fun Drawable.toImageBitmap(maxW: Int, maxH: Int): ImageBitmap {
-    val w = intrinsicWidth.takeIf { it > 0 } ?: maxW
-    val h = intrinsicHeight.takeIf { it > 0 } ?: maxH
+    val copy = mutate()
+    val w = copy.intrinsicWidth.takeIf { it > 0 } ?: maxW
+    val h = copy.intrinsicHeight.takeIf { it > 0 } ?: maxH
     val scale = minOf(1f, maxW / w.toFloat(), maxH / h.toFloat())
     val bw = (w * scale).toInt().coerceAtLeast(1)
     val bh = (h * scale).toInt().coerceAtLeast(1)
     val bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-    setBounds(0, 0, bw, bh)
-    draw(Canvas(bitmap))
+    copy.setBounds(0, 0, bw, bh)
+    copy.draw(Canvas(bitmap))
     return bitmap.asImageBitmap()
 }

@@ -5,10 +5,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,33 +33,34 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -82,17 +79,24 @@ import com.jio.franklin.ui.components.FranklinButtonGroup
 import com.jio.franklin.ui.components.FranklinConnectedButton
 import com.jio.franklin.ui.components.FranklinDialogOverlay
 import com.jio.franklin.ui.components.FranklinIconButton
+import com.jio.franklin.ui.components.FranklinInitialFocusEffect
 import com.jio.franklin.ui.components.FranklinSection
 import com.jio.franklin.ui.components.FranklinSettingRow
+import com.jio.franklin.ui.components.FranklinSkeletonBox
+import com.jio.franklin.ui.components.FranklinSkeletonHost
 import com.jio.franklin.ui.components.FranklinSpinner
 import com.jio.franklin.ui.components.FranklinToggleRow
+import com.jio.franklin.ui.components.suppressSelectKeyUp
 import com.jio.franklin.ui.components.tvPointerClick
 import com.jio.franklin.ui.motion.FranklinMotion
+import com.jio.franklin.ui.motion.FranklinNoStagger
 import com.jio.franklin.ui.motion.FranklinStaggerHost
 import com.jio.franklin.ui.motion.franklinEnter
-import com.jio.franklin.ui.motion.rememberMotionEnabled
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
+import com.jio.franklin.ui.wifi.FranklinWifiUiState
+import com.jio.franklin.ui.wifi.WifiRadioState
+import com.jio.franklin.ui.wifi.WifiRowStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import java.util.Date
@@ -132,6 +136,7 @@ private enum class QuickSettingsPage { Main, Network, Remotes, DisplaySound, Aud
 @Composable
 internal fun QuickSettingsSheet(
     state: QuickSettingsUiState,
+    wifi: FranklinWifiUiState,
     bluetooth: BluetoothUiState,
     actions: QuickSettingsActions,
 ) {
@@ -186,7 +191,7 @@ internal fun QuickSettingsSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onPreviewKeyEvent { event -> moving && event.key != Key.Back },
+            .onPreviewKeyEvent { event -> moving && event.key != Key.Back && event.key != Key.Escape },
     ) {
         AnimatedVisibility(
             visibleState = sheetVisibility,
@@ -219,6 +224,7 @@ internal fun QuickSettingsSheet(
                     .background(colors.surface)
                     .border(1.dp, colors.outlineStrong, SheetShape)
                     .pointerInput(Unit) { detectTapGestures { /* taps inside the sheet stay here */ } }
+                    .suppressSelectKeyUp()
                     .focusGroup()
                     .padding(SheetPadding),
             ) {
@@ -232,11 +238,15 @@ internal fun QuickSettingsSheet(
                     },
                 ) { shown ->
                     val back = { page = QuickSettingsPage.Main }
-                    // Each page's blocks / rows arrive staggered as it steps in.
-                    FranklinStaggerHost {
+                    // Each page's blocks / rows arrive staggered as it steps in. The page the
+                    // sheet opens on does not: it rides in with the sheet as one surface, so the
+                    // sideways slide is the only motion on the opening frames.
+                    val opensWithSheet = remember { !sheetVisibility.currentState }
+                    val pageContent = @Composable {
                     when (shown) {
                         QuickSettingsPage.Main -> MainPage(
                             state = state,
+                            wifi = wifi,
                             bluetooth = bluetooth,
                             actions = actions,
                             entryFocus = entryFocus,
@@ -244,7 +254,7 @@ internal fun QuickSettingsSheet(
                             onOpenPage = ::openPage,
                             onRequestRestart = { showRestartConfirm = true },
                         )
-                        QuickSettingsPage.Network -> NetworkPage(state = state, actions = actions, onBack = back)
+                        QuickSettingsPage.Network -> NetworkPage(wifi = wifi, actions = actions, onBack = back)
                         QuickSettingsPage.Remotes -> RemotesPage(bluetooth = bluetooth, actions = actions, onBack = back)
                         QuickSettingsPage.DisplaySound -> DisplaySoundPage(
                             display = state.display,
@@ -264,6 +274,7 @@ internal fun QuickSettingsSheet(
                         )
                     }
                     }
+                    if (opensWithSheet) FranklinNoStagger(pageContent) else FranklinStaggerHost(content = pageContent)
                 }
             }
         }
@@ -294,6 +305,7 @@ internal fun QuickSettingsSheet(
 @Composable
 private fun MainPage(
     state: QuickSettingsUiState,
+    wifi: FranklinWifiUiState,
     bluetooth: BluetoothUiState,
     actions: QuickSettingsActions,
     entryFocus: Map<QuickSettingsPage, FocusRequester>,
@@ -309,17 +321,23 @@ private fun MainPage(
     val activeAudioKind = remember(realAudioOutputs) {
         realAudioOutputs.firstOrNull { it.isActive }?.kind ?: AudioOutputKind.Speaker
     }
-
-    LaunchedEffect(Unit) {
-        withFrameNanos { } // the tile must be laid out before it can take focus
-        runCatching { entryFocus.getValue(focusOnEnter).requestFocus() }
+    val network = remember(wifi) { networkTile(wifi) }
+    val remotes = remember(bluetooth.isBluetoothAvailable, bluetooth.isBluetoothEnabled, bluetooth.pairedDevices) {
+        remotesTile(bluetooth)
     }
+
+    FranklinInitialFocusEffect(
+        requester = entryFocus.getValue(focusOnEnter),
+        key = focusOnEnter,
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .focusGroup()
-            .focusRestorer(entryFocus.getValue(QuickSettingsPage.Network)),
+            // Restorer before the group, so it applies to this Column's own focus target. With
+            // nothing to restore (a fresh page) it falls back to the tile this page opens on.
+            .focusRestorer(entryFocus.getValue(focusOnEnter))
+            .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(BlockGap),
     ) {
         MainHeader(modifier = Modifier.franklinEnter())
@@ -330,7 +348,6 @@ private fun MainPage(
             verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap)) {
-                val network = networkTile(state)
                 StatusTile(
                     content = network,
                     shape = gridCell(row = 0, col = 0, rows = 2, cols = 2),
@@ -340,7 +357,7 @@ private fun MainPage(
                         .focusRequester(entryFocus.getValue(QuickSettingsPage.Network)),
                 )
                 StatusTile(
-                    content = remotesTile(bluetooth),
+                    content = remotes,
                     shape = gridCell(row = 0, col = 1, rows = 2, cols = 2),
                     onClick = { onOpenPage(QuickSettingsPage.Remotes) },
                     modifier = Modifier
@@ -393,7 +410,7 @@ private fun MainPage(
                 bluetooth.pairedDevices.firstOrNull { it.isActiveAudio }
             } else null
             QuickCell(
-                icon = activeBt?.let { accessoryIcon(it.category) } ?: audioOutputIcon(activeAudioKind),
+                icon = activeBt?.let { quickAccessoryIcon(it.category) } ?: quickAudioOutputIcon(activeAudioKind),
                 title = if (state.loaded) state.display.activeAudioOutputLabel else "Checking…",
                 subtitle = "Output",
                 trailingIcon = QuickSettingsIcons.ChevronRight,
@@ -506,6 +523,14 @@ private const val VolumeStep = 2
 /** Gap between the volume row's edge and its level fill. */
 private val FillInset = 4.dp
 
+/** Concentric fill shape matching QuickVolumeRow's top outer corners (`CellRadius - FillInset`). */
+private val VolumeFillShape = RoundedCornerShape(
+    topStart = FranklinShapes.concentric(CellRadius, FillInset),
+    topEnd = FranklinShapes.concentric(CellRadius, FillInset),
+    bottomStart = FranklinShapes.NestedMinCorner,
+    bottomEnd = FranklinShapes.NestedMinCorner,
+)
+
 /**
  * The sheet's volume bar. Nothing sits beside it, so Left/Right change the level directly
  * (unmuting first, as the remote's volume keys do) and OK toggles mute. Up/Down leave the row.
@@ -585,14 +610,7 @@ private fun QuickVolumeRow(
                     .fillMaxWidth(level)
                     .fillMaxHeight()
                     .padding(FillInset)
-                    .clip(
-                        RoundedCornerShape(
-                            topStart = FranklinShapes.concentric(CellRadius, FillInset),
-                            bottomStart = FranklinShapes.NestedMinCorner,
-                            topEnd = FranklinShapes.NestedMinCorner,
-                            bottomEnd = FranklinShapes.NestedMinCorner,
-                        ),
-                    )
+                    .clip(VolumeFillShape)
                     .background(fill),
             )
             QuickVolumeLabel(muted = muted, percent = percent, focused = focused, color = onTrack)
@@ -663,11 +681,12 @@ private fun gridCell(row: Int, col: Int, rows: Int, cols: Int): Shape =
 private fun MainHeader(modifier: Modifier = Modifier) {
     val colors = FranklinTheme.colors
     val context = LocalContext.current
-    val timeFormat = remember(context) { android.text.format.DateFormat.getTimeFormat(context) }
-    val dateFormat = remember {
+    val currentLocale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val timeFormat = remember(context, currentLocale) { android.text.format.DateFormat.getTimeFormat(context) }
+    val dateFormat = remember(currentLocale) {
         java.text.SimpleDateFormat(
-            android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEdMMM"),
-            Locale.getDefault(),
+            android.text.format.DateFormat.getBestDateTimePattern(currentLocale, "EEEdMMM"),
+            currentLocale,
         )
     }
     var now by remember { mutableStateOf(Date()) }
@@ -697,16 +716,21 @@ private fun MainHeader(modifier: Modifier = Modifier) {
     }
 }
 
-private class TileContent(val icon: ImageVector, val title: String, val subtitle: String)
+private data class TileContent(val icon: ImageVector, val title: String, val subtitle: String)
 
-private fun networkTile(state: QuickSettingsUiState): TileContent {
-    val network = state.network
-    val wifi = network.connectedWifi
+private fun networkTile(wifi: FranklinWifiUiState): TileContent {
+    val connected = wifi.connectedWifi
     return when {
-        !state.loaded -> TileContent(QuickSettingsIcons.Wifi, "Wi-Fi", "Checking…")
-        wifi != null -> TileContent(QuickSettingsIcons.Wifi, wifi.ssid, "${wifi.band} · ${wifi.signalLabel}")
-        network.transportLabel == "Ethernet" -> TileContent(QuickSettingsIcons.Ethernet, "Ethernet", "Connected")
-        !network.wifiEnabled -> TileContent(QuickSettingsIcons.WifiOff, "Wi-Fi", "Off")
+        !wifi.loaded -> TileContent(QuickSettingsIcons.Wifi, "Wi-Fi", "Checking…")
+        connected != null -> TileContent(
+            QuickSettingsIcons.Wifi,
+            connected.ssid,
+            if (connected.status == WifiRowStatus.NoInternet) "No internet" else "${connected.band} · ${connected.signalLabel}",
+        )
+        wifi.activeTransport == "Ethernet" -> TileContent(QuickSettingsIcons.Ethernet, "Ethernet", "Connected")
+        wifi.radioState == WifiRadioState.TurningOn -> TileContent(QuickSettingsIcons.Wifi, "Wi-Fi", "Turning on…")
+        wifi.radioState == WifiRadioState.TurningOff -> TileContent(QuickSettingsIcons.WifiOff, "Wi-Fi", "Turning off…")
+        !wifi.wifiEnabled -> TileContent(QuickSettingsIcons.WifiOff, "Wi-Fi", "Off")
         else -> TileContent(QuickSettingsIcons.Wifi, "Wi-Fi", "Not connected")
     }
 }
@@ -747,6 +771,16 @@ private fun quickAccessoryIcon(category: AccessoryCategory): ImageVector = when 
     AccessoryCategory.Gamepad -> QuickSettingsIcons.Gamepad
     AccessoryCategory.Keyboard -> QuickSettingsIcons.Keyboard
     AccessoryCategory.Generic -> QuickSettingsIcons.Bluetooth
+}
+
+private fun quickAudioOutputIcon(kind: AudioOutputKind): ImageVector = when (kind) {
+    AudioOutputKind.Auto -> QuickSettingsIcons.Speaker
+    AudioOutputKind.Hdmi -> QuickSettingsIcons.Display
+    AudioOutputKind.Optical -> QuickSettingsIcons.Speaker
+    AudioOutputKind.Bluetooth -> QuickSettingsIcons.Headphones
+    AudioOutputKind.Usb -> QuickSettingsIcons.Speaker
+    AudioOutputKind.Wired -> QuickSettingsIcons.Headphones
+    AudioOutputKind.Speaker -> QuickSettingsIcons.Speaker
 }
 
 /** A status tile of the grid: 24dp icon at the side, name and state; opens a page in the sheet. */
@@ -882,14 +916,10 @@ private fun SubPage(
     subtitle: String,
     onBack: () -> Unit,
     firstFocus: FocusRequester,
-    subtitleIsError: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     val colors = FranklinTheme.colors
-    LaunchedEffect(Unit) {
-        withFrameNanos { } // lazy items are composed during layout; wait for the first one
-        runCatching { firstFocus.requestFocus() }
-    }
+    FranklinInitialFocusEffect(requester = firstFocus, key = title)
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -919,7 +949,7 @@ private fun SubPage(
                 Text(
                     text = subtitle,
                     style = FranklinTheme.typography.caption,
-                    color = if (subtitleIsError) colors.error else colors.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -929,6 +959,7 @@ private fun SubPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .focusGroup()
                 .focusRestorer(firstFocus),
             verticalArrangement = Arrangement.spacedBy(BlockGap),
             content = content,
@@ -938,45 +969,55 @@ private fun SubPage(
 
 @Composable
 private fun NetworkPage(
-    state: QuickSettingsUiState,
+    wifi: FranklinWifiUiState,
     actions: QuickSettingsActions,
     onBack: () -> Unit,
 ) {
     val colors = FranklinTheme.colors
-    val network = state.network
-    val connectedWifi = network.connectedWifi
-    val onEthernet = network.transportLabel == "Ethernet"
-    // Networks keep the place they first appeared in while this page is open (new ones join at
-    // the end, strongest first), so signal changes never reorder the list under the focus.
-    val listOrder = remember { FirstSeenOrder() }
-    val saved = listOrder.arrange(network.networks.filter { it.isSaved && !it.isConnected })
-    val others = listOrder.arrange(network.networks.filter { !it.isSaved && !it.isConnected })
-    // Rows already listed when the page opened appear at once; rows that arrive later fade in.
-    val listedAtOpen = remember { network.networks.map { it.ssid }.toSet() }
+    val connectedWifi = wifi.connectedWifi
+    val onEthernet = wifi.activeTransport == "Ethernet"
+    val wifiOn = wifi.radioState == WifiRadioState.On
+    val saved = remember(wifi.availableNetworks) { wifi.availableNetworks.filter { it.isSaved } }
+    val others = remember(wifi.availableNetworks) { wifi.availableNetworks.filter { !it.isSaved } }
+    val listedAtOpen = remember { wifi.availableNetworks.map { it.ssid }.toSet() }
     val firstFocus = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) { actions.scanWifi() }
+    DisposableEffect(Unit) {
+        actions.setWifiVisible(true)
+        onDispose { actions.setWifiVisible(false) }
+    }
 
     SubPage(
         title = "Network",
         subtitle = when {
-            state.wifiError != null -> state.wifiError
-            !state.loaded -> "Checking…"
-            connectedWifi != null -> "Connected to ${connectedWifi.ssid}"
+            !wifi.loaded -> "Checking…"
+            connectedWifi != null -> when (connectedWifi.status) {
+                WifiRowStatus.NoInternet -> "${connectedWifi.ssid} · No internet"
+                WifiRowStatus.SignIn -> "${connectedWifi.ssid} · Sign in required"
+                else -> "Connected to ${connectedWifi.ssid}"
+            }
             onEthernet -> "Connected with Ethernet"
-            !network.wifiEnabled -> "Wi-Fi is off"
+            wifi.radioState == WifiRadioState.TurningOn -> "Turning Wi-Fi on…"
+            wifi.radioState == WifiRadioState.TurningOff -> "Turning Wi-Fi off…"
+            !wifi.wifiEnabled -> "Wi-Fi is off"
             else -> "Not connected"
         },
-        subtitleIsError = state.wifiError != null,
         onBack = onBack,
         firstFocus = firstFocus,
     ) {
-        item(key = "wifi") {
+        item(key = "wifi", contentType = "toggle") {
             FranklinToggleRow(
                 title = "Wi-Fi",
-                subtitle = if (network.wifiEnabled) "On" else "Off",
-                leadingIcon = QuickSettingsIcons.Wifi,
-                checked = network.wifiEnabled,
+                subtitle = when (wifi.radioState) {
+                    WifiRadioState.Unknown -> "Checking…"
+                    WifiRadioState.TurningOn -> "Turning on…"
+                    WifiRadioState.TurningOff -> "Turning off…"
+                    WifiRadioState.On -> "On"
+                    WifiRadioState.Off -> "Off"
+                },
+                leadingIcon = if (wifi.wifiEnabled) QuickSettingsIcons.Wifi else QuickSettingsIcons.WifiOff,
+                checked = wifi.wifiEnabled,
+                enabled = !wifi.isRadioTransitioning,
                 position = FranklinShapes.GroupPosition.Single,
                 onToggle = actions::setWifiEnabled,
                 modifier = Modifier.focusRequester(firstFocus),
@@ -984,14 +1025,14 @@ private fun NetworkPage(
         }
 
         if (connectedWifi != null || onEthernet) {
-            item(key = "current") {
+            item(key = "current", contentType = "section") {
                 FranklinSection(title = "Current network") {
                     FranklinSettingRow(
                         title = connectedWifi?.ssid ?: "Ethernet",
                         subtitle = if (connectedWifi != null) {
-                            "Connected · ${connectedWifi.band} · ${connectedWifi.signalLabel}"
+                            "${connectedWifi.status.label ?: "Connected"} · ${connectedWifi.band} · ${connectedWifi.signalLabel}"
                         } else {
-                            "Connected · ${network.ethernet.ipAddress}"
+                            "Connected · ${wifi.ethernet.ipAddress}"
                         },
                         leadingIcon = if (connectedWifi != null) QuickSettingsIcons.Wifi else QuickSettingsIcons.Ethernet,
                         position = FranklinShapes.GroupPosition.Single,
@@ -1002,80 +1043,49 @@ private fun NetworkPage(
             }
         }
 
-        if (network.wifiEnabled && saved.isNotEmpty()) {
-            item(key = "saved") {
+        if (wifiOn && saved.isNotEmpty()) {
+            item(key = "saved", contentType = "section") {
                 FranklinSection(title = "Saved networks", trailing = "${saved.size}") {
-                    saved.forEachIndexed { index, wifi ->
-                        key(wifi.ssid) {
+                    saved.forEachIndexed { index, net ->
+                        key(net.ssid) {
+                            val sub = when {
+                                net.status.isInProgress -> net.status.label ?: "Connecting…"
+                                net.status.isError -> net.status.label ?: "Couldn't connect"
+                                else -> "${net.signalLabel} · ${net.band}"
+                            }
                             FranklinSettingRow(
-                                title = wifi.ssid,
-                                subtitle = "${wifi.signalLabel} · ${wifi.band}",
+                                title = net.ssid,
+                                subtitle = sub,
                                 leadingIcon = QuickSettingsIcons.Wifi,
-                                value = if (state.connectingSsid == wifi.ssid) "Connecting…" else null,
                                 showChevron = false,
                                 position = FranklinShapes.groupPosition(index, saved.size),
-                                onClick = { actions.connectSavedWifi(wifi.ssid, wifi.savedNetworkId) },
-                                modifier = Modifier.fadeInOnArrival(arrived = wifi.ssid !in listedAtOpen),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (network.wifiEnabled) {
-            item(key = "others") {
-                FranklinSection(
-                    title = "Other networks",
-                    trailingContent = { ScanStatusTag(scanning = state.isScanningWifi, count = others.size) },
-                ) {
-                    // First scan with nothing listed yet: placeholder rows in the list's own
-                    // shape and height, so the real rows take their place without a jump.
-                    if (others.isEmpty() && state.isScanningWifi) {
-                        val placeholders = 3
-                        repeat(placeholders) { index ->
-                            PlaceholderRow(position = FranklinShapes.groupPosition(index, placeholders))
-                        }
-                    }
-                    if (others.isEmpty() && !state.isScanningWifi) {
-                        FranklinSettingRow(
-                            title = "Scan again",
-                            subtitle = "No other networks found",
-                            leadingIcon = QuickSettingsIcons.Refresh,
-                            showChevron = false,
-                            position = FranklinShapes.GroupPosition.Single,
-                            onClick = actions::scanWifi,
-                        )
-                    }
-                    others.forEachIndexed { index, wifi ->
-                        key(wifi.ssid) {
-                            FranklinSettingRow(
-                                title = wifi.ssid,
-                                subtitle = listOf(
-                                    if (wifi.secured) wifi.securityLabel else "Open",
-                                    wifi.signalLabel,
-                                    wifi.band,
-                                ).joinToString(" · "),
-                                leadingIcon = QuickSettingsIcons.Wifi,
-                                value = if (state.connectingSsid == wifi.ssid) "Connecting…" else null,
-                                showChevron = false,
-                                position = FranklinShapes.groupPosition(index, others.size),
                                 onClick = {
-                                    if (wifi.secured) actions.joinSecuredWifi(wifi.ssid) else actions.connectOpenWifi(wifi.ssid)
+                                    when {
+                                        net.status.isInProgress -> actions.cancelWifiConnect()
+                                        net.status.isError -> {
+                                            actions.clearWifiFailure(net.ssid)
+                                            actions.joinSecuredWifi(net.ssid)
+                                        }
+                                        else -> actions.connectSavedWifi(net.ssid, net.savedNetworkId)
+                                    }
                                 },
-                                trailingContent = if (wifi.secured) {
-                                    { focused ->
-                                        Icon(
-                                            imageVector = QuickSettingsIcons.Lock,
-                                            contentDescription = "Secured",
-                                            modifier = Modifier.size(14.dp),
-                                            tint = if (focused) colors.onPrimary else colors.onSurfaceMuted,
+                                trailingContent = when {
+                                    net.status.isInProgress -> { focused ->
+                                        FranklinSpinner(
+                                            size = 16.dp,
+                                            color = if (focused) colors.onPrimary else colors.onSurfaceVariant,
                                         )
                                     }
-                                } else {
-                                    null
+                                    net.status.isError -> { focused ->
+                                        Text(
+                                            text = "Retry",
+                                            style = FranklinTheme.typography.caption,
+                                            color = if (focused) colors.onPrimary else colors.error,
+                                        )
+                                    }
+                                    else -> null
                                 },
-                                modifier = Modifier.fadeInOnArrival(arrived = wifi.ssid !in listedAtOpen),
+                                modifier = Modifier.fadeInOnArrival(arrived = net.ssid !in listedAtOpen),
                             )
                         }
                     }
@@ -1083,7 +1093,78 @@ private fun NetworkPage(
             }
         }
 
-        item(key = "settings") {
+        if (wifiOn) {
+            item(key = "others", contentType = "section") {
+                FranklinSkeletonHost {
+                    FranklinSection(
+                        title = "Other networks",
+                        trailingContent = { ScanStatusTag(scanning = wifi.isScanning, count = others.size) },
+                    ) {
+                        if (others.isEmpty() && wifi.isScanning) {
+                            val placeholders = 3
+                            repeat(placeholders) { index ->
+                                PlaceholderRow(position = FranklinShapes.groupPosition(index, placeholders))
+                            }
+                        }
+                        if (others.isEmpty() && !wifi.isScanning) {
+                            FranklinSettingRow(
+                                title = "Scan again",
+                                subtitle = "No other networks found",
+                                leadingIcon = QuickSettingsIcons.Refresh,
+                                showChevron = false,
+                                position = FranklinShapes.GroupPosition.Single,
+                                onClick = actions::scanWifi,
+                            )
+                        }
+                        others.forEachIndexed { index, net ->
+                            key(net.ssid) {
+                                val sub = when {
+                                    net.status.isInProgress -> net.status.label ?: "Connecting…"
+                                    net.status.isError -> net.status.label ?: "Couldn't connect"
+                                    net.status == WifiRowStatus.Unsupported -> net.status.label ?: "Enterprise (not supported)"
+                                    else -> listOf(net.securityLabel, net.signalLabel, net.band).joinToString(" · ")
+                                }
+                                FranklinSettingRow(
+                                    title = net.ssid,
+                                    subtitle = sub,
+                                    leadingIcon = QuickSettingsIcons.Wifi,
+                                    showChevron = false,
+                                    enabled = net.status != WifiRowStatus.Unsupported,
+                                    position = FranklinShapes.groupPosition(index, others.size),
+                                    onClick = {
+                                        when {
+                                            net.status.isInProgress -> actions.cancelWifiConnect()
+                                            net.secured -> actions.joinSecuredWifi(net.ssid)
+                                            else -> actions.connectOpenWifi(net.ssid)
+                                        }
+                                    },
+                                    trailingContent = when {
+                                        net.status.isInProgress -> { focused ->
+                                            FranklinSpinner(
+                                                size = 16.dp,
+                                                color = if (focused) colors.onPrimary else colors.onSurfaceVariant,
+                                            )
+                                        }
+                                        net.secured -> { focused ->
+                                            Icon(
+                                                imageVector = QuickSettingsIcons.Lock,
+                                                contentDescription = "Secured",
+                                                modifier = Modifier.size(14.dp),
+                                                tint = if (focused) colors.onPrimary else colors.onSurfaceMuted,
+                                            )
+                                        }
+                                        else -> null
+                                    },
+                                    modifier = Modifier.fadeInOnArrival(arrived = net.ssid !in listedAtOpen),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "settings", contentType = "row") {
             FranklinSettingRow(
                 title = "Network & internet settings",
                 leadingIcon = QuickSettingsIcons.Settings,
@@ -1102,10 +1183,10 @@ private fun RemotesPage(
     onBack: () -> Unit,
 ) {
     val paired = bluetooth.pairedDevices
-    val connectedCount = paired.count { it.isConnected }
+    val connectedCount = remember(paired) { paired.count { it.isConnected } }
     val firstFocus = remember { FocusRequester() }
     val listFirst = bluetooth.isBluetoothEnabled && paired.isNotEmpty()
-    val initialFocusAddress = remember { paired.firstOrNull()?.address }
+    val initialFocusAddress = remember(paired.isEmpty()) { paired.firstOrNull()?.address }
 
     SubPage(
         title = "Remotes & Bluetooth",
@@ -1119,7 +1200,7 @@ private fun RemotesPage(
         firstFocus = firstFocus,
     ) {
         if (bluetooth.isBluetoothAvailable && !bluetooth.isBluetoothEnabled) {
-            item(key = "enable") {
+            item(key = "enable", contentType = "row") {
                 FranklinSettingRow(
                     title = "Turn on Bluetooth",
                     subtitle = "Needed for remotes and accessories",
@@ -1133,7 +1214,7 @@ private fun RemotesPage(
         }
 
         if (listFirst) {
-            item(key = "paired") {
+            item(key = "paired", contentType = "section") {
                 FranklinSection(title = "Paired devices", trailing = "${paired.size}") {
                     paired.forEachIndexed { index, device ->
                         // Keyed by address: when a switch reorders the list, focus moves with
@@ -1153,7 +1234,7 @@ private fun RemotesPage(
             }
         }
 
-        item(key = "actions") {
+        item(key = "actions", contentType = "section") {
             FranklinSection(title = "") {
                 FranklinSettingRow(
                     title = "Pair remote or accessory",
@@ -1193,6 +1274,9 @@ private fun QuickPairedRow(
     val colors = FranklinTheme.colors
     val kind = accessoryKindLabel(device.category)
     val status = when {
+        device.connectError != null -> device.connectError!!
+        device.droppedMessage != null -> device.droppedMessage!!
+        device.isDisconnecting -> "Disconnecting…"
         device.isActiveAudio -> "Playing TV audio"
         device.isConnected && device.isAudioDevice -> "Connected · OK to play here"
         device.isConnected -> "Connected"
@@ -1201,7 +1285,7 @@ private fun QuickPairedRow(
     }
     FranklinSettingRow(
         title = device.name,
-        subtitle = "$kind · $status",
+        subtitle = if (device.connectError != null || device.droppedMessage != null) status else "$kind · $status",
         leadingIcon = quickAccessoryIcon(device.category),
         value = device.batteryPercent?.takeIf { device.isConnected }?.let { "$it%" },
         valueMonospace = true,
@@ -1211,14 +1295,21 @@ private fun QuickPairedRow(
             when {
                 device.isConnected && device.isAudioDevice && !device.isActiveAudio ->
                     actions.useBluetoothForAudio(device.address)
-                !device.isConnected && !device.isConnecting ->
+                !device.isConnected && !device.isConnecting && !device.isDisconnecting ->
                     actions.connectBluetoothDevice(device.address)
             }
         },
         modifier = modifier,
         trailingContent = when {
-            device.isConnecting -> { focused ->
+            device.isConnecting || device.isDisconnecting -> { focused ->
                 FranklinSpinner(size = 16.dp, color = if (focused) colors.onPrimary else colors.onSurfaceVariant)
+            }
+            device.connectError != null -> { focused ->
+                Text(
+                    text = "Try again",
+                    style = FranklinTheme.typography.caption,
+                    color = if (focused) colors.onPrimary else colors.error,
+                )
             }
             device.isActiveAudio -> { focused -> OutputCheck(focused) }
             else -> null
@@ -1237,14 +1328,16 @@ private fun AudioOutputPage(
     val options = display.audioOutputOptions
     // Paired audio accessories that are switched off or out of range: listed after the live
     // outputs so OK can try to connect them (stock Output switcher does the same).
-    val liveBtAddresses = options.filter { it.isBluetooth }.map { it.address.uppercase(Locale.US) }.toSet()
-    val offlineBt = bluetooth.pairedDevices.filter {
-        it.isAudioDevice && !it.isConnected && it.address.uppercase(Locale.US) !in liveBtAddresses
+    val offlineBt = remember(options, bluetooth.pairedDevices) {
+        val liveBtAddresses = options.filter { it.isBluetooth }.mapTo(HashSet()) { it.address.uppercase(Locale.US) }
+        bluetooth.pairedDevices.filter {
+            it.isAudioDevice && !it.isConnected && it.address.uppercase(Locale.US) !in liveBtAddresses
+        }
     }
     val firstFocus = remember { FocusRequester() }
     // Focus opens on the output playing now and is keyed to it, not to its position: when the
     // list reorders after a switch, focus moves with the device instead of staying on the slot.
-    val initialFocusId = remember {
+    val initialFocusId = remember(options.isEmpty()) {
         (options.firstOrNull { it.isActive } ?: options.firstOrNull { it.isPreferred } ?: options.firstOrNull())?.id
     }
     val rowCount = options.size + offlineBt.size
@@ -1255,21 +1348,15 @@ private fun AudioOutputPage(
         onBack = onBack,
         firstFocus = firstFocus,
     ) {
-        item(key = "outputs") {
+        item(key = "outputs", contentType = "section") {
             FranklinSection(
                 title = "Output device",
                 trailing = if (display.audioOutputAuto) "Auto" else "Manual",
             ) {
                 if (rowCount == 0) {
-                    FranklinSettingRow(
-                        title = "TV speakers",
-                        subtitle = "HDMI",
-                        leadingIcon = audioOutputIcon(AudioOutputKind.Hdmi),
-                        showChevron = false,
-                        position = FranklinShapes.GroupPosition.Single,
-                        onClick = {},
-                        modifier = Modifier.focusRequester(firstFocus),
-                        trailingContent = { focused -> OutputCheck(focused) },
+                    SettingsNoteRow(
+                        text = "TV speakers (HDMI) active.",
+                        icon = QuickSettingsIcons.Display,
                     )
                 }
                 options.forEachIndexed { index, opt ->
@@ -1279,10 +1366,15 @@ private fun AudioOutputPage(
                         val bt = if (opt.isBluetooth) {
                             bluetooth.pairedDevices.firstOrNull { it.address.equals(opt.address, ignoreCase = true) }
                         } else null
+                        val optionSubtitle = if (bt != null && !bt.audioCodecLabel.isNullOrBlank()) {
+                            "Bluetooth ${accessoryKindLabel(bt.category).lowercase()} · ${bt.audioCodecLabel!!.substringBefore(" ·")}"
+                        } else {
+                            opt.subtitle
+                        }
                         FranklinSettingRow(
-                            title = opt.label,
-                            subtitle = opt.subtitle,
-                            leadingIcon = bt?.let { accessoryIcon(it.category) } ?: audioOutputIcon(opt.kind),
+                            title = bt?.name ?: opt.label,
+                            subtitle = optionSubtitle,
+                            leadingIcon = bt?.let { quickAccessoryIcon(it.category) } ?: quickAudioOutputIcon(opt.kind),
                             showChevron = false,
                             position = FranklinShapes.groupPosition(index, rowCount),
                             onClick = { if (!opt.isActive) actions.selectAudioOutput(opt) },
@@ -1297,28 +1389,40 @@ private fun AudioOutputPage(
                     key("bt:${dev.address}") {
                         FranklinSettingRow(
                             title = dev.name,
-                            subtitle = if (dev.isConnecting) "Connecting…" else "Not connected",
-                            leadingIcon = accessoryIcon(dev.category),
+                            subtitle = when {
+                                dev.isConnecting -> "Connecting…"
+                                dev.connectError != null -> dev.connectError!!
+                                else -> "Not connected"
+                            },
+                            leadingIcon = quickAccessoryIcon(dev.category),
                             showChevron = false,
                             position = FranklinShapes.groupPosition(options.size + i, rowCount),
                             onClick = { if (!dev.isConnecting) actions.connectBluetoothDevice(dev.address) },
                             modifier = if (rowCount > 0 && options.isEmpty() && i == 0) {
                                 Modifier.focusRequester(firstFocus)
                             } else Modifier,
-                            trailingContent = if (dev.isConnecting) {
-                                { focused ->
+                            trailingContent = when {
+                                dev.isConnecting -> { focused ->
                                     FranklinSpinner(
                                         size = 16.dp,
                                         color = if (focused) colors.onPrimary else colors.onSurfaceVariant,
                                     )
                                 }
-                            } else null,
+                                dev.connectError != null -> { focused ->
+                                    Text(
+                                        text = "Try again",
+                                        style = FranklinTheme.typography.caption,
+                                        color = if (focused) colors.onPrimary else colors.error,
+                                    )
+                                }
+                                else -> null
+                            },
                         )
                     }
                 }
             }
         }
-        item(key = "pair") {
+        item(key = "pair", contentType = "row") {
             FranklinSettingRow(
                 title = "Pair headphones or speaker",
                 leadingIcon = QuickSettingsIcons.Add,
@@ -1328,6 +1432,7 @@ private fun AudioOutputPage(
                     if (!bluetooth.isBluetoothEnabled) actions.turnOnBluetooth()
                     actions.open(QuickSettingsDestination.PairAccessory)
                 },
+                modifier = if (rowCount == 0) Modifier.focusRequester(firstFocus) else Modifier,
             )
         }
     }
@@ -1352,52 +1457,16 @@ private fun DisplaySoundPage(
 ) {
     val colors = FranklinTheme.colors
     val modes = display.supportedModes
-    val audioOptions = display.audioOutputOptions
     val firstFocus = remember { FocusRequester() }
-    val audioFirst = audioOptions.isNotEmpty()
 
     SubPage(
         title = "Display & sound",
-        subtitle = "${display.activeAudioOutputLabel} · ${display.currentModeLabel}",
+        subtitle = "${display.currentModeLabel} · ${SystemTelemetry.surroundLabel(display.surroundMode)}",
         onBack = onBack,
         firstFocus = firstFocus,
     ) {
-        if (audioFirst) {
-            item(key = "audioOutput") {
-                FranklinSection(
-                    title = "Audio output",
-                    trailing = if (display.audioOutputAuto) "Auto" else "Manual",
-                ) {
-                    audioOptions.forEachIndexed { index, opt ->
-                        val isChosen = opt.isPreferred || (opt.kind == AudioOutputKind.Auto && display.audioOutputAuto)
-                        FranklinSettingRow(
-                            title = opt.label,
-                            subtitle = if (opt.isActive) "Playing now · ${opt.subtitle}" else opt.subtitle,
-                            leadingIcon = audioOutputIcon(opt.kind),
-                            value = if (opt.isActive) "Active" else null,
-                            showChevron = false,
-                            position = FranklinShapes.groupPosition(index, audioOptions.size),
-                            onClick = { actions.selectAudioOutput(opt) },
-                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                            trailingContent = if (opt.isActive || isChosen) {
-                                { focused ->
-                                    Icon(
-                                        imageVector = QuickSettingsIcons.Check,
-                                        contentDescription = if (opt.isActive) "Active audio output" else "Selected",
-                                        modifier = Modifier.size(16.dp),
-                                        tint = if (focused) colors.onPrimary else colors.success,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                        )
-                    }
-                }
-            }
-        }
         if (modes.isNotEmpty()) {
-            item(key = "resolution") {
+            item(key = "resolution", contentType = "section") {
                 FranklinSection(title = "Resolution") {
                     modes.forEachIndexed { index, mode ->
                         FranklinSettingRow(
@@ -1406,7 +1475,7 @@ private fun DisplaySoundPage(
                             showChevron = false,
                             position = FranklinShapes.groupPosition(index, modes.size),
                             onClick = { actions.selectDisplayMode(mode.modeId) },
-                            modifier = if (!audioFirst && index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
                             trailingContent = if (mode.modeId == display.currentModeId) {
                                 { focused ->
                                     Icon(
@@ -1424,16 +1493,16 @@ private fun DisplaySoundPage(
                 }
             }
         }
-        item(key = "frameRate") {
+        item(key = "frameRate", contentType = "choice") {
             ChoiceSection(
                 title = "Match frame rate",
                 choices = DisplaySoundChoices.matchFrameRate,
                 selected = display.matchFrameRateMode,
                 onSelect = actions::selectMatchFrameRate,
-                modifier = if (!audioFirst && modes.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
+                modifier = if (modes.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
             )
         }
-        item(key = "surround") {
+        item(key = "surround", contentType = "choice") {
             ChoiceSection(
                 title = "Surround sound",
                 choices = DisplaySoundChoices.surround,
@@ -1441,7 +1510,7 @@ private fun DisplaySoundPage(
                 onSelect = actions::selectSurround,
             )
         }
-        item(key = "hdr") {
+        item(key = "hdr", contentType = "choice") {
             ChoiceSection(
                 title = "HDR format",
                 choices = DisplaySoundChoices.hdrConversion,
@@ -1449,7 +1518,7 @@ private fun DisplaySoundPage(
                 onSelect = actions::selectHdrConversion,
             )
         }
-        item(key = "hdmiSounds") {
+        item(key = "hdmiSounds", contentType = "section") {
             FranklinSection(title = "HDMI & sounds") {
                 FranklinToggleRow(
                     title = "HDMI-CEC",
@@ -1546,7 +1615,7 @@ private fun AccessibilityPage(
         onBack = onBack,
         firstFocus = firstFocus,
     ) {
-        item(key = "aids") {
+        item(key = "aids", contentType = "section") {
             Column(verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap)) {
                 FranklinToggleRow(
                     title = "Captions",
@@ -1567,7 +1636,7 @@ private fun AccessibilityPage(
                 )
             }
         }
-        item(key = "textSize") {
+        item(key = "textSize", contentType = "choice") {
             ChoiceSection(
                 title = "Text size",
                 choices = TextSizeChoices,
@@ -1575,7 +1644,7 @@ private fun AccessibilityPage(
                 onSelect = { index -> actions.selectFontScale(FontScales[index]) },
             )
         }
-        item(key = "settings") {
+        item(key = "settings", contentType = "row") {
             FranklinSettingRow(
                 title = "Accessibility settings",
                 subtitle = "TalkBack, caption style, more",
@@ -1588,56 +1657,28 @@ private fun AccessibilityPage(
     }
 }
 
-/**
- * Keeps list rows in the order they were first seen. Scan results arrive sorted by signal and
- * re-sort as signal changes; this pins each network to its first place and adds new networks
- * after the known ones (in the order they arrive), so the row under the focus never moves.
- */
-private class FirstSeenOrder {
-    private val rank = HashMap<String, Int>()
-
-    fun arrange(items: List<WifiScanItem>): List<WifiScanItem> {
-        items.forEach { item -> rank.getOrPut(item.ssid) { rank.size } }
-        return items.sortedBy { rank.getValue(it.ssid) }
-    }
-}
-
-/** A row that arrives while the page is open fades in once; rows present at open do not. */
+/** A row that arrives while the page is open fades in once; rows present at open cost zero allocations. */
 @Composable
 private fun Modifier.fadeInOnArrival(arrived: Boolean): Modifier {
-    val alpha = remember { Animatable(if (arrived) 0f else 1f) }
+    if (!arrived) return this
+    val alpha = remember { Animatable(0f) }
+    var settled by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         alpha.animateTo(
             targetValue = 1f,
             animationSpec = FranklinMotion.entrance(),
         )
+        settled = true
     }
-    return this.graphicsLayer { this.alpha = alpha.value }
+    // The layer is dropped once the row is fully in, so a row at rest has none.
+    return if (settled) this else this.graphicsLayer { this.alpha = alpha.value }
 }
 
-/**
- * Shared, calm pulse for loading visuals (0.45 to 1 and back, 2 x 900ms, in-out). Held at full
- * when the system says not to animate.
- */
-@Composable
-private fun rememberLoadingPulse(): () -> Float {
-    if (!rememberMotionEnabled()) return { 1f }
-    val pulse = rememberInfiniteTransition(label = "loadingPulse").animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = FranklinMotion.tween(FranklinMotion.Duration.Pulse, FranklinMotion.Ease.Pulse),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "loadingPulseAlpha",
-    )
-    return { pulse.value }
-}
+private val PlaceholderBarShape = RoundedCornerShape(FranklinShapes.NestedMinCorner)
 
 /**
- * Section header status for the network list: a quiet "Scanning" tag with a pulsing dot while
- * a scan runs, the network count otherwise. Always 14dp tall (the header's line height), so the
- * header never changes height when a scan starts or ends.
+ * Section header status for the network list: a quiet "Scanning" tag with a single-clock
+ * pulsing dot while a scan runs, the network count otherwise. Always 14dp tall.
  */
 @Composable
 private fun ScanStatusTag(scanning: Boolean, count: Int) {
@@ -1647,7 +1688,6 @@ private fun ScanStatusTag(scanning: Boolean, count: Int) {
             Text(text = "$count", style = FranklinTheme.typography.monoTag, color = colors.onSurfaceMuted)
             return@Box
         }
-        val pulse = rememberLoadingPulse()
         Row(
             modifier = Modifier
                 .fillMaxHeight()
@@ -1657,12 +1697,11 @@ private fun ScanStatusTag(scanning: Boolean, count: Int) {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .graphicsLayer { alpha = pulse() }
-                    .clip(CircleShape)
-                    .background(colors.onSurfaceVariant),
+            FranklinSkeletonBox(
+                modifier = Modifier.size(5.dp),
+                shape = CircleShape,
+                baseColor = colors.onSurfaceMuted,
+                pulseColor = colors.onSurface,
             )
             Text(text = "SCANNING", style = FranklinTheme.typography.monoTag, color = colors.onSurfaceVariant)
         }
@@ -1670,14 +1709,12 @@ private fun ScanStatusTag(scanning: Boolean, count: Int) {
 }
 
 /**
- * Stand-in for a network row while the first scan runs: same shape, colour and height as a
- * two-line [FranklinSettingRow], with icon and text bars that pulse together. Not focusable.
+ * Stand-in for a network row while the first scan runs: shares the enclosing
+ * [FranklinSkeletonHost] clock so zero extra [rememberInfiniteTransition] clocks are spawned.
  */
 @Composable
 private fun PlaceholderRow(position: FranklinShapes.GroupPosition) {
     val colors = FranklinTheme.colors
-    val pulse = rememberLoadingPulse()
-    val bar = RoundedCornerShape(FranklinShapes.NestedMinCorner)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1688,11 +1725,25 @@ private fun PlaceholderRow(position: FranklinShapes.GroupPosition) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val barModifier = Modifier.graphicsLayer { alpha = pulse() }
-        Box(modifier = barModifier.size(18.dp).clip(bar).background(colors.surfaceContainerHigh))
+        FranklinSkeletonBox(
+            modifier = Modifier.size(18.dp),
+            shape = PlaceholderBarShape,
+            baseColor = colors.surfaceContainerHigh,
+            pulseColor = colors.onSurfaceMuted,
+        )
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Box(modifier = barModifier.width(132.dp).height(10.dp).clip(bar).background(colors.surfaceContainerHigh))
-            Box(modifier = barModifier.width(84.dp).height(8.dp).clip(bar).background(colors.surfaceContainerHigh))
+            FranklinSkeletonBox(
+                modifier = Modifier.width(132.dp).height(10.dp),
+                shape = PlaceholderBarShape,
+                baseColor = colors.surfaceContainerHigh,
+                pulseColor = colors.onSurfaceMuted,
+            )
+            FranklinSkeletonBox(
+                modifier = Modifier.width(84.dp).height(8.dp),
+                shape = PlaceholderBarShape,
+                baseColor = colors.surfaceContainerHigh,
+                pulseColor = colors.onSurfaceMuted,
+            )
         }
     }
 }

@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -48,19 +49,27 @@ class FallbackHome : Activity() {
 
     private fun maybeHandOver() {
         if (isFinishing) return
+        handler.removeCallbacks(::maybeHandOver)
         if (getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val real = packageManager.resolveActivity(home, 0)?.activityInfo
+        val real = packageManager.resolveActivity(
+            home,
+            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+        )?.activityInfo
         if (real == null || real.packageName == packageName) {
             // The real Home (in credential-encrypted storage) isn't resolvable yet: look again shortly.
             handler.postDelayed(::maybeHandOver, 250)
             return
         }
-        runCatching {
+        val launched = runCatching {
             startActivity(home.setClassName(real.packageName, real.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            handler.postDelayed(::maybeHandOver, 250)
+            return
         }
         finish()
-        @Suppress("DEPRECATION")
-        overridePendingTransition(0, 0)
+        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
     }
 }

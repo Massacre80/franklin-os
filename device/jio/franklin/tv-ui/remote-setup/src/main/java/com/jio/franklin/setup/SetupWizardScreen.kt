@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,11 +29,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicSecureTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.NetworkWifi1Bar
@@ -41,52 +37,52 @@ import androidx.compose.material.icons.rounded.NetworkWifi3Bar
 import androidx.compose.material.icons.rounded.SignalWifi0Bar
 import androidx.compose.material.icons.rounded.SignalWifi4Bar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.jio.franklin.ui.bluetooth.BluetoothAccessory
 import com.jio.franklin.ui.bluetooth.BluetoothUiState
+import com.jio.franklin.ui.wifi.FranklinWifiUiState
+import com.jio.franklin.ui.wifi.WifiNetworkEntry
+import com.jio.franklin.ui.wifi.WifiRowStatus
+import com.jio.franklin.ui.wifi.WifiSecurity
 import com.jio.franklin.ui.components.FranklinButtonGroup
 import com.jio.franklin.ui.components.FranklinConnectedButton
 import com.jio.franklin.ui.components.FranklinDialogOverlay
+import com.jio.franklin.ui.components.FranklinInitialFocusEffect
 import com.jio.franklin.ui.components.FranklinPillButton
 import com.jio.franklin.ui.components.FranklinSection
 import com.jio.franklin.ui.components.FranklinSettingRow
 import com.jio.franklin.ui.components.FranklinStatusPill
+import com.jio.franklin.ui.components.FranklinTextInputDialog
 import com.jio.franklin.ui.components.FranklinToggleRow
 import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.motion.FranklinMotion
@@ -98,7 +94,9 @@ import com.jio.franklin.ui.theme.FranklinTheme
 import com.jio.franklin.ui.time.FranklinTimeZonePicker
 import com.jio.franklin.ui.time.TimeZones
 import com.jio.franklin.ui.time.rememberTimeZonePickerState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Order follows Google TV setup: remote, welcome/language, network, account, privacy, done. */
 enum class SetupStep { RemotePairing, Language, Wifi, GoogleSignIn, Privacy, Ready }
@@ -140,16 +138,10 @@ private data class SetupPage(
 /** How far a page travels as it steps in (the outgoing one drifts half of it). */
 private val PageStepDistance = 48.dp
 
-/** Waits a frame (so a page that just entered is laid out), then focuses [requester]. */
-private suspend fun focusAfterLayout(requester: FocusRequester) {
-    withFrameNanos { }
-    runCatching { requester.requestFocus() }
-}
-
 @Composable
 fun SetupWizardScreen(
     wizardState: SetupWizardUiState,
-    wifiState: WifiUiState,
+    wifiState: FranklinWifiUiState,
     btState: BluetoothUiState,
     onPairRemote: (BluetoothAccessory) -> Unit,
     onCancelRemotePair: () -> Unit,
@@ -160,7 +152,7 @@ fun SetupWizardScreen(
     onSelectLanguage: (LanguageChoice) -> Unit,
     onCloseRegions: () -> Unit,
     onScanWifi: () -> Unit,
-    onConnectWifi: (WifiOption, password: String?) -> Unit,
+    onConnectWifi: (WifiNetworkEntry, password: String?) -> Unit,
     onClearWifiFailure: (ssid: String) -> Unit,
     onLaunchGoogleSignIn: () -> Unit,
     onToggleLocation: (Boolean) -> Unit,
@@ -249,7 +241,7 @@ fun SetupWizardScreen(
 
                     SetupStep.GoogleSignIn -> GoogleStep(
                         state = wizardState,
-                        online = wifiState.internetValidated,
+                        online = wifiState.hasInternet,
                         onSignIn = onLaunchGoogleSignIn,
                         onContinue = { onGoToStep(next(SetupStep.GoogleSignIn)) },
                     )
@@ -358,26 +350,32 @@ private fun LanguageStep(
 
         // Rows: region list (India first as "Recommended"), or "Recommended" (English (India)) +
         // "Suggested" + "All languages" (Settings / Google TV setup sections).
-        val sections: List<Pair<String, List<LanguageChoice>>> = if (regionParent != null) {
-            val india = page.regions.filter { it.locale.country == recommendedCountry }
-            listOf(
-                "Recommended" to india,
-                regionParent.label to page.regions.filterNot { it.locale.country == recommendedCountry },
-            )
-        } else {
-            val recommended = state.recommendedLanguage?.takeIf { it.tag != current?.tag }
-            // LocaleStore suggests script variants of the same locale (ur-IN / ur-Arab-IN, ...)
-            // that read identically; one row each.
-            val suggested = buildList {
-                current?.let { add(it) }
-                state.languages.filter { it.suggested && it.tag != current?.tag && it.tag != recommended?.tag }.forEach { add(it) }
-            }.distinctBy { it.label to it.subtitle }
-            listOf(
-                "Recommended" to listOfNotNull(recommended),
-                "Suggested" to suggested,
-                "All languages" to state.languages.filterNot { it.suggested },
-            )
-        }.filter { it.second.isNotEmpty() }
+        val sections: List<Pair<String, List<LanguageChoice>>> = remember(regionParent, page.regions, state.languages, state.recommendedLanguage, current) {
+            if (regionParent != null) {
+                val india = page.regions.filter { it.locale.country == recommendedCountry }
+                listOf(
+                    "Recommended" to india,
+                    regionParent.label to page.regions.filterNot { it.locale.country == recommendedCountry },
+                )
+            } else {
+                val recommended = state.recommendedLanguage?.takeIf { it.tag != current?.tag }
+                // LocaleStore suggests script variants of the same locale (ur-IN / ur-Arab-IN, ...)
+                // that read identically; one row each.
+                val suggested = buildList {
+                    current?.let { add(it) }
+                    state.languages.filter { it.suggested && it.tag != current?.tag && it.tag != recommended?.tag }.forEach { add(it) }
+                }.distinctBy { it.label to it.subtitle }
+                val shownTags = buildSet {
+                    recommended?.let { add(it.tag) }
+                    suggested.forEach { add(it.tag) }
+                }
+                listOf(
+                    "Recommended" to listOfNotNull(recommended),
+                    "Suggested" to suggested,
+                    "All languages" to state.languages.filterNot { it.suggested || it.tag in shownTags },
+                )
+            }.filter { it.second.isNotEmpty() }
+        }
 
         fun isCurrent(choice: LanguageChoice): Boolean {
             val c = current?.locale ?: return false
@@ -388,37 +386,53 @@ private fun LanguageStep(
             }
         }
 
-        // Focus: until a language is chosen in this run, the recommended (India) row; after that,
-        // the current language / region. Otherwise the first row.
-        val all = sections.flatMap { it.second }
-        val recommendedRow = sections.firstOrNull { it.first == "Recommended" }?.second?.firstOrNull()
-        val focusKey = (if (!state.languagePicked) recommendedRow?.tag else null)
-            ?: all.firstOrNull { isCurrent(it) }?.tag
-            ?: all.firstOrNull()?.tag
-        LaunchedEffect(regionParent?.tag, state.languages.isEmpty()) {
+        // Unique focus item key ("$sectionTitle/${lang.tag}") so FocusRequester attaches to exactly one row.
+        val focusItemKey = remember(sections, state.languagePicked, current) {
+            val recSection = sections.firstOrNull { it.first == "Recommended" }
+            val recKey = if (!state.languagePicked && recSection != null) {
+                recSection.second.firstOrNull()?.let { "${recSection.first}/${it.tag}" }
+            } else null
+            recKey
+                ?: sections.firstNotNullOfOrNull { (sec, rows) ->
+                    rows.firstOrNull { isCurrent(it) }?.let { "$sec/${it.tag}" }
+                }
+                ?: sections.firstOrNull()?.let { (sec, rows) -> rows.firstOrNull()?.let { "$sec/${it.tag}" } }
+        }
+        LaunchedEffect(regionParent?.tag, focusItemKey) {
+            if (focusItemKey == null) return@LaunchedEffect
             var index = 0
             run {
-                sections.forEach { (_, rows) ->
+                sections.forEach { (sec, rows) ->
                     index++ // header
-                    rows.forEach { if (it.tag == focusKey) return@run; index++ }
+                    rows.forEach { if ("$sec/${it.tag}" == focusItemKey) return@run; index++ }
                 }
             }
             runCatching { listState.scrollToItem((index - 1).coerceAtLeast(0)) }
-            focusAfterLayout(focus)
         }
+        FranklinInitialFocusEffect(
+            requester = focus,
+            key = regionParent?.tag to focusItemKey,
+            enabled = focusItemKey != null || (state.languages.isEmpty() && regionParent == null),
+        )
 
+        val surfaceColor = FranklinTheme.colors.surface
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f, fill = false)
-                .setupListEdges()
+                .setupListEdges(surfaceColor)
                 .focusRestorer(),
             contentPadding = SetupListPadding,
             verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
         ) {
             sections.forEach { (title, rows) ->
                 listHeader(title)
-                itemsIndexed(rows, key = { _, it -> "$title/${it.tag}" }) { idx, lang ->
+                itemsIndexed(
+                    items = rows,
+                    key = { _, it -> "$title/${it.tag}" },
+                    contentType = { _, _ -> "language_row" },
+                ) { idx, lang ->
+                    val rowKey = "$title/${lang.tag}"
                     val selected = isCurrent(lang)
                     FranklinSettingRow(
                         title = lang.label,
@@ -426,7 +440,7 @@ private fun LanguageStep(
                         position = FranklinShapes.groupPosition(idx, rows.size),
                         showChevron = regionParent == null && lang.locale.country.isEmpty(),
                         onClick = { onSelect(lang) },
-                        modifier = if (lang.tag == focusKey) Modifier.focusRequester(focus) else Modifier,
+                        modifier = if (rowKey == focusItemKey) Modifier.focusRequester(focus) else Modifier,
                         trailingContent = if (selected) {
                             { focused ->
                                 Icon(
@@ -440,8 +454,8 @@ private fun LanguageStep(
                     )
                 }
             }
-            if (state.languages.isEmpty() && regionParent == null && all.isEmpty()) {
-                item(key = "loading") {
+            if (state.languages.isEmpty() && regionParent == null && sections.isEmpty()) {
+                item(key = "loading", contentType = "language_loading") {
                     FranklinSettingRow(
                         title = "Loading languages…",
                         position = FranklinShapes.GroupPosition.Single,
@@ -468,25 +482,39 @@ private val SetupScreenMarginVertical = 48.dp
 /** A list's padding: it starts and ends at the screen margin, but scrolls on to the screen edge. */
 private val SetupListPadding = PaddingValues(top = SetupScreenMarginVertical, bottom = SetupScreenMarginVertical)
 
-/** Fades a list out at the top and bottom screen edges, so rows scroll away instead of being cut. */
-private fun Modifier.setupListEdges(): Modifier = this
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
+/**
+ * Fades a list into [surfaceColor] at top/bottom screen edges using cached gradient scrims
+ * (zero CompositingStrategy.Offscreen FBO allocation on Mali-G31).
+ */
+private fun Modifier.setupListEdges(surfaceColor: Color): Modifier = this.drawWithCache {
+    val topH = 32.dp.toPx().coerceAtMost(size.height * 0.3f)
+    val bottomH = 56.dp.toPx().coerceAtMost(size.height * 0.3f)
+    val transparent = surfaceColor.copy(alpha = 0f)
+    val topBrush = Brush.verticalGradient(
+        colors = listOf(surfaceColor, transparent),
+        startY = 0f,
+        endY = topH.coerceAtLeast(1f),
+    )
+    val bottomBrush = Brush.verticalGradient(
+        colors = listOf(transparent, surfaceColor),
+        startY = (size.height - bottomH).coerceAtLeast(0f),
+        endY = size.height.coerceAtLeast(1f),
+    )
+    onDrawWithContent {
         drawContent()
-        val h = size.height
-        if (h <= 0f) return@drawWithContent
-        val top = (32.dp.toPx() / h).coerceAtMost(0.3f)
-        val bottom = (56.dp.toPx() / h).coerceAtMost(0.3f)
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to Color.Transparent, top to Color.Black, 1f - bottom to Color.Black, 1f to Color.Transparent,
-            ),
-            blendMode = BlendMode.DstIn,
-        )
+        if (size.height > 0f) {
+            drawRect(brush = topBrush, topLeft = Offset.Zero, size = Size(size.width, topH))
+            drawRect(
+                brush = bottomBrush,
+                topLeft = Offset(0f, size.height - bottomH),
+                size = Size(size.width, bottomH),
+            )
+        }
     }
+}
 
 private fun LazyListScope.listHeader(title: String, trailing: String? = null) {
-    item(key = "header/$title") {
+    item(key = "header/$title", contentType = "setup_header") {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -511,49 +539,66 @@ private fun LazyListScope.listHeader(title: String, trailing: String? = null) {
 
 @Composable
 private fun WifiStep(
-    wifi: WifiUiState,
+    wifi: FranklinWifiUiState,
     onVisible: (Boolean) -> Unit,
     onScan: () -> Unit,
-    onConnect: (WifiOption, String?) -> Unit,
+    onConnect: (WifiNetworkEntry, String?) -> Unit,
     onClearFailure: (String) -> Unit,
     onContinue: () -> Unit,
 ) {
     val colors = FranklinTheme.colors
-    var promptNet by remember { mutableStateOf<WifiOption?>(null) }
+    var promptNet by remember { mutableStateOf<WifiNetworkEntry?>(null) }
     var confirmSkip by remember { mutableStateOf(false) }
     val firstRowFocus = remember { FocusRequester() }
     val continueFocus = remember { FocusRequester() }
     var initialFocusDone by remember { mutableStateOf(false) }
-
-    DisposableEffect(Unit) {
-        onVisible(true)
-        onDispose { onVisible(false) }
-    }
+    val latestOnContinue by rememberUpdatedState(onContinue)
 
     // A connection started here that reaches validated internet shows "Connected", then moves on
-    // (TvSettings SuccessState / Google TV setup).
+    // (TvSettings SuccessState / Google TV setup). Guarded against open password/skip dialogs.
     val eventAtEntry = remember { wifi.connectedEvent }
-    LaunchedEffect(wifi.connectedEvent) {
-        if (wifi.connectedEvent > eventAtEntry) {
+    LaunchedEffect(wifi.connectedEvent, promptNet != null, confirmSkip) {
+        if (wifi.connectedEvent > eventAtEntry && promptNet == null && !confirmSkip) {
             delay(1500)
-            onContinue()
+            latestOnContinue()
         }
     }
 
-    val online = wifi.internetValidated || wifi.ethernetConnected
-    val hasRows = wifi.networks.isNotEmpty() || wifi.ethernetConnected
+    val allNetworks = remember(wifi.connectedWifi, wifi.availableNetworks) {
+        buildList {
+            wifi.connectedWifi?.let { c ->
+                add(
+                    WifiNetworkEntry(
+                        ssid = c.ssid,
+                        band = c.band,
+                        rssi = c.rssi,
+                        signalLevel = c.signalLevel,
+                        signalLabel = c.signalLabel,
+                        security = WifiSecurity.Open,
+                        securityLabel = c.securityLabel,
+                        secured = c.securityLabel != "Open",
+                        isSaved = c.networkId >= 0,
+                        savedNetworkId = c.networkId,
+                        isConnected = true,
+                        status = c.status,
+                    )
+                )
+            }
+            addAll(wifi.availableNetworks)
+        }
+    }
+    val ethernetConnected = wifi.ethernet.linkUp
+    val online = wifi.hasInternet || ethernetConnected
+    val hasRows = allNetworks.isNotEmpty() || ethernetConnected
     // Focus on arrival: the first network, or (while the scan has found nothing yet) the
     // Continue / Skip button, so OK always does something. When networks appear later, focus moves
     // to the first one once.
-    LaunchedEffect(hasRows) {
-        if (initialFocusDone) return@LaunchedEffect
-        if (hasRows) {
-            initialFocusDone = true
-            focusAfterLayout(firstRowFocus)
-        } else {
-            focusAfterLayout(continueFocus)
-        }
-    }
+    FranklinInitialFocusEffect(
+        requester = if (hasRows) firstRowFocus else continueFocus,
+        key = hasRows,
+        enabled = !initialFocusDone,
+        onFocused = { if (hasRows) initialFocusDone = true },
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         SetupTwoPaneShell(
@@ -564,16 +609,17 @@ private fun WifiStep(
             LazyColumn(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .setupListEdges()
+                    .setupListEdges(colors.surface)
+                    .focusGroup()
                     .focusRestorer(),
                 // Buttons follow this list: they keep the screen's bottom margin below them.
                 contentPadding = PaddingValues(top = SetupScreenMarginVertical, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
             ) {
                 listHeader("Available networks")
-                val count = wifi.networks.size + if (wifi.ethernetConnected) 1 else 0
+                val count = allNetworks.size + if (ethernetConnected) 1 else 0
                 if (count == 0) {
-                    item(key = "searching") {
+                    item(key = "searching", contentType = "wifi_searching") {
                         FranklinSettingRow(
                             title = "Searching for networks…",
                             leadingIcon = FranklinIcons.Refresh,
@@ -583,11 +629,11 @@ private fun WifiStep(
                         )
                     }
                 }
-                if (wifi.ethernetConnected) {
-                    item(key = "ethernet") {
+                if (ethernetConnected) {
+                    item(key = "ethernet", contentType = "wifi_ethernet") {
                         FranklinSettingRow(
                             title = "Ethernet",
-                            subtitle = if (wifi.internetValidated) "Connected" else "Connected, no internet",
+                            subtitle = if (wifi.ethernet.hasInternet || wifi.hasInternet) "Connected" else "Connected, no internet",
                             leadingIcon = FranklinIcons.Ethernet,
                             position = FranklinShapes.groupPosition(0, count),
                             showChevron = false,
@@ -597,8 +643,12 @@ private fun WifiStep(
                         )
                     }
                 }
-                val offset = if (wifi.ethernetConnected) 1 else 0
-                itemsIndexed(wifi.networks, key = { _, n -> n.ssid }) { idx, net ->
+                val offset = if (ethernetConnected) 1 else 0
+                itemsIndexed(
+                    items = allNetworks,
+                    key = { _, n -> n.ssid },
+                    contentType = { _, _ -> "wifi_network" },
+                ) { idx, net ->
                     FranklinSettingRow(
                         title = net.ssid,
                         subtitle = net.status.label,
@@ -706,109 +756,34 @@ private fun signalIcon(level: Int): ImageVector = when (level) {
 
 @Composable
 private fun WifiPasswordDialog(
-    net: WifiOption,
+    net: WifiNetworkEntry,
     onConnect: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    val colors = FranklinTheme.colors
-    val passwordState = rememberTextFieldState()
-    val passwordFocus = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    var inputFocused by remember { mutableStateOf(false) }
-    var showPassword by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(net.ssid) {
-        passwordState.setTextAndPlaceCursorAtEnd("")
-        runCatching { passwordFocus.requestFocus() }
-        keyboardController?.show()
-    }
-
-    // WPA/WPA3 keys are 8–63 characters (or 64 hex digits); same check as TvSettings EnterPasswordState.
-    fun submit() {
-        val pwd = passwordState.text.toString()
-        val valid = when (net.security) {
-            WifiSecurity.Psk, WifiSecurity.Sae -> pwd.length in 8..64
-            else -> pwd.isNotEmpty()
-        }
-        if (!valid) {
-            error = "Password must be at least 8 characters"
-            return
-        }
-        keyboardController?.hide()
-        onConnect(pwd)
-    }
-
-    FranklinDialogOverlay(
-        title = net.ssid,
-        body = if (net.status == WifiRowStatus.WrongPassword || net.status == WifiRowStatus.AuthProblem) {
-            "Check the password and try again."
-        } else {
-            "Enter the Wi-Fi password."
-        },
-        primaryLabel = "Connect",
-        onPrimary = ::submit,
-        secondaryLabel = "Cancel",
-        onSecondary = {
-            keyboardController?.hide()
-            onCancel()
-        },
-        extraContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clip(FranklinShapes.Field)
-                        .background(colors.surfaceContainerLow)
-                        .border(
-                            width = 1.dp,
-                            color = when {
-                                error != null -> colors.error
-                                inputFocused -> colors.primary
-                                else -> colors.outlineStrong
-                            },
-                            shape = FranklinShapes.Field,
-                        )
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (passwordState.text.isEmpty()) {
-                        Text(
-                            text = "Password",
-                            style = FranklinTheme.typography.body,
-                            color = colors.onSurfaceMuted,
-                        )
-                    }
-                    BasicSecureTextField(
-                        state = passwordState,
-                        textObfuscationMode = if (showPassword) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
-                        textStyle = FranklinTheme.typography.rowTitle.copy(color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        onKeyboardAction = { submit() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(passwordFocus)
-                            .onFocusChanged {
-                                inputFocused = it.isFocused
-                                if (it.isFocused) error = null
-                            },
-                    )
+    key(net.ssid) {
+        FranklinTextInputDialog(
+            title = net.ssid,
+            body = if (net.status == WifiRowStatus.WrongPassword || net.status == WifiRowStatus.AuthProblem) {
+                "Check the password and try again."
+            } else {
+                "Enter the Wi-Fi password."
+            },
+            primaryLabel = "Connect",
+            placeholder = "Password",
+            isPassword = true,
+            resetKey = net.ssid,
+            // WPA/WPA3 keys are 8–63 characters (or 64 hex digits); same check as TvSettings EnterPasswordState.
+            validate = { pwd ->
+                val valid = when (net.security) {
+                    WifiSecurity.Psk, WifiSecurity.Sae -> pwd.length in 8..64
+                    else -> pwd.isNotEmpty()
                 }
-                error?.let {
-                    Text(text = it, style = FranklinTheme.typography.caption, color = colors.error)
-                }
-                FranklinToggleRow(
-                    title = "Show password",
-                    leadingIcon = if (showPassword) FranklinIcons.Eye else FranklinIcons.EyeOff,
-                    checked = showPassword,
-                    position = FranklinShapes.GroupPosition.Single,
-                    onToggle = { showPassword = it },
-                )
-            }
-        },
-    )
+                if (valid) null else "Password must be at least 8 characters"
+            },
+            onConfirm = onConnect,
+            onDismiss = onCancel,
+        )
+    }
 }
 
 @Composable
@@ -823,9 +798,10 @@ private fun GoogleStep(
     val skipFocus = remember { FocusRequester() }
     // Focus: Sign in when it can be used, otherwise Continue / Skip.
     val signInUsable = state.signedInAccount == null && online && !state.googleSignInBusy
-    LaunchedEffect(state.signedInAccount != null, signInUsable) {
-        focusAfterLayout(if (state.signedInAccount != null || signInUsable) primaryFocus else skipFocus)
-    }
+    FranklinInitialFocusEffect(
+        requester = if (state.signedInAccount != null || signInUsable) primaryFocus else skipFocus,
+        key = (state.signedInAccount != null) to signInUsable,
+    )
     SetupTwoPaneShell(
         icon = FranklinIcons.Account,
         title = "Sign in with Google",
@@ -912,7 +888,7 @@ private fun PrivacyStep(
     // coming back from the picker shows the zone just chosen.
     val zone = remember { TimeZones.current() }
     val zoneRow = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusAfterLayout(zoneRow) }
+    FranklinInitialFocusEffect(requester = zoneRow)
     SetupTwoPaneShell(
         icon = FranklinIcons.Shield,
         title = "Location & time",
@@ -968,8 +944,10 @@ private fun TimeZoneStep(
     onPicked: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val picker = rememberTimeZonePickerState()
     val currentId = remember { TimeZones.current()?.id }
+    val surfaceColor = FranklinTheme.colors.surface
     // Registered after the wizard's Back: clears the search or leaves a country first.
     BackHandler(enabled = picker.canGoBack) { picker.back() }
     SetupTwoPaneShell(
@@ -981,13 +959,13 @@ private fun TimeZoneStep(
             currentId = currentId,
             suggestedCountry = country,
             onPick = { id ->
-                runCatching { TimeZones.set(context, id) }
+                scope.launch(Dispatchers.IO) { runCatching { TimeZones.set(context.applicationContext, id) } }
                 onPicked()
             },
             state = picker,
             modifier = Modifier
                 .weight(1f, fill = false)
-                .setupListEdges()
+                .setupListEdges(surfaceColor)
                 .focusRestorer(),
             contentPadding = SetupListPadding,
         )
@@ -997,12 +975,13 @@ private fun TimeZoneStep(
 @Composable
 private fun ReadyStep(
     state: SetupWizardUiState,
-    wifi: WifiUiState,
+    wifi: FranklinWifiUiState,
     remotePaired: Boolean,
     onFinish: () -> Unit,
 ) {
+    val colors = FranklinTheme.colors
     val startFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusAfterLayout(startFocus) }
+    FranklinInitialFocusEffect(requester = startFocus)
     SetupTwoPaneShell(
         icon = FranklinIcons.CheckCircle,
         title = "You're all set",
@@ -1011,19 +990,36 @@ private fun ReadyStep(
         val rows = listOfNotNull(
             "Language" to (state.currentLanguage?.label ?: "—"),
             "Remote" to if (remotePaired) "Paired" else "Not paired",
-            "Network" to (wifi.connectedSsid ?: if (wifi.ethernetConnected) "Ethernet" else "Not connected"),
+            "Network" to (wifi.connectedWifi?.ssid ?: if (wifi.ethernet.linkUp) "Ethernet" else "Not connected"),
             "Time zone" to (TimeZones.current()?.let { "${it.title} (${TimeZones.gmtOffset(it.offsetMs)})" } ?: "—"),
             ("Google account" to (state.signedInAccount ?: "Not signed in")).takeIf { state.gappsAvailable },
         )
         FranklinSection(title = "Summary") {
             rows.forEachIndexed { idx, (title, value) ->
-                FranklinSettingRow(
-                    title = title,
-                    position = FranklinShapes.groupPosition(idx, rows.size),
-                    onClick = {},
-                    value = value,
-                    showChevron = false,
-                )
+                val shape = remember(idx, rows.size) {
+                    FranklinShapes.groupedRow(FranklinShapes.groupPosition(idx, rows.size), focused = false)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(shape)
+                        .background(colors.surfaceContainerLow)
+                        .padding(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = title,
+                        style = FranklinTheme.typography.rowTitle,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = value,
+                        style = FranklinTheme.typography.body,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             }
         }
 

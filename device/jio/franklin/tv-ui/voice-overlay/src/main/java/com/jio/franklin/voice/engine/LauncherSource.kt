@@ -29,6 +29,11 @@ data class LauncherItem(
     val progress: Int?,
     val airMs: Long?,
     val source: String?,
+    val rating: String? = null,
+    val genres: String? = null,
+    val overview: String? = null,
+    val nowStartMs: Long? = null,
+    val mediaType: String? = null,
 )
 
 data class LauncherStatus(
@@ -66,8 +71,26 @@ class LauncherSource(private val context: Context) {
         )
     }
 
-    fun live(q: String? = null, group: String? = null, nowOnly: Boolean = false, limit: Int = 20) =
-        items("live", mapOf("q" to q, "group" to group, "nowOnly" to if (nowOnly) "1" else null, "limit" to "$limit"))
+    fun live(
+        q: String? = null,
+        group: String? = null,
+        nowOnly: Boolean = false,
+        fromMs: Long? = null,
+        toMs: Long? = null,
+        limit: Int = 20,
+        signal: CancellationSignal? = null,
+    ) = items(
+        "live",
+        mapOf(
+            "q" to q,
+            "group" to group,
+            "nowOnly" to if (nowOnly) "1" else null,
+            "from" to fromMs?.toString(),
+            "to" to toMs?.toString(),
+            "limit" to "$limit",
+        ),
+        signal,
+    )
 
     fun continueWatching(q: String? = null, limit: Int = 12) = items("continue", mapOf("q" to q, "limit" to "$limit"))
 
@@ -110,6 +133,11 @@ class LauncherSource(private val context: Context) {
                     progress = c.int("franklin_progress"),
                     airMs = c.long("franklin_air_ms"),
                     source = c.str("franklin_source"),
+                    rating = c.str("franklin_rating"),
+                    genres = c.str("franklin_genres"),
+                    overview = c.str("franklin_overview"),
+                    nowStartMs = c.long("franklin_now_start_ms"),
+                    mediaType = c.str("franklin_media_type"),
                 )
             }
             out

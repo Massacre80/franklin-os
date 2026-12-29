@@ -19,6 +19,8 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.jio.franklin.ui.bluetooth.FranklinBluetoothController
+import java.util.UUID
 
 enum class AudioOutputKind {
     Auto,
@@ -67,12 +69,16 @@ object AudioOutputRouter {
 
     private const val ROLE_OUTPUT = 2
     private const val ACTIVE_DEVICE_AUDIO = 0
-    private const val PROFILE_LE_AUDIO = 22
+    private val LE_AUDIO_SERVICE_UUID = UUID.fromString("0000184e-0000-1000-8000-00805f9b34fb")
+    @Volatile
+    private var cachedMediaStrategy: Any? = null
 
     private const val ACTION_A2DP_CONNECTION_STATE_CHANGED =
         "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED"
     private const val ACTION_A2DP_ACTIVE_DEVICE_CHANGED =
         "android.bluetooth.a2dp.profile.action.ACTIVE_DEVICE_CHANGED"
+    private const val ACTION_A2DP_CODEC_CONFIG_CHANGED =
+        "android.bluetooth.a2dp.profile.action.CODEC_CONFIG_CHANGED"
     private const val ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED =
         "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED"
     private const val ACTION_LE_AUDIO_ACTIVE_DEVICE_CHANGED =
@@ -108,21 +114,31 @@ object AudioOutputRouter {
 
         // Merge connected Bluetooth A2DP / LE Audio devices that may currently be inactive
         // (AudioManager hides inactive A2DP sinks when HDMI is playing, even though BT stays connected).
+        // Also normalize alias names on already-present Bluetooth outputs.
         for (btDev in connectedBtAudio) {
             val addr = btDev.address ?: continue
-            val existingBt = rawMap.values.firstOrNull {
-                it.isBluetooth && it.address.equals(addr, ignoreCase = true)
+            val devName = runCatching { btDev.alias?.trim()?.ifBlank { btDev.name?.trim() } }
+                .getOrNull().orEmpty().ifBlank { "Bluetooth Audio" }
+            val existingEntry = rawMap.entries.firstOrNull {
+                it.value.isBluetooth && it.value.address.equals(addr, ignoreCase = true)
             }
-            if (existingBt == null) {
-                val devName = runCatching { btDev.name?.trim() }.getOrNull().orEmpty().ifBlank { "Bluetooth Audio" }
-                val type = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            if (existingEntry != null) {
+                rawMap[existingEntry.key] = existingEntry.value.copy(label = devName)
+            } else {
+                val hasLeAudioUuid = runCatching {
+                    btDev.uuids?.any { it.uuid == LE_AUDIO_SERVICE_UUID } == true
+                }.getOrDefault(false)
+                val isLeAudio = isBluetoothLeAudioActive(btAdapter, addr) ||
+                    btDev.type == BluetoothDevice.DEVICE_TYPE_LE ||
+                    hasLeAudioUuid
+                val type = if (isLeAudio) AudioDeviceInfo.TYPE_BLE_HEADSET else AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                 val id = optionId(type, addr)
                 val isActive = matchesDevice(type, addr, activePairs)
                 val isPreferred = preferredPair != null && matchesPair(type, addr, preferredPair)
                 rawMap[id] = AudioOutputOption(
                     id = id,
                     label = devName,
-                    subtitle = "Bluetooth Audio",
+                    subtitle = if (isLeAudio) "Bluetooth LE Audio" else "Bluetooth Audio",
                     kind = AudioOutputKind.Bluetooth,
                     deviceType = type,
                     address = addr,
@@ -277,6 +293,33 @@ object AudioOutputRouter {
     }
 
     /**
+     * Unified BT audio toggle used by both TV Settings and Quick Settings: routes TV media audio
+     * either to [address] or back to TV/HDMI while keeping Bluetooth connected at profile level.
+     */
+    fun switchBluetoothAudio(
+        context: Context,
+        btController: FranklinBluetoothController,
+        address: String,
+        useForTvAudio: Boolean,
+    ) {
+        val connectedBt = btController.connectedAudioDevices()
+        if (useForTvAudio) {
+            val state = readState(context, connectedBt)
+            val opt = state.options.firstOrNull {
+                it.isBluetooth && it.address.equals(address, ignoreCase = true)
+            }
+            if (opt != null) {
+                selectOutput(context, opt, connectedBt)
+            } else {
+                btController.setActiveAudioDevice(address)
+            }
+        } else {
+            switchToTvOutput(context)
+            btController.clearActiveAudioDevice()
+        }
+    }
+
+    /**
      * Registers live `AudioDeviceCallback` + Bluetooth active/connection state listeners scoped
      * to [activity]'s Started/Stopped lifecycle so audio output changes update immediately.
      */
@@ -285,9 +328,14 @@ object AudioOutputRouter {
         val audio = appContext.getSystemService(AudioManager::class.java)
         val handler = Handler(Looper.getMainLooper())
         var registered = false
+        var ignoreInitialAdd = false
 
         val deviceCallback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                if (ignoreInitialAdd) {
+                    ignoreInitialAdd = false
+                    return
+                }
                 onChange()
             }
 
@@ -305,6 +353,7 @@ object AudioOutputRouter {
         val filter = IntentFilter().apply {
             addAction(ACTION_A2DP_ACTIVE_DEVICE_CHANGED)
             addAction(ACTION_A2DP_CONNECTION_STATE_CHANGED)
+            addAction(ACTION_A2DP_CODEC_CONFIG_CHANGED)
             addAction(ACTION_LE_AUDIO_ACTIVE_DEVICE_CHANGED)
             addAction(ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED)
         }
@@ -312,8 +361,15 @@ object AudioOutputRouter {
         activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 if (registered) return
+                // registerAudioDeviceCallback immediately dispatches onAudioDevicesAdded with the
+                // initial snapshot, which would duplicate the Activity's own onStart refresh.
+                ignoreInitialAdd = true
                 runCatching { audio?.registerAudioDeviceCallback(deviceCallback, handler) }
+                    .onFailure { Log.w(TAG, "registerAudioDeviceCallback failed", it) }
+                // Bluetooth profile broadcasts originate from com.android.bluetooth (UID 1002);
+                // RECEIVER_EXPORTED ensures non-protected broadcasts aren't dropped on API 37.
                 runCatching { appContext.registerReceiver(btAudioReceiver, filter, Context.RECEIVER_EXPORTED) }
+                    .onFailure { Log.w(TAG, "registerReceiver(btAudio) failed", it) }
                 registered = true
             }
 
@@ -322,6 +378,7 @@ object AudioOutputRouter {
                 runCatching { audio?.unregisterAudioDeviceCallback(deviceCallback) }
                 runCatching { appContext.unregisterReceiver(btAudioReceiver) }
                 registered = false
+                ignoreInitialAdd = false
             }
         })
     }
@@ -401,9 +458,19 @@ object AudioOutputRouter {
         return pair.second.equals(address, ignoreCase = true)
     }
 
+    private fun isBluetoothLeAudioActive(btAdapter: BluetoothAdapter?, address: String): Boolean {
+        if (btAdapter == null || address.isBlank()) return false
+        return runCatching {
+            val m = BluetoothAdapter::class.java.getMethod("getActiveDevices", Int::class.javaPrimitiveType)
+            @Suppress("UNCHECKED_CAST")
+            val list = m.invoke(btAdapter, BluetoothProfile.LE_AUDIO) as? List<BluetoothDevice?>
+            list?.filterNotNull()?.any { it.address.equals(address, ignoreCase = true) } == true
+        }.getOrDefault(false)
+    }
+
     private fun isBluetoothAudioActive(btAdapter: BluetoothAdapter?, address: String): Boolean {
         if (btAdapter == null || address.isBlank()) return false
-        return listOf(BluetoothProfile.A2DP, PROFILE_LE_AUDIO).any { profile ->
+        return listOf(BluetoothProfile.A2DP, BluetoothProfile.LE_AUDIO).any { profile ->
             runCatching {
                 val m = BluetoothAdapter::class.java.getMethod("getActiveDevices", Int::class.javaPrimitiveType)
                 @Suppress("UNCHECKED_CAST")
@@ -452,7 +519,7 @@ object AudioOutputRouter {
 
         if (fromFramework.isNotEmpty()) return fromFramework
 
-        // Graceful fallback if framework call is unavailable: check active BT audio first.
+        // Graceful fallback if framework call is unavailable: check active BT audio (A2DP + LE Audio).
         val activeBt = mutableListOf<Pair<Int, String>>()
         if (btAdapter != null) {
             runCatching {
@@ -460,12 +527,16 @@ object AudioOutputRouter {
                 @Suppress("UNCHECKED_CAST")
                 val a2dp = m.invoke(btAdapter, BluetoothProfile.A2DP) as? List<BluetoothDevice?>
                 a2dp?.filterNotNull()?.forEach { activeBt.add(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP to it.address) }
+                @Suppress("UNCHECKED_CAST")
+                val leAudio = m.invoke(btAdapter, BluetoothProfile.LE_AUDIO) as? List<BluetoothDevice?>
+                leAudio?.filterNotNull()?.forEach { activeBt.add(AudioDeviceInfo.TYPE_BLE_HEADSET to it.address) }
             }
         }
         return activeBt
     }
 
     private fun findMediaStrategy(): Any? {
+        cachedMediaStrategy?.let { return it }
         val strategies: List<*> = runCatching {
             AudioManager::class.java.getMethod("getAudioProductStrategies").invoke(null) as? List<*>
         }.getOrNull() ?: runCatching {
@@ -479,7 +550,7 @@ object AudioOutputRouter {
                 val supports = strategy.javaClass.getMethod("supportsAudioAttributes", AudioAttributes::class.java)
                 supports.invoke(strategy, MEDIA_ATTRIBUTES) as? Boolean == true
             }.getOrDefault(false)
-        }
+        }?.also { cachedMediaStrategy = it }
     }
 
     private fun queryPreferredMediaDevice(audio: AudioManager): Pair<Int, String>? {

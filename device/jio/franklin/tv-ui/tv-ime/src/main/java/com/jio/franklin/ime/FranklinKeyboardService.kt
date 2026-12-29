@@ -8,7 +8,10 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,9 +25,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -35,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -53,6 +59,7 @@ import com.jio.franklin.ui.motion.FranklinMotion
 import com.jio.franklin.ui.theme.FranklinTheme
 import com.jio.franklin.ui.theme.FranklinTvTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -88,6 +95,7 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
     private val savedStateController = SavedStateRegistryController.create(this)
     private val kbState = MutableStateFlow(KeyboardState())
     private val dictationUi = MutableStateFlow<DictationUi?>(null)
+    private val dictationLevel = MutableStateFlow(0f)
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val clearMessage = Runnable { if (dictationUi.value?.listening == false) dictationUi.value = null }
     private var dictationPrefix = ""
@@ -108,6 +116,7 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
                 handler.removeCallbacks(clearMessage)
                 if (ui?.message != null) handler.postDelayed(clearMessage, 2500)
             },
+            onLevel = { level -> dictationLevel.value = level },
             onPartial = { text ->
                 val ic = currentInputConnection
                 if (text.isEmpty()) { ic?.setComposingText("", 1); ic?.finishComposingText() }
@@ -131,8 +140,25 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
         dictation.start()
     }
 
+    private fun moveLifecycleTo(target: Lifecycle.State) {
+        if (lifecycleRegistry.currentState == Lifecycle.State.DESTROYED) return
+        lifecycleRegistry.currentState = target
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        moveLifecycleTo(Lifecycle.State.RESUMED)
+    }
+
+    override fun onWindowHidden() {
+        dictation.release()
+        moveLifecycleTo(Lifecycle.State.CREATED)
+        super.onWindowHidden()
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
-        dictation.cancel()
+        dictation.release()
+        moveLifecycleTo(Lifecycle.State.CREATED)
         super.onFinishInputView(finishingInput)
     }
 
@@ -140,6 +166,7 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(editorInfo, restarting)
+        moveLifecycleTo(Lifecycle.State.RESUMED)
         val inputType = editorInfo?.inputType ?: InputType.TYPE_CLASS_TEXT
         val inputClass = inputType and InputType.TYPE_MASK_CLASS
         val variation = inputType and InputType.TYPE_MASK_VARIATION
@@ -169,25 +196,29 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
 
         kbState.update { prev ->
             KeyboardState(
-                row = 0,
-                col = 1,
+                row = if (restarting) prev.row else 0,
+                col = if (restarting) prev.col else 1,
                 shiftMode = if (wantsAutoCap) ShiftMode.Once else ShiftMode.Off,
                 page = if (isNumeric) KeyboardPage.Symbols1 else KeyboardPage.Letters,
                 imeAction = action,
                 quickKey = quick,
-                sessionId = prev.sessionId + 1,
+                sessionId = if (restarting) prev.sessionId else prev.sessionId + 1,
             )
         }
     }
 
     override fun onCreateInputView(): View {
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        moveLifecycleTo(Lifecycle.State.STARTED)
 
         window?.window?.let { win ->
             win.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
             win.decorView.setViewTreeLifecycleOwner(this)
             win.decorView.setViewTreeSavedStateRegistryOwner(this)
+        }
+
+        val onKeyClick: (Int, Int) -> Unit = { r, c ->
+            kbState.update { it.copy(row = r, col = c) }
+            activateKey(r, c)
         }
 
         return ComposeView(this).apply {
@@ -200,14 +231,11 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
             setContent {
                 FranklinTvTheme {
                     val state by kbState.collectAsStateWithLifecycle()
-                    val voice by dictationUi.collectAsStateWithLifecycle()
                     FranklinKeyboardUi(
                         state = state,
-                        dictation = voice,
-                        onKeyClick = { r, c ->
-                            kbState.update { it.copy(row = r, col = c) }
-                            activateKey(r, c)
-                        },
+                        dictationFlow = dictationUi,
+                        dictationLevelFlow = dictationLevel,
+                        onKeyClick = onKeyClick,
                     )
                 }
             }
@@ -221,11 +249,16 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
         val cur = kbState.value
         val isRepeat = (event?.repeatCount ?: 0) > 0
 
-        // While typing by voice: OK stops and types, Back cancels, other keys wait.
+        // While typing by voice: OK stops and types, Back cancels, D-pad arrows are swallowed so
+        // focus cannot escape the active text field mid-dictation.
         if (dictation.active) {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (!isRepeat) dictation.finish()
                 KeyEvent.KEYCODE_BACK -> if (!isRepeat) dictation.cancel()
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN -> Unit
                 else -> return super.onKeyDown(keyCode, event)
             }
             return true
@@ -265,7 +298,7 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
                 true
             }
             KeyEvent.KEYCODE_DEL -> {
-                currentInputConnection?.deleteSurroundingText(1, 0)
+                deleteBackward()
                 true
             }
             KeyEvent.KEYCODE_FORWARD_DEL -> {
@@ -298,6 +331,7 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
             KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_DEL,
             KeyEvent.KEYCODE_FORWARD_DEL,
+            KeyEvent.KEYCODE_SPACE,
             KeyEvent.KEYCODE_BACK -> true
             else -> super.onKeyUp(keyCode, event)
         }
@@ -350,7 +384,7 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
         when (row) {
             0 -> when (col) {
                 0 -> toggleDictation()
-                11 -> currentInputConnection?.deleteSurroundingText(1, 0)
+                11 -> deleteBackward()
                 else -> commitChar(r1[col - 1], state)
             }
             1 -> when (col) {
@@ -366,7 +400,7 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
                     KeyboardPage.Symbols1 -> kbState.update { it.copy(page = KeyboardPage.Symbols2) }
                     KeyboardPage.Symbols2 -> kbState.update { it.copy(page = KeyboardPage.Symbols1) }
                 }
-                11 -> currentInputConnection?.deleteSurroundingText(1000, 1000)
+                11 -> clearAllText()
                 else -> commitChar(r2[col - 1], state)
             }
             2 -> when (col) {
@@ -379,19 +413,54 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
             }
             3 -> when (col) {
                 0 -> requestHideSelf(0)
-                1 -> moveCursor(KeyEvent.KEYCODE_DPAD_LEFT)
+                1 -> moveCursor(-1)
                 2 -> currentInputConnection?.commitText(" ", 1)
-                3 -> moveCursor(KeyEvent.KEYCODE_DPAD_RIGHT)
+                3 -> moveCursor(+1)
                 4 -> currentInputConnection?.commitText(state.quickKey, 1)
                 5 -> performDoneAction()
             }
         }
     }
 
-    private fun moveCursor(dpadKeyCode: Int) {
+    private fun deleteBackward() {
         val ic = currentInputConnection ?: return
-        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, dpadKeyCode))
-        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, dpadKeyCode))
+        val selected = ic.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) {
+            ic.commitText("", 1)
+        } else {
+            ic.deleteSurroundingText(1, 0)
+        }
+    }
+
+    private fun clearAllText() {
+        val ic = currentInputConnection ?: return
+        ic.beginBatchEdit()
+        ic.finishComposingText()
+        if (!ic.getSelectedText(0).isNullOrEmpty()) {
+            ic.commitText("", 1)
+        }
+        ic.deleteSurroundingText(10_000, 10_000)
+        ic.endBatchEdit()
+    }
+
+    /** Moves the text cursor safely via setSelection() so Compose TextField never loses focus at 0/end. */
+    private fun moveCursor(delta: Int) {
+        val ic = currentInputConnection ?: return
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        if (extracted != null) {
+            val len = extracted.text?.length ?: 0
+            val cur = if (delta < 0) {
+                minOf(extracted.selectionStart, extracted.selectionEnd)
+            } else {
+                maxOf(extracted.selectionStart, extracted.selectionEnd)
+            }.coerceIn(0, len)
+            val next = (cur + delta).coerceIn(0, len)
+            ic.setSelection(next, next)
+            return
+        }
+        val keyCode = if (delta < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
     }
 
     private fun commitChar(ch: String, state: KeyboardState) {
@@ -415,7 +484,9 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
             }
         }
-        requestHideSelf(0)
+        if (action != EditorInfo.IME_ACTION_NEXT && action != EditorInfo.IME_ACTION_PREVIOUS) {
+            requestHideSelf(0)
+        }
     }
 
     override fun onDestroy() {
@@ -426,23 +497,38 @@ class FranklinKeyboardService : InputMethodService(), LifecycleOwner, SavedState
     }
 }
 
+private val LettersRow1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
+private val Symbols1Row1 = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+private val Symbols2Row1 = listOf("`", "|", "\\", "^", "%", "=", "{", "}", "[", "]")
+
+private val LettersRow2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "'")
+private val Symbols1Row2 = listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/")
+private val Symbols2Row2 = listOf("<", ">", "!", "?", "@", "#", "$", "_", "&", "~")
+
+private val LettersRow3 = listOf("z", "x", "c", "v", "b", "n", "m", ",", ".", "-")
+private val Symbols1Row3 = listOf("*", "\"", ":", ";", "!", "?", "~", ",", ".", "=")
+private val Symbols2Row3 = listOf("€", "£", "¥", "₹", "°", "©", "®", "™", "/", ":")
+
 private fun keysRow1(page: KeyboardPage) = when (page) {
-    KeyboardPage.Letters -> listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
-    KeyboardPage.Symbols1 -> listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-    KeyboardPage.Symbols2 -> listOf("`", "|", "\\", "^", "%", "=", "{", "}", "[", "]")
+    KeyboardPage.Letters -> LettersRow1
+    KeyboardPage.Symbols1 -> Symbols1Row1
+    KeyboardPage.Symbols2 -> Symbols2Row1
 }
 
 private fun keysRow2(page: KeyboardPage) = when (page) {
-    KeyboardPage.Letters -> listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "'")
-    KeyboardPage.Symbols1 -> listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/")
-    KeyboardPage.Symbols2 -> listOf("<", ">", "!", "?", "@", "#", "$", "_", "&", "~")
+    KeyboardPage.Letters -> LettersRow2
+    KeyboardPage.Symbols1 -> Symbols1Row2
+    KeyboardPage.Symbols2 -> Symbols2Row2
 }
 
 private fun keysRow3(page: KeyboardPage) = when (page) {
-    KeyboardPage.Letters -> listOf("z", "x", "c", "v", "b", "n", "m", ",", ".", "-")
-    KeyboardPage.Symbols1 -> listOf("*", "\"", ":", ";", "!", "?", "~", ",", ".", "=")
-    KeyboardPage.Symbols2 -> listOf("€", "£", "¥", "₹", "°", "©", "®", "™", "/", ":")
+    KeyboardPage.Letters -> LettersRow3
+    KeyboardPage.Symbols1 -> Symbols1Row3
+    KeyboardPage.Symbols2 -> Symbols2Row3
 }
+
+private val KeyboardPanelShape = RoundedCornerShape(24.dp)
+private val KeyboardKeyShape = RoundedCornerShape(11.dp)
 
 private fun actionIconFor(imeAction: Int): ImageVector = when (imeAction) {
     EditorInfo.IME_ACTION_SEARCH -> FranklinIcons.Search
@@ -456,7 +542,8 @@ private fun actionIconFor(imeAction: Int): ImageVector = when (imeAction) {
 @Composable
 private fun FranklinKeyboardUi(
     state: KeyboardState,
-    dictation: DictationUi?,
+    dictationFlow: StateFlow<DictationUi?>,
+    dictationLevelFlow: StateFlow<Float>,
     onKeyClick: (row: Int, col: Int) -> Unit,
 ) {
     val colors = FranklinTheme.colors
@@ -487,13 +574,16 @@ private fun FranklinKeyboardUi(
         Column(
             modifier = Modifier
                 .width(700.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(KeyboardPanelShape)
                 .background(colors.surfaceContainerLow)
-                .border(1.dp, colors.outline, RoundedCornerShape(24.dp))
+                .border(1.dp, colors.outline, KeyboardPanelShape)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (dictation != null) DictationStrip(dictation)
+            DictationStripHost(
+                dictationFlow = dictationFlow,
+                levelFlow = dictationLevelFlow,
+            )
 
             // Row 0: Mic(0) | 10 chars(1..10) | Backspace(11)
             Row(
@@ -501,26 +591,28 @@ private fun FranklinKeyboardUi(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ImeKeyCell(
-                    icon = FranklinIcons.Mic,
+                MicKeyCell(
+                    dictationFlow = dictationFlow,
                     focused = state.row == 0 && state.col == 0,
                     onClick = { onKeyClick(0, 0) },
-                    width = 54.dp,
-                    container = if (dictation?.listening == true) VoiceRed else colors.surfaceContainerHigh,
                 )
                 row1.forEachIndexed { idx, ch ->
                     val label = if (state.isUppercase) ch.uppercase() else ch
                     ImeKeyCell(
                         label = label,
                         focused = state.row == 0 && state.col == idx + 1,
-                        onClick = { onKeyClick(0, idx + 1) },
+                        row = 0,
+                        col = idx + 1,
+                        onKeyClick = onKeyClick,
                         modifier = Modifier.weight(1f),
                     )
                 }
                 ImeKeyCell(
                     icon = FranklinIcons.Backspace,
                     focused = state.row == 0 && state.col == 11,
-                    onClick = { onKeyClick(0, 11) },
+                    row = 0,
+                    col = 11,
+                    onKeyClick = onKeyClick,
                     width = 64.dp,
                     container = colors.surfaceContainerHigh,
                 )
@@ -536,7 +628,9 @@ private fun FranklinKeyboardUi(
                     KeyboardPage.Letters -> ImeKeyCell(
                         icon = if (state.shiftMode == ShiftMode.CapsLock) FranklinIcons.ShiftLock else FranklinIcons.Shift,
                         focused = state.row == 1 && state.col == 0,
-                        onClick = { onKeyClick(1, 0) },
+                        row = 1,
+                        col = 0,
+                        onKeyClick = onKeyClick,
                         width = 54.dp,
                         container = when (state.shiftMode) {
                             ShiftMode.CapsLock -> colors.secondaryContainer
@@ -548,14 +642,18 @@ private fun FranklinKeyboardUi(
                     KeyboardPage.Symbols1 -> ImeKeyCell(
                         label = "#+=",
                         focused = state.row == 1 && state.col == 0,
-                        onClick = { onKeyClick(1, 0) },
+                        row = 1,
+                        col = 0,
+                        onKeyClick = onKeyClick,
                         width = 54.dp,
                         container = colors.surfaceContainerHigh,
                     )
                     KeyboardPage.Symbols2 -> ImeKeyCell(
                         label = "123",
                         focused = state.row == 1 && state.col == 0,
-                        onClick = { onKeyClick(1, 0) },
+                        row = 1,
+                        col = 0,
+                        onKeyClick = onKeyClick,
                         width = 54.dp,
                         container = colors.surfaceContainerHighest,
                     )
@@ -565,14 +663,18 @@ private fun FranklinKeyboardUi(
                     ImeKeyCell(
                         label = label,
                         focused = state.row == 1 && state.col == idx + 1,
-                        onClick = { onKeyClick(1, idx + 1) },
+                        row = 1,
+                        col = idx + 1,
+                        onKeyClick = onKeyClick,
                         modifier = Modifier.weight(1f),
                     )
                 }
                 ImeKeyCell(
                     label = "Clear",
                     focused = state.row == 1 && state.col == 11,
-                    onClick = { onKeyClick(1, 11) },
+                    row = 1,
+                    col = 11,
+                    onKeyClick = onKeyClick,
                     width = 64.dp,
                     container = colors.surfaceContainerHigh,
                 )
@@ -596,7 +698,9 @@ private fun FranklinKeyboardUi(
                         ImeKeyCell(
                             label = if (state.page == KeyboardPage.Letters) "123" else "ABC",
                             focused = state.row == 2 && state.col == 0,
-                            onClick = { onKeyClick(2, 0) },
+                            row = 2,
+                            col = 0,
+                            onKeyClick = onKeyClick,
                             width = 54.dp,
                             container = if (state.page != KeyboardPage.Letters) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
                         )
@@ -605,7 +709,9 @@ private fun FranklinKeyboardUi(
                             ImeKeyCell(
                                 label = label,
                                 focused = state.row == 2 && state.col == idx + 1,
-                                onClick = { onKeyClick(2, idx + 1) },
+                                row = 2,
+                                col = idx + 1,
+                                onKeyClick = onKeyClick,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -619,35 +725,45 @@ private fun FranklinKeyboardUi(
                         ImeKeyCell(
                             icon = FranklinIcons.KeyboardHide,
                             focused = state.row == 3 && state.col == 0,
-                            onClick = { onKeyClick(3, 0) },
+                            row = 3,
+                            col = 0,
+                            onKeyClick = onKeyClick,
                             width = 54.dp,
                             container = colors.surfaceContainerHigh,
                         )
                         ImeKeyCell(
                             icon = FranklinIcons.ArrowLeft,
                             focused = state.row == 3 && state.col == 1,
-                            onClick = { onKeyClick(3, 1) },
+                            row = 3,
+                            col = 1,
+                            onKeyClick = onKeyClick,
                             width = 48.dp,
                             container = colors.surfaceContainerHigh,
                         )
                         ImeKeyCell(
                             label = "Space",
                             focused = state.row == 3 && state.col == 2,
-                            onClick = { onKeyClick(3, 2) },
+                            row = 3,
+                            col = 2,
+                            onKeyClick = onKeyClick,
                             modifier = Modifier.weight(1f),
                             container = colors.surfaceContainer,
                         )
                         ImeKeyCell(
                             icon = FranklinIcons.ArrowRight,
                             focused = state.row == 3 && state.col == 3,
-                            onClick = { onKeyClick(3, 3) },
+                            row = 3,
+                            col = 3,
+                            onKeyClick = onKeyClick,
                             width = 48.dp,
                             container = colors.surfaceContainerHigh,
                         )
                         ImeKeyCell(
                             label = state.quickKey,
                             focused = state.row == 3 && state.col == 4,
-                            onClick = { onKeyClick(3, 4) },
+                            row = 3,
+                            col = 4,
+                            onKeyClick = onKeyClick,
                             width = 68.dp,
                             container = colors.surfaceContainer,
                         )
@@ -659,7 +775,9 @@ private fun FranklinKeyboardUi(
                 ImeKeyCell(
                     icon = actionIconFor(state.imeAction),
                     focused = actionFocused,
-                    onClick = { onKeyClick(2, 11) },
+                    row = 2,
+                    col = 11,
+                    onKeyClick = onKeyClick,
                     width = 64.dp,
                     height = 92.dp,
                     container = colors.secondaryContainer,
@@ -671,11 +789,32 @@ private fun FranklinKeyboardUi(
 }
 
 @Composable
+private fun MicKeyCell(
+    dictationFlow: StateFlow<DictationUi?>,
+    focused: Boolean,
+    onClick: () -> Unit,
+) {
+    val dictation by dictationFlow.collectAsState()
+    val colors = FranklinTheme.colors
+    ImeKeyCell(
+        icon = FranklinIcons.Mic,
+        focused = focused,
+        row = 0,
+        col = 0,
+        onKeyClick = { _, _ -> onClick() },
+        width = 54.dp,
+        container = if (dictation?.listening == true) VoiceRed else colors.surfaceContainerHigh,
+    )
+}
+
+@Composable
 private fun ImeKeyCell(
     label: String? = null,
     icon: ImageVector? = null,
     focused: Boolean,
-    onClick: () -> Unit,
+    row: Int,
+    col: Int,
+    onKeyClick: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
     width: Dp? = null,
     height: Dp = 42.dp,
@@ -686,15 +825,16 @@ private fun ImeKeyCell(
     val bg = if (focused) colors.primary else container
     val fg = if (focused) colors.onPrimary else contentColor
     val sizedModifier = if (width != null) modifier.width(width).height(height) else modifier.height(height)
+    val clickAction = remember(onKeyClick, row, col) { { onKeyClick(row, col) } }
 
     Box(
         modifier = sizedModifier
-            .clip(RoundedCornerShape(11.dp))
+            .clip(KeyboardKeyShape)
             .background(bg)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick,
+                onClick = clickAction,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -712,39 +852,43 @@ private fun ImeKeyCell(
 
 private val VoiceRed = Color(0xFFE83929)
 
-/** Voice typing status above the keys: red dot + level, the words so far, and how to finish. */
 @Composable
-private fun DictationStrip(ui: DictationUi) {
+private fun DictationStripHost(
+    dictationFlow: StateFlow<DictationUi?>,
+    levelFlow: StateFlow<Float>,
+) {
+    val ui by dictationFlow.collectAsState()
+    if (ui != null) {
+        DictationStrip(ui = ui!!, levelFlow = levelFlow)
+    }
+}
+
+/** Voice typing status above the keys: red dot + Draw-phase RMS level, partial words, and controls. */
+@Composable
+private fun DictationStrip(
+    ui: DictationUi,
+    levelFlow: StateFlow<Float>,
+) {
     val colors = FranklinTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(40.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(KeyboardKeyShape)
             .background(colors.surfaceContainer)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (ui.listening) {
-            val pulse by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = 1f + 0.6f * ui.level,
-                animationSpec = androidx.compose.animation.core.tween(90),
-                label = "level",
-            )
-            Box(
-                Modifier
-                    .size(10.dp)
-                    .graphicsLayer { scaleX = pulse; scaleY = pulse }
-                    .background(VoiceRed, androidx.compose.foundation.shape.CircleShape),
-            )
+            DictationPulseDot(levelFlow = levelFlow)
         }
         Text(
             text = ui.message ?: ui.partial.ifBlank { "Listening…" },
             style = FranklinTheme.typography.rowTitle,
             color = if (ui.message == null && ui.partial.isNotBlank()) colors.onSurface else colors.onSurfaceVariant,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (ui.listening) {
@@ -756,4 +900,24 @@ private fun DictationStrip(ui: DictationUi) {
             )
         }
     }
+}
+
+@Composable
+private fun DictationPulseDot(levelFlow: StateFlow<Float>) {
+    val level by levelFlow.collectAsState()
+    val pulse = animateFloatAsState(
+        targetValue = 1f + 0.6f * level,
+        animationSpec = tween(90),
+        label = "level",
+    )
+    Box(
+        Modifier
+            .size(10.dp)
+            .graphicsLayer {
+                val s = pulse.value
+                scaleX = s
+                scaleY = s
+            }
+            .background(VoiceRed, CircleShape),
+    )
 }

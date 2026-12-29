@@ -18,6 +18,7 @@ frameworks_native.patch              frameworks/native
 frameworks_opt_net_wifi.patch        frameworks/opt/net/wifi
 hardware_interfaces.patch            hardware/interfaces
 hardware_realtek.patch               hardware/realtek
+system_core.patch                    system/core
 system_media.patch                   system/media
 packages_apps_TvSystemUI.patch       packages/apps/TvSystemUI
 vendor_gapps_tv.patch                vendor/gapps_tv

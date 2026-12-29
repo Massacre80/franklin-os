@@ -91,6 +91,60 @@ android_app_import {
     ],
 }
 
+android_app_import {
+    name: "FranklinFiles",
+    apk: "FranklinFiles.apk",
+    certificate: "platform",
+    product_specific: true,
+    // AOT-compiled at build time (speed-profile) with the app's own R8-rewritten ART profile,
+    // the same one Gradle embeds as assets/dexopt/baseline.prof.
+    dex_preopt: {
+        profile_guided: true,
+        profile: "FranklinFiles-prof.txt",
+    },
+    optional_uses_libs: [
+        "androidx.window.extensions",
+        "androidx.window.sidecar",
+    ],
+    required: [
+        "default-permissions-franklin-files.xml",
+    ],
+}
+
+android_app_import {
+    name: "FranklinBrowser",
+    apk: "FranklinBrowser.apk",
+    certificate: "platform",
+    product_specific: true,
+    // AOT-compiled at build time (speed-profile) with the app's own R8-rewritten ART profile,
+    // the same one Gradle embeds as assets/dexopt/baseline.prof.
+    dex_preopt: {
+        profile_guided: true,
+        profile: "FranklinBrowser-prof.txt",
+    },
+    optional_uses_libs: [
+        "androidx.window.extensions",
+        "androidx.window.sidecar",
+    ],
+    required: [
+        "default-permissions-franklin-browser.xml",
+    ],
+}
+
+prebuilt_etc {
+    name: "default-permissions-franklin-browser.xml",
+    src: "default-permissions-franklin-browser.xml",
+    sub_dir: "default-permissions",
+    product_specific: true,
+}
+
+prebuilt_etc {
+    name: "default-permissions-franklin-files.xml",
+    src: "default-permissions-franklin-files.xml",
+    sub_dir: "default-permissions",
+    product_specific: true,
+}
+
 prebuilt_etc {
     name: "privapp-permissions-franklin-launcher.xml",
     src: "privapp-permissions-franklin-launcher.xml",

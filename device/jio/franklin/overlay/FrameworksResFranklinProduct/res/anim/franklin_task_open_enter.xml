@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Task open / task to front, ENTER side. The Shell puts the opening task ABOVE the closing one
+    in an opening-type transition (TransitionUtil.calculateAnimLayer), so this is the only layer
+    that fades: it comes in over the still-opaque outgoing task (franklin_task_open_exit).
+    Opaque after 150 ms (9 frames at 60 Hz); the 0.96 -> 1.0 settle ends at 250 ms.
+    No showBackdrop / zAdjustment / hasRoundedCorners: see values/styles.xml.
+-->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false">
+
+    <alpha
+        android:fromAlpha="0.0"
+        android:toAlpha="1.0"
+        android:duration="150"
+        android:interpolator="@android:interpolator/linear_out_slow_in"
+        android:fillEnabled="true"
+        android:fillBefore="true"
+        android:fillAfter="true" />
+
+    <scale
+        android:fromXScale="0.96"
+        android:toXScale="1.0"
+        android:fromYScale="0.96"
+        android:toYScale="1.0"
+        android:pivotX="50%"
+        android:pivotY="50%"
+        android:duration="250"
+        android:interpolator="@android:interpolator/fast_out_extra_slow_in"
+        android:fillEnabled="true"
+        android:fillBefore="true"
+        android:fillAfter="true" />
+</set>

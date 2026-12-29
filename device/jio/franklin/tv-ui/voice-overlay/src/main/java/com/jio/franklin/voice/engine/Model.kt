@@ -27,12 +27,20 @@ data class Tile(
     /** Live channel number shown in the corner badge, with the red live dot. */
     val badge: String? = null,
     val live: Boolean = false,
-    /** 0..100 watch progress bar. */
+    /** 0..100 watch or live EPG progress bar. */
     val progress: Int? = null,
     /** Text drawn on the artwork when there is no image (channel name, app name). */
     val monogram: String? = null,
     /** "See all" style tile. */
     val more: Boolean = false,
+    /** IMDb/TMDB rating badge (e.g. "8.4"). */
+    val rating: String? = null,
+    /** Compact media type pill (e.g. "LIVE", "MOVIE", "SERIES"). */
+    val mediaType: String? = null,
+    /** Rich metadata line shown in the focused detail strip (year · runtime · genres · rating or EPG window). */
+    val detailMeta: String? = null,
+    /** 1-line synopsis or EPG programme detail shown when this tile has focus. */
+    val overview: String? = null,
 )
 
 @Immutable
@@ -49,6 +57,8 @@ data class Answer(
     val historySubtitle: String,
     /** Close by itself after this long (volume, media keys). */
     val autoDismissMs: Long? = null,
+    /** True while Stage 2 add-on/global search is still streaming in behind instant local results. */
+    val searchingMore: Boolean = false,
 )
 
 enum class ErrorKind { NotHeard, Offline, NoMicrophone, NoRecognizer }

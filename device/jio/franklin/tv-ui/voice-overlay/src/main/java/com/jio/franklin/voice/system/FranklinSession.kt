@@ -85,7 +85,7 @@ class FranklinSession(context: Context) :
     }
 
     override fun onDestroy() {
-        controller.onHidden()
+        controller.destroy()
         scope.cancel()
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         store.clear()

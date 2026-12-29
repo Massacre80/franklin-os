@@ -5,9 +5,16 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.roundToInt
 
 /**
@@ -44,6 +51,42 @@ internal object Lullaby {
     /** A running lullaby: the step it was set to and the wall-clock time the box sleeps at. */
     data class Running(val minutes: Int, val endWallMillis: Long)
 
+    private val _running = MutableStateFlow<Running?>(null)
+    val runningFlow: StateFlow<Running?> = _running.asStateFlow()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private const val SLEEP_VOLUME_RESTORE_DELAY_MS = 1_500L
+    private const val TAG = "Lullaby"
+    @Volatile private var screenWakeReceiverRegistered = false
+    @Volatile private var appContextRef: Context? = null
+
+    private val screenWakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_ON) {
+                // Device slept and woke while a Lullaby timer was still pending: drop it so it
+                // never fades volume during a later viewing session.
+                if (prefs(context).getInt(KEY_MINUTES, 0) > 0) {
+                    cancel(context, restoreVolume = true)
+                }
+            }
+        }
+    }
+
+    private fun registerWakeWatch(context: Context) {
+        if (screenWakeReceiverRegistered) return
+        val app = context.applicationContext
+        appContextRef = app
+        runCatching {
+            app.registerReceiver(screenWakeReceiver, IntentFilter(Intent.ACTION_SCREEN_ON), Context.RECEIVER_NOT_EXPORTED)
+            screenWakeReceiverRegistered = true
+        }.onFailure { Log.w(TAG, "registerWakeWatch failed", it) }
+    }
+
+    private fun unregisterWakeWatch() {
+        if (!screenWakeReceiverRegistered) return
+        screenWakeReceiverRegistered = false
+        runCatching { appContextRef?.unregisterReceiver(screenWakeReceiver) }
+    }
+
     /** The step after [currentMinutes] (Off after the last). */
     fun nextStep(currentMinutes: Int): Int {
         val index = stepsMinutes.indexOf(currentMinutes)
@@ -54,9 +97,17 @@ internal object Lullaby {
     fun read(context: Context): Running? {
         val prefs = prefs(context)
         val minutes = prefs.getInt(KEY_MINUTES, 0)
-        if (minutes <= 0 || alarm(context, create = false) == null) return null
-        if (prefs.getLong(KEY_END_ELAPSED, 0L) <= SystemClock.elapsedRealtime()) return null
-        return Running(minutes, prefs.getLong(KEY_END_WALL, 0L))
+        val current = if (
+            minutes > 0 &&
+            alarm(context, create = false) != null &&
+            prefs.getLong(KEY_END_ELAPSED, 0L) > SystemClock.elapsedRealtime()
+        ) {
+            Running(minutes, prefs.getLong(KEY_END_WALL, 0L))
+        } else {
+            null
+        }
+        _running.value = current
+        return current
     }
 
     /** Starts a lullaby of [minutes] from now (replacing any running one); 0 turns it off. */
@@ -74,12 +125,15 @@ internal object Lullaby {
             .putInt(KEY_NEXT_STEP, 0)
             .putInt(KEY_ORIGINAL_INDEX, -1)
             .putInt(KEY_LAST_INDEX, -1)
-            .commit()
+            .apply()
         if (!schedule(context, endElapsed - FADE_STEPS * MINUTE_MS)) {
             clear(context)
             return null
         }
-        return Running(minutes, endWall)
+        val running = Running(minutes, endWall)
+        _running.value = running
+        registerWakeWatch(context)
+        return running
     }
 
     /**
@@ -101,10 +155,13 @@ internal object Lullaby {
         val prefs = prefs(context)
         if (prefs.getInt(KEY_MINUTES, 0) <= 0) return
         val power = context.getSystemService(PowerManager::class.java)
+        val setElapsed = prefs.getLong(KEY_END_ELAPSED, 0L) - prefs.getInt(KEY_MINUTES, 0) * MINUTE_MS
         val setUptime = prefs.getLong(KEY_SET_UPTIME, -1L)
-        val wokeAt = SystemPower.lastWakeUptime(context)
-        val watchingSomethingElse = power?.isInteractive != true ||
-            (wokeAt != null && setUptime >= 0 && wokeAt > setUptime)
+        // If deep sleep occurred since Lullaby was set, elapsedRealtime advances while uptimeMillis pauses.
+        val elapsedDelta = SystemClock.elapsedRealtime() - setElapsed
+        val uptimeDelta = if (setUptime >= 0L) SystemClock.uptimeMillis() - setUptime else elapsedDelta
+        val sleptSinceSet = (elapsedDelta - uptimeDelta) > 15_000L
+        val watchingSomethingElse = power?.isInteractive != true || sleptSinceSet
         if (watchingSomethingElse) {
             // Asleep already, or slept and woke since: this lullaby belongs to an earlier viewing.
             cancel(context, restoreVolume = true)
@@ -125,9 +182,25 @@ internal object Lullaby {
         if (step >= FADE_STEPS) {
             val original = prefs.getInt(KEY_ORIGINAL_INDEX, -1)
             clear(context)
-            SystemPower.goToSleep(context)
-            // The screen is off now; put the volume back so the next viewing starts as before.
-            if (original >= 0) setVolumeIndex(context, original)
+            val slept = SystemPower.goToSleep(context)
+            if (original >= 0) {
+                if (slept) {
+                    // Wait for HDMI/audio pipeline to mute before restoring the saved volume index
+                    // so the user never hears a brief loud audio burst while entering sleep.
+                    val appCtx = context.applicationContext
+                    mainHandler.postDelayed(
+                        {
+                            val pm = appCtx.getSystemService(PowerManager::class.java)
+                            if (pm?.isInteractive != true) {
+                                setVolumeIndex(appCtx, original)
+                            }
+                        },
+                        SLEEP_VOLUME_RESTORE_DELAY_MS,
+                    )
+                } else {
+                    setVolumeIndex(context, original)
+                }
+            }
             return
         }
 
@@ -139,8 +212,11 @@ internal object Lullaby {
             .putInt(KEY_ORIGINAL_INDEX, original)
             .putInt(KEY_LAST_INDEX, target)
             .putInt(KEY_NEXT_STEP, step + 1)
-            .commit()
-        schedule(context, endElapsed - (FADE_STEPS - 1 - step) * MINUTE_MS)
+            .apply()
+        if (!schedule(context, endElapsed - (FADE_STEPS - 1 - step) * MINUTE_MS)) {
+            // If rescheduling fails mid-fade, restore the original volume and clear state.
+            cancel(context, restoreVolume = true)
+        }
     }
 
     private fun schedule(context: Context, atElapsed: Long): Boolean {
@@ -165,7 +241,9 @@ internal object Lullaby {
     }
 
     private fun clear(context: Context) {
-        prefs(context).edit().clear().commit()
+        unregisterWakeWatch()
+        prefs(context).edit().clear().apply()
+        _running.value = null
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

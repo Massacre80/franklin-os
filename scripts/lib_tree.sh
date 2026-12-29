@@ -6,7 +6,9 @@ PATCH_DIR=$FRANKLIN_OS/patches
 PROJECT_MAP=$FRANKLIN_OS/scripts/patch_projects.txt
 
 # Franklin trees that are copied into the AOSP tree as they are: "<path in this repo> <path in the AOSP tree>".
-FRANKLIN_TREES="device/jio:device/jio device/lineage:device/lineage vendor/jio:vendor/jio kernel/vendor/jio:kernel/platform/kernel-5.15/vendor/jio"
+# Only the franklin folders: other devices (ohm) live beside them in device/jio and vendor/jio,
+# in their own Soong namespaces and their own repository, and are none of this one's business.
+FRANKLIN_TREES="device/jio/franklin:device/jio/franklin device/lineage:device/lineage vendor/jio/franklin:vendor/jio/franklin kernel/vendor/jio:kernel/platform/kernel-5.15/vendor/jio"
 
 # Markers that are not part of any project, created by apply_patches.sh.
 #   .find-ignore: Soong skips the directory (Kleaf kernel tree; dopinder needs LOS-only libcrypto_shim).

@@ -5,7 +5,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Typography
@@ -40,7 +39,6 @@ data class FranklinTypographyTokens(
         fontSize = 32.sp,
         lineHeight = 38.sp,
         letterSpacing = (-0.025).em,
-        textMotion = TextMotion.Animated,
     ),
     val screenTitle: TextStyle = TextStyle(
         fontFamily = InterFontFamily,
@@ -48,7 +46,6 @@ data class FranklinTypographyTokens(
         fontSize = 28.sp,
         lineHeight = 36.sp,
         letterSpacing = (-0.025).em,
-        textMotion = TextMotion.Animated,
     ),
     /** Title of a standalone message block (empty states, inline notices). */
     val headline: TextStyle = TextStyle(
@@ -57,7 +54,6 @@ data class FranklinTypographyTokens(
         fontSize = 18.sp,
         lineHeight = 24.sp,
         letterSpacing = (-0.02).em,
-        textMotion = TextMotion.Animated,
     ),
     val sectionTitle: TextStyle = TextStyle(
         fontFamily = InterFontFamily,
@@ -65,7 +61,6 @@ data class FranklinTypographyTokens(
         fontSize = 11.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.01.em,
-        textMotion = TextMotion.Animated,
     ),
     val rowTitle: TextStyle = TextStyle(
         fontFamily = InterFontFamily,
@@ -73,7 +68,6 @@ data class FranklinTypographyTokens(
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = (-0.015).em,
-        textMotion = TextMotion.Animated,
     ),
     val rowTitleFocused: TextStyle = TextStyle(
         fontFamily = InterFontFamily,
@@ -81,7 +75,6 @@ data class FranklinTypographyTokens(
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = (-0.015).em,
-        textMotion = TextMotion.Animated,
     ),
     val sidebarLabel: TextStyle = TextStyle(
         fontFamily = InterFontFamily,
@@ -89,7 +82,6 @@ data class FranklinTypographyTokens(
         fontSize = 13.5.sp,
         lineHeight = 18.sp,
         letterSpacing = (-0.015).em,
-        textMotion = TextMotion.Animated,
     ),
     val body: TextStyle = TextStyle(
         fontFamily = InterFontFamily,
@@ -97,7 +89,6 @@ data class FranklinTypographyTokens(
         fontSize = 12.5.sp,
         lineHeight = 18.sp,
         letterSpacing = (-0.01).em,
-        textMotion = TextMotion.Animated,
     ),
     val caption: TextStyle = TextStyle(
         fontFamily = InterFontFamily,
@@ -105,7 +96,6 @@ data class FranklinTypographyTokens(
         fontSize = 11.sp,
         lineHeight = 15.sp,
         letterSpacing = (-0.01).em,
-        textMotion = TextMotion.Animated,
     ),
     val button: TextStyle = TextStyle(
         fontFamily = InterFontFamily,
@@ -113,7 +103,6 @@ data class FranklinTypographyTokens(
         fontSize = 13.sp,
         lineHeight = 18.sp,
         letterSpacing = (-0.01).em,
-        textMotion = TextMotion.Animated,
     ),
     /** Compact (36dp) connected-button label: hero actions, launcher tabs. One style for all. */
     val buttonCompact: TextStyle = TextStyle(
@@ -122,7 +111,6 @@ data class FranklinTypographyTokens(
         fontSize = 12.sp,
         lineHeight = 16.sp,
         letterSpacing = (-0.01).em,
-        textMotion = TextMotion.Animated,
     ),
     val monoMetric: TextStyle = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
@@ -130,7 +118,6 @@ data class FranklinTypographyTokens(
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = (-0.02).em,
-        textMotion = TextMotion.Animated,
     ),
     val monoValue: TextStyle = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
@@ -138,7 +125,6 @@ data class FranklinTypographyTokens(
         fontSize = 11.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.02.em,
-        textMotion = TextMotion.Animated,
     ),
     val monoTag: TextStyle = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
@@ -146,7 +132,6 @@ data class FranklinTypographyTokens(
         fontSize = 10.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.05.em,
-        textMotion = TextMotion.Animated,
     ),
 )
 

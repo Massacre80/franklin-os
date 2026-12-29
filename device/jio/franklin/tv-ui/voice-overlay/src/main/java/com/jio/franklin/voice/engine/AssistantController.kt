@@ -44,10 +44,9 @@ class AssistantController(
     fun onInvoke() {
         if (!visible) {
             visible = true
-            assistant.apps.invalidate()
             _state.value = AssistantState(invocation = _state.value.invocation + 1, online = assistant.device.isOnline())
             scope.launch {
-                val (chips, tries) = withContext(Dispatchers.IO) { assistant.suggestions() to assistant.tryChips() }
+                val (chips, tries) = withContext(Dispatchers.IO) { assistant.idleChips() }
                 _state.update { it.copy(suggestions = chips, tryChips = tries) }
             }
             listen()
@@ -84,6 +83,12 @@ class AssistantController(
         work?.cancel()
         autoDismiss?.cancel()
         _level.value = 0f
+    }
+
+    fun destroy() {
+        onHidden()
+        speech.destroy()
+        assistant.destroy()
     }
 
     /** Back (spec 06). Returns false when the overlay should close. */
@@ -148,7 +153,11 @@ class AssistantController(
     override fun onReady() = Unit
     override fun onRms(level: Float) { _level.value = _level.value * 0.6f + level * 0.4f }
     override fun onPartial(text: String) = _state.update { it.copy(phase = Phase.Listening(text)) }
-    override fun onFinal(text: String) { _level.value = 0f; handle(text) }
+    override fun onFinal(hypotheses: List<String>) {
+        _level.value = 0f
+        val primary = hypotheses.firstOrNull().orEmpty()
+        if (primary.isNotBlank()) handle(primary, hypotheses) else onError(ErrorKind.NotHeard)
+    }
     override fun onError(kind: ErrorKind) {
         _level.value = 0f
         _state.update { it.copy(phase = Phase.Failed(kind, null), online = assistant.device.isOnline()) }
@@ -156,15 +165,31 @@ class AssistantController(
 
     // ---- Work ------------------------------------------------------------------------------
 
-    private fun handle(text: String) {
+    private fun handle(text: String, hypotheses: List<String> = listOf(text)) {
         autoDismiss?.cancel()
         work?.cancel()
         speech.cancel()
         val command = CommandParser.parse(text)
         _state.update { it.copy(phase = Phase.Thinking(text, assistant.thinkingText(command, text))) }
         work = scope.launch {
-            val outcome = runCatching { withContext(Dispatchers.IO) { assistant.run(command, text) } }
-                .getOrElse { e -> Log.w(TAG, "assistant failed for '$text'", e); Outcome.Fail(ErrorKind.NotHeard) }
+            val outcome = runCatching {
+                withContext(Dispatchers.IO) {
+                    assistant.run(
+                        cmd = command,
+                        query = text,
+                        hypotheses = hypotheses,
+                        onPartial = { partialAnswer ->
+                            _state.update { cur ->
+                                // Only show Stage 1 instant results while we're still on this query.
+                                val thinking = cur.phase as? Phase.Thinking
+                                if (thinking != null && thinking.query == text) {
+                                    cur.copy(phase = Phase.Answered(partialAnswer))
+                                } else cur
+                            }
+                        },
+                    )
+                }
+            }.getOrElse { e -> Log.w(TAG, "assistant failed for '$text'", e); Outcome.Fail(ErrorKind.NotHeard) }
             when (outcome) {
                 is Outcome.Act -> launch(outcome.action)
                 Outcome.Dismiss -> close()

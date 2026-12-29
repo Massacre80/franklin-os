@@ -6,9 +6,11 @@ import android.content.res.Resources
 import android.icu.util.ULocale
 import android.os.LocaleList
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 
 /** One row of the language picker. [info] is the platform's `LocaleStore.LocaleInfo`. */
+@Immutable
 data class LanguageChoice(
     val tag: String,
     /** Native name, e.g. "हिन्दी (भारत)". */

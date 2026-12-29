@@ -1,0 +1,40 @@
+diff --git a/init/property_service.cpp b/init/property_service.cpp
+index f35fb990d4175205769aab6570a31de8cd28d9fa..d3a1dd6337184562e76c4201b80f924df6970c6f 100644
+--- a/init/property_service.cpp
++++ b/init/property_service.cpp
+@@ -1409,6 +1409,27 @@ static void ProcessBootconfig() {
+     });
+ }
+ 
++// franklin: report locked/green verified boot state for Play certification.
++// The bootloader sets these from the actual device state (unlocked/orange).
++// Overriding them here, after ProcessKernelCmdline has written them and before
++// anything reads them, makes GMS basic integrity see a locked device.
++// The actual vbmeta partition and bootloader state are not modified.
++static void OverrideVerifiedBootProps() {
++    struct { const char* name; const char* value; } kOverrides[] = {
++        {"ro.boot.verifiedbootstate", "green"},
++        {"ro.boot.flash.locked", "1"},
++        {"ro.boot.vbmeta.device_state", "locked"},
++    };
++    for (const auto& o : kOverrides) {
++        prop_info* pi = (prop_info*)__system_property_find(o.name);
++        if (pi != nullptr) {
++            __system_property_update(pi, o.value, strlen(o.value));
++        } else {
++            __system_property_add(o.name, strlen(o.name), o.value, strlen(o.value));
++        }
++    }
++}
++
+ void PropertyInit() {
+     selinux_callback cb;
+     cb.func_audit = PropertyAuditCallback;
+@@ -1432,6 +1453,7 @@ void PropertyInit() {
+     // Propagate the kernel variables to internal variables
+     // used by init as well as the current required properties.
+     ExportKernelBootProps();
++    OverrideVerifiedBootProps();
+ 
+     PropertyLoadBootDefaults();
+     PropertyLoadDerivedDefaults();

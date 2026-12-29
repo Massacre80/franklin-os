@@ -42,7 +42,7 @@ internal fun <S> SettingsPages(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onPreviewKeyEvent { transition.isRunning && it.key != Key.Back },
+            .onPreviewKeyEvent { transition.isRunning && it.key != Key.Back && it.key != Key.Escape },
     ) {
         transition.AnimatedContent(
             transitionSpec = {

@@ -11,7 +11,7 @@ sealed interface Command {
     data object Guide : Command
     /** Live TV: by channel name/number ([query]) or group ("news"); [tune] = play right away when exact. */
     data class Live(val query: String?, val group: String?, val tune: Boolean) : Command
-    data class WhatsOn(val channel: String?) : Command
+    data class WhatsOn(val channel: String?, val range: CalendarRange? = null) : Command
     data class Continue(val title: String?) : Command
     data class Calendar(val range: CalendarRange, val title: String?) : Command
     data class OpenApp(val name: String) : Command
@@ -62,8 +62,31 @@ object CommandParser {
             t in setOf("pair", "pair bluetooth", "bluetooth pairing", "pairing mode")
         ) return Command.PairRemote
 
-        Regex("""^what(?:'s| is| are)? (?:on|playing|showing|airing)(?: right)?(?: now| tv| live tv| television)?(?: on (.+))?$""").find(t)?.let {
-            return Command.WhatsOn(it.groupValues[1].ifBlank { null }?.let(::stripChannelWords))
+        // "what's on HBO tonight", "what's on Star Sports", "what's playing on ESPN", "what's on now"
+        Regex("""^what(?:'s| is| are)? (?:on|playing|showing|airing)(?: right)?(?: now)? (?:on |in )(.+?)(?: (tonight|tomorrow|today|later))?$""").find(t)?.let {
+            val target = stripChannelWords(it.groupValues[1])
+            val range = when (it.groupValues[2]) {
+                "tonight", "later" -> CalendarRange.Tonight
+                "tomorrow" -> CalendarRange.Tomorrow
+                "today" -> CalendarRange.Today
+                else -> null
+            }
+            if (target.isNotEmpty() && target != "tv" && target != "live tv" && target != "television") {
+                return Command.WhatsOn(target, range)
+            }
+        }
+        Regex("""^what(?:'s| is| are)? (?:on|playing|showing|airing)(?: right)?(?: now| tv| live tv| television)?$""").find(t)?.let {
+            return Command.WhatsOn(null, null)
+        }
+        // "is cricket on right now?", "is IPL on tonight?"
+        Regex("""^(?:is|are) (.+?) (?:on|playing|airing)(?: right now| now| live| on tv)?(?: (tonight|tomorrow|today))?$""").find(t)?.let {
+            val range = when (it.groupValues[2]) {
+                "tonight" -> CalendarRange.Tonight
+                "tomorrow" -> CalendarRange.Tomorrow
+                "today" -> CalendarRange.Today
+                else -> CalendarRange.Today
+            }
+            return Command.WhatsOn(stripChannelWords(it.groupValues[1]), range)
         }
 
         Regex("""^(?:continue|resume|keep watching|carry on with|pick up|finish)(?: watching)?(?: (.+))?$""").find(t)?.let {
@@ -91,8 +114,13 @@ object CommandParser {
             return Command.OpenApp(it.groupValues[1])
         }
 
-        Regex("""^(?:search(?: for)? |find |look for |play |watch )?(.+?) (?:on|in) (youtube|youtube kids|netflix|prime video|prime|play store|google play|spotify|zee5|hotstar|disney plus|jiocinema|jio cinema|sonyliv|sony liv|mx player|plex|kodi|vlc)$""").find(t)?.let {
-            return Command.Search(it.groupValues[1].removePrefix("the "), null, it.groupValues[2])
+        // Dynamic "<query> on/in <app>" (validated against installed apps in Assistant.kt).
+        Regex("""^(?:search(?: for)? |find |look for |play |watch )?(.+?) (?:on|in) ([a-z0-9][a-z0-9 ]{1,24})$""").find(t)?.let {
+            val qPart = it.groupValues[1].removePrefix("the ").trim()
+            val appPart = it.groupValues[2].trim()
+            if (qPart.isNotEmpty() && appPart !in setOf("live tv", "tv", "guide", "tv guide", "today", "tonight", "tomorrow", "english", "hindi", "4k", "hd")) {
+                return Command.Search(qPart, null, appPart)
+            }
         }
 
         Regex("""^(?:search|search for|find|find me|look for|look up|show me|show)(?: me)? (?:the )?(?:(movie|film|show|series|tv show)s? )?(.+?)(?: (movie|film|show|series)s?)?$""").find(t)?.let {

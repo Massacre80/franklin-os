@@ -9,6 +9,14 @@ TARGET_AMLOGIC_SOC := g12a
 ## Common G12 board config (LineageOS g12-common, patched for plain AOSP - see PATCHES_A17.md)
 include device/amlogic/g12-common/BoardConfigCommon.mk
 
+## Play certification: Jio's firmware was never Google-certified, so there is no certified ID of its own.
+## This is the certified Google TV Streamer ID, used in every partition (same value as device.mk's
+## ro.build.fingerprint). It never changes between our ROMs, so PackagePartitions also looks at the
+## build date to notice an update (patches/frameworks_base.patch).
+BUILD_FINGERPRINT := google/kirkwood/kirkwood:14/UTTK.260317.003/15205007:user/release-keys
+## The system partition has its own setting (otherwise ro.system.build.fingerprint keeps the Jio name).
+BUILD_SYSTEM_FINGERPRINT := $(BUILD_FINGERPRINT)
+
 ## ---------------- SAFETY (never changes on this box) ----------------
 ## No vbmeta, no dtbo, no recovery, no bootloader images are produced or packaged.
 BOARD_AVB_ENABLE := false

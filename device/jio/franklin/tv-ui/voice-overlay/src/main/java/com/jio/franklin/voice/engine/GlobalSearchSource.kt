@@ -11,6 +11,11 @@ import android.content.res.XmlResourceParser
 import android.net.Uri
 import android.os.CancellationSignal
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.xmlpull.v1.XmlPullParser
 
 /** A result from another app's global-search provider (YouTube, Play Store, ...). */
@@ -30,13 +35,27 @@ class GlobalSearchSource(private val context: Context, private val exclude: () -
 
     private val searchables: List<Searchable> by lazy { discover() }
 
-    fun search(query: String, perApp: Int = 6, signal: CancellationSignal? = null): List<AppResult> {
+    suspend fun search(query: String, perApp: Int = 6, signal: CancellationSignal? = null): List<AppResult> = coroutineScope {
         val skip = exclude()
-        return searchables.filter { it.component.packageName != skip }.flatMap { s ->
-            runCatching { querySearchable(s, query, perApp, signal) }
-                .onFailure { Log.w("FranklinAssistant", "global search ${s.authority} failed: ${it.message}") }
-                .getOrDefault(emptyList())
-        }
+        searchables
+            .filter { it.component.packageName != skip }
+            .map { s ->
+                async(Dispatchers.IO) {
+                    val localSignal = CancellationSignal()
+                    signal?.setOnCancelListener { localSignal.cancel() }
+                    try {
+                        withTimeoutOrNull(PER_PROVIDER_TIMEOUT_MS) {
+                            runCatching { querySearchable(s, query, perApp, localSignal) }
+                                .onFailure { Log.w("FranklinAssistant", "global search ${s.authority} failed: ${it.message}") }
+                                .getOrDefault(emptyList())
+                        }.orEmpty()
+                    } finally {
+                        if (!localSignal.isCanceled) localSignal.cancel()
+                    }
+                }
+            }
+            .awaitAll()
+            .flatten()
     }
 
     private fun querySearchable(s: Searchable, query: String, limit: Int, signal: CancellationSignal?): List<AppResult> {
@@ -102,5 +121,8 @@ class GlobalSearchSource(private val context: Context, private val exclude: () -
         return null
     }
 
-    private companion object { const val ANDROID_NS = "http://schemas.android.com/apk/res/android" }
+    private companion object {
+        const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+        const val PER_PROVIDER_TIMEOUT_MS = 1_800L
+    }
 }

@@ -8,13 +8,10 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +26,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
@@ -44,36 +40,36 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
-import com.jio.franklin.ui.components.FranklinM3eSwitch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
@@ -81,25 +77,22 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.jio.franklin.ui.bluetooth.BluetoothAccessory
 import com.jio.franklin.ui.bluetooth.BluetoothUiState
-import com.jio.franklin.ui.components.FranklinBottomSheet
 import com.jio.franklin.ui.components.FranklinButtonGroup
 import com.jio.franklin.ui.components.FranklinConnectedButton
+import com.jio.franklin.ui.components.FranklinDialog
 import com.jio.franklin.ui.components.FranklinDialogOverlay
-import com.jio.franklin.ui.components.FranklinProgressBar
+import com.jio.franklin.ui.components.FranklinInitialFocusEffect
 import com.jio.franklin.ui.components.FranklinSection
 import com.jio.franklin.ui.components.FranklinSettingRow
 import com.jio.franklin.ui.components.FranklinSlider
 import com.jio.franklin.ui.components.FranklinStatusPill
 import com.jio.franklin.ui.components.FranklinStorageBar
+import com.jio.franklin.ui.components.FranklinTextInputDialog
 import com.jio.franklin.ui.components.FranklinToastPill
 import com.jio.franklin.ui.components.FranklinToggleRow
 import com.jio.franklin.ui.components.FranklinTone
-import kotlinx.coroutines.delay
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.animation.animateColorAsState
-import com.jio.franklin.ui.components.franklinSlideItem
 import com.jio.franklin.ui.components.franklinSlideIndicatorHost
+import com.jio.franklin.ui.components.franklinSlideItem
 import com.jio.franklin.ui.components.rememberFranklinSlideIndicator
 import com.jio.franklin.ui.components.tvPointerClick
 import com.jio.franklin.ui.icons.FranklinIcons
@@ -108,6 +101,13 @@ import com.jio.franklin.ui.motion.FranklinStaggerHost
 import com.jio.franklin.ui.motion.franklinEnter
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
+import com.jio.franklin.ui.wifi.FranklinWifiUiState
+import com.jio.franklin.ui.wifi.WifiSecurity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 internal val LocalPaneFirstFocus = compositionLocalOf<FocusRequester?> { null }
 
@@ -160,7 +160,6 @@ sealed interface PaneRequest {
 
 data class TvSettingsUiState(
     val selectedCategory: SettingsCategory = SettingsCategory.Network,
-    val network: NetworkSnapshot = NetworkSnapshot(),
     val display: DisplaySnapshot = DisplaySnapshot(),
     val storage: StorageSnapshot = StorageSnapshot(),
     val usb: UsbSnapshot = UsbSnapshot(),
@@ -171,9 +170,6 @@ data class TvSettingsUiState(
     val accounts: List<AccountItem> = emptyList(),
     val privacySecurity: PrivacySecuritySnapshot = PrivacySecuritySnapshot(),
     val accessibility: AccessibilitySnapshot = AccessibilitySnapshot(),
-    val isWifiConnecting: Boolean = false,
-    val wifiConnectStatus: String? = null,
-    val wifiConnectError: String? = null,
     val paneRequest: PaneRequest? = null,
     /** Bumped by every deep link, so an already-open Settings moves focus to the new pane. */
     val deepLinkNonce: Int = 0,
@@ -185,16 +181,21 @@ data class TvSettingsUiState(
 @Composable
 fun TvSettingsRoot(
     uiState: TvSettingsUiState,
+    wifiState: FranklinWifiUiState,
     btState: BluetoothUiState,
     onPaneRequestHandled: () -> Unit,
     onSelectCategory: (SettingsCategory) -> Unit,
+    onSetWifiVisible: (Boolean) -> Unit,
     onToggleWifi: (Boolean) -> Unit,
     onToggleEthernet: (Boolean) -> Unit,
     onScanWifi: () -> Unit,
-    onConnectWifi: (ssid: String, password: String?, secured: Boolean) -> Unit,
+    onConnectWifi: (ssid: String, password: String?, security: WifiSecurity, hidden: Boolean) -> Unit,
     onConnectSavedWifi: (ssid: String, networkId: Int) -> Unit,
+    onCancelWifiConnect: () -> Unit,
+    onClearWifiFailure: (String) -> Unit,
     onDisconnectWifi: () -> Unit,
     onForgetWifi: (ssid: String, networkId: Int) -> Unit,
+    onOpenCaptivePortal: () -> Unit,
     onSelectDisplayMode: (Int) -> Unit,
     onSelectHdrMode: (Int) -> Unit,
     onSelectMatchFrameRate: (Int) -> Unit,
@@ -202,8 +203,10 @@ fun TvSettingsRoot(
     onSelectAudioOutput: (AudioOutputOption) -> Unit = {},
     onSetMediaVolume: (Int) -> Unit,
     onToggleCec: (Boolean) -> Unit,
+    onToggleCecVolumeControl: (Boolean) -> Unit = {},
     onToggleSystemSounds: (Boolean) -> Unit,
     onToggleBluetooth: (Boolean) -> Unit,
+    onSetBtDiscoverable: (Boolean) -> Unit = {},
     onStartBtScan: () -> Unit,
     onStopBtScan: () -> Unit,
     onCancelBtPairing: () -> Unit = onStopBtScan,
@@ -212,6 +215,7 @@ fun TvSettingsRoot(
     onConnectBtDevice: (BluetoothAccessory) -> Unit,
     onDisconnectBtDevice: (BluetoothAccessory) -> Unit,
     onForgetBtDevice: (BluetoothAccessory) -> Unit,
+    onSetBtHdAudio: (BluetoothAccessory, Boolean) -> Unit = { _, _ -> },
     onUseBtForAudio: (BluetoothAccessory) -> Unit = {},
     onSwitchToTvAudio: () -> Unit = {},
     onConfirmBtPairing: (Boolean) -> Unit,
@@ -224,7 +228,6 @@ fun TvSettingsRoot(
     onUninstallApp: (String) -> Unit,
     onCycleSleepTimer: () -> Unit,
     onToggleScreenSaver: (Boolean) -> Unit,
-    onOpenLanguageSettings: () -> Unit,
     onSelectLocale: (java.util.Locale) -> Unit = {},
     onToggleAutoTime: (Boolean) -> Unit,
     onSelectIme: (String) -> Unit,
@@ -238,14 +241,13 @@ fun TvSettingsRoot(
     onToggleForceRtl: (Boolean) -> Unit,
     onCycleAnimScale: (String, Float) -> Unit,
     onToggleWirelessAdb: (Boolean) -> Unit,
-    onToggleUsbMassStorage: (Boolean) -> Unit,
     onEjectUsbVolume: (String) -> Unit,
     onFactoryReset: () -> Unit,
     onRefreshHardware: () -> Unit,
     onReboot: (String?) -> Unit,
     onAddAccount: () -> Unit = {},
     onSyncAccount: (String, String) -> Unit = { _, _ -> },
-    onRemoveAccount: (String, String) -> Boolean = { _, _ -> false },
+    onRemoveAccount: (String, String, (Boolean) -> Unit) -> Unit = { _, _, cb -> cb(false) },
     onToggleLocation: (Boolean) -> Unit = {},
     onToggleUsageDiagnostics: (Boolean) -> Unit = {},
     onTogglePlayProtect: (Boolean) -> Unit = {},
@@ -268,31 +270,27 @@ fun TvSettingsRoot(
     var isSubpageActive by remember(uiState.selectedCategory) { mutableStateOf(false) }
     var activeRoleSheetName by remember(uiState.selectedCategory) { mutableStateOf<String?>(null) }
     val paneFirstFocus = remember(uiState.selectedCategory) { FocusRequester() }
-    var enterPaneNonce by remember(uiState.selectedCategory) { mutableIntStateOf(0) }
+    var pendingEnterCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var activeToast by remember { mutableStateOf<Pair<String, FranklinTone>?>(null) }
     var toastNonce by remember { mutableIntStateOf(0) }
-    fun showToast(msg: String, tone: FranklinTone = FranklinTone.Info) {
-        activeToast = msg to tone
-        toastNonce++
+    val showToast: (String, FranklinTone) -> Unit = remember {
+        { msg: String, tone: FranklinTone ->
+            activeToast = msg to tone
+            toastNonce++
+        }
     }
     // PIN gate: sensitive actions run only after the security PIN (when one is set) is entered.
     var pinGateRequest by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
-    val pinGate: (String, () -> Unit) -> Unit = { reason, action ->
-        if (uiState.privacySecurity.pinEnabled) pinGateRequest = reason to action else action()
+    val latestPinEnabled by rememberUpdatedState(uiState.privacySecurity.pinEnabled)
+    val pinGate = remember {
+        { reason: String, action: () -> Unit ->
+            if (latestPinEnabled) pinGateRequest = reason to action else action()
+        }
     }
     LaunchedEffect(toastNonce) {
         if (activeToast != null) {
             delay(2800L)
             activeToast = null
-        }
-    }
-    LaunchedEffect(uiState.wifiConnectError) {
-        uiState.wifiConnectError?.let { showToast(it, FranklinTone.Error) }
-    }
-    LaunchedEffect(uiState.wifiConnectStatus) {
-        uiState.wifiConnectStatus?.let { msg ->
-            val tone = if (msg.startsWith("Connected") || msg.startsWith("Forgot")) FranklinTone.Success else FranklinTone.Info
-            showToast(msg, tone)
         }
     }
     val visibleCategories = remember(uiState.devOptions.enabled) {
@@ -302,19 +300,25 @@ fun TvSettingsRoot(
         SettingsCategory.entries.associateWith { FocusRequester() }
     }
 
-    LaunchedEffect(uiState.deepLinkNonce) {
-        // A deep link with its own page (pane request) lets that page take focus.
-        if (uiState.paneRequest is PaneRequest.Access || uiState.paneRequest is PaneRequest.Apps) return@LaunchedEffect
-        // Wait one frame so a newly selected category's sidebar item is composed.
-        delay(16)
-        runCatching { sidebarFocusRequesters[uiState.selectedCategory]?.requestFocus() }
-    }
+    val sidebarHasInitialFocus = uiState.paneRequest !is PaneRequest.Access && uiState.paneRequest !is PaneRequest.Apps
+    FranklinInitialFocusEffect(
+        requester = sidebarFocusRequesters[uiState.selectedCategory] ?: FocusRequester.Default,
+        key = uiState.deepLinkNonce,
+        enabled = sidebarHasInitialFocus,
+    )
 
-    LaunchedEffect(enterPaneNonce) {
-        if (enterPaneNonce > 0) {
-            runCatching { paneFirstFocus.requestFocus() }
-        }
-    }
+    FranklinInitialFocusEffect(
+        requester = paneFirstFocus,
+        key = uiState.selectedCategory to pendingEnterCategory,
+        enabled = pendingEnterCategory == uiState.selectedCategory,
+        onFocused = { pendingEnterCategory = null },
+    )
+
+    val sidebarAlpha by animateFloatAsState(
+        targetValue = if (isSubpageActive) 0.42f else 1f,
+        animationSpec = FranklinMotion.fastEffects(),
+        label = "sidebarAlpha",
+    )
 
     Box(
         modifier = Modifier
@@ -328,7 +332,10 @@ fun TvSettingsRoot(
                     .width(296.dp)
                     .fillMaxHeight()
                     .background(colors.surfaceContainerLow)
-                    .alpha(if (isSubpageActive) 0.42f else 1f)
+                    .graphicsLayer {
+                        alpha = sidebarAlpha
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    }
                     .padding(start = 36.dp, end = 16.dp, top = 24.dp, bottom = 0.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -352,6 +359,7 @@ fun TvSettingsRoot(
                 }
                 LazyColumn(
                     modifier = Modifier
+                        .focusGroup()
                         .focusRestorer(
                             sidebarFocusRequesters[uiState.selectedCategory] ?: FocusRequester.Default,
                         )
@@ -360,24 +368,23 @@ fun TvSettingsRoot(
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    itemsIndexed(visibleCategories, key = { _, cat -> cat.name }) { _, category ->
+                    itemsIndexed(
+                        items = visibleCategories,
+                        key = { _, cat -> cat.name },
+                        contentType = { _, _ -> "sidebar_item" },
+                    ) { _, category ->
                         val active = uiState.selectedCategory == category
                         val itemFocusRequester = sidebarFocusRequesters.getValue(category)
                         var itemFocused by remember { mutableStateOf(false) }
-                        val itemContent by animateColorAsState(
-                            targetValue = when {
-                                itemFocused -> colors.onPrimary
-                                active -> colors.onSurface
-                                else -> colors.onSurfaceVariant
-                            },
-                            animationSpec = FranklinMotion.fastEffects(),
-                            label = "sidebarContent",
-                        )
                         Surface(
                             onClick = {
                                 if (!isSubpageActive) {
-                                    if (uiState.selectedCategory != category) onSelectCategory(category)
-                                    enterPaneNonce++
+                                    if (uiState.selectedCategory != category) {
+                                        pendingEnterCategory = category
+                                        onSelectCategory(category)
+                                    } else if (!runCatching { paneFirstFocus.requestFocus() }.getOrDefault(false)) {
+                                        pendingEnterCategory = category
+                                    }
                                 }
                             },
                             modifier = Modifier
@@ -399,16 +406,17 @@ fun TvSettingsRoot(
                                 }
                                 .onPreviewKeyEvent { ev ->
                                     if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight && !isSubpageActive) {
-                                        if (uiState.selectedCategory != category) onSelectCategory(category)
-                                        val ok = runCatching { paneFirstFocus.requestFocus() }.isSuccess
-                                        if (!ok) enterPaneNonce++
-                                        ok
+                                        if (uiState.selectedCategory != category) {
+                                            pendingEnterCategory = category
+                                            onSelectCategory(category)
+                                            true
+                                        } else {
+                                            val ok = runCatching { paneFirstFocus.requestFocus() }.getOrDefault(false)
+                                            if (!ok) pendingEnterCategory = category
+                                            true
+                                        }
                                     } else false
                                 }
-                                // A click focuses the item (tvPointerClick) and opens its category;
-                                // focus stays on the sidebar, as it does for D-pad moves. (Entering
-                                // the pane from here raced the category change: the pane-entry
-                                // counter is keyed on the category and was reset by it.)
                                 .tvPointerClick(shape = FranklinShapes.SidebarItem, onClick = {
                                     if (!isSubpageActive && uiState.selectedCategory != category) {
                                         onSelectCategory(category)
@@ -418,11 +426,11 @@ fun TvSettingsRoot(
                             // The highlights are drawn by the list (sidebarIndicator), not the row.
                             colors = ClickableSurfaceDefaults.colors(
                                 containerColor = Color.Transparent,
-                                contentColor = itemContent,
+                                contentColor = if (active) colors.onSurface else colors.onSurfaceVariant,
                                 focusedContainerColor = Color.Transparent,
-                                focusedContentColor = itemContent,
+                                focusedContentColor = colors.onPrimary,
                                 pressedContainerColor = Color.Transparent,
-                                pressedContentColor = itemContent,
+                                pressedContentColor = colors.onPrimary,
                             ),
                             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
                         ) {
@@ -470,31 +478,37 @@ fun TvSettingsRoot(
             ) {
                 CompositionLocalProvider(
                     LocalPaneFirstFocus provides paneFirstFocus,
-                    LocalSettingsToast provides { msg, tone -> showToast(msg, tone) },
+                    LocalSettingsToast provides showToast,
                     LocalPinGate provides pinGate,
                 ) {
-                // Category to category: a quick cross-fade in place, then the new pane's sections
-                // arrive staggered (layer translation + alpha only).
+                // Category to category: the new pane glides in the way the sidebar highlight
+                // travelled (the enum order is the sidebar order), then its sections arrive
+                // staggered. Layer translation + alpha only; `using null` = no size animation.
                 AnimatedContent(
                     targetState = uiState.selectedCategory,
-                    transitionSpec = { FranklinMotion.paneTransition() using null },
+                    transitionSpec = {
+                        FranklinMotion.paneTransition(
+                            direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1,
+                        ) using null
+                    },
                     contentAlignment = Alignment.TopStart,
                     label = "settingsCategoryPane",
                 ) { category ->
                 FranklinStaggerHost {
                 when (category) {
-                    SettingsCategory.Network -> NetworkPane(
-                        network = uiState.network,
-                        isConnecting = uiState.isWifiConnecting,
-                        statusNote = uiState.wifiConnectStatus,
-                        errorNote = uiState.wifiConnectError,
+                    SettingsCategory.Network -> NetworkSettingsPane(
+                        wifi = wifiState,
+                        onSetWifiVisible = onSetWifiVisible,
                         onToggleWifi = onToggleWifi,
                         onToggleEthernet = onToggleEthernet,
                         onScanWifi = onScanWifi,
                         onConnectWifi = onConnectWifi,
                         onConnectSavedWifi = onConnectSavedWifi,
+                        onCancelConnect = onCancelWifiConnect,
+                        onClearWifiFailure = onClearWifiFailure,
                         onDisconnectWifi = onDisconnectWifi,
                         onForgetWifi = onForgetWifi,
+                        onOpenCaptivePortal = onOpenCaptivePortal,
                         joinWifiRequest = (uiState.paneRequest as? PaneRequest.JoinWifi)?.ssid,
                         onJoinWifiRequestHandled = onPaneRequestHandled,
                         onSubpageActiveChange = { isSubpageActive = it },
@@ -507,11 +521,12 @@ fun TvSettingsRoot(
                             showToast("Sync requested for $name", FranklinTone.Success)
                         },
                         onRemoveAccount = { name, type ->
-                            val ok = onRemoveAccount(name, type)
-                            showToast(
-                                if (ok) "Removed $name" else "Could not remove $name",
-                                if (ok) FranklinTone.Success else FranklinTone.Error,
-                            )
+                            onRemoveAccount(name, type) { ok ->
+                                showToast(
+                                    if (ok) "Removed $name" else "Could not remove $name",
+                                    if (ok) FranklinTone.Success else FranklinTone.Error,
+                                )
+                            }
                         },
                         onSubpageActiveChange = { isSubpageActive = it },
                     )
@@ -524,12 +539,14 @@ fun TvSettingsRoot(
                         onSelectAudioOutput = onSelectAudioOutput,
                         onSetMediaVolume = onSetMediaVolume,
                         onToggleCec = onToggleCec,
+                        onToggleCecVolumeControl = onToggleCecVolumeControl,
                         onToggleSystemSounds = onToggleSystemSounds,
                         onSubpageActiveChange = { isSubpageActive = it },
                     )
                     SettingsCategory.Remotes -> RemotesAndBluetoothPane(
                         btState = btState,
                         onToggleBluetooth = onToggleBluetooth,
+                        onSetDiscoverable = onSetBtDiscoverable,
                         onStartPairingScan = onStartBtScan,
                         onStopPairingScan = onStopBtScan,
                         onCancelPairing = onCancelBtPairing,
@@ -539,6 +556,7 @@ fun TvSettingsRoot(
                         onDisconnectDevice = onDisconnectBtDevice,
                         onForgetDevice = onForgetBtDevice,
                         onUseForAudio = onUseBtForAudio,
+                        onSetHdAudio = onSetBtHdAudio,
                         onSwitchToTvAudio = onSwitchToTvAudio,
                         onConfirmPairing = onConfirmBtPairing,
                         onRenameDevice = onRenameBtDevice,
@@ -592,7 +610,6 @@ fun TvSettingsRoot(
                             onClearSecurityPin()
                             showToast("Security PIN removed", FranklinTone.Info)
                         },
-                        onShowToast = { msg, tone -> showToast(msg, tone) },
                         accessRequest = uiState.paneRequest as? PaneRequest.Access,
                         onAccessRequestHandled = onPaneRequestHandled,
                         onExitToCaller = onExitToCaller,
@@ -660,13 +677,12 @@ fun TvSettingsRoot(
                         onTogglePointerLocation = onTogglePointerLocation,
                         onToggleForceRtl = onToggleForceRtl,
                         onCycleAnimScale = onCycleAnimScale,
-                        onToggleUsbMassStorage = onToggleUsbMassStorage,
                         onRefreshHardware = onRefreshHardware,
                         onRequestReboot = { label, reason -> confirmRebootReason = label to reason },
                     )
                     SettingsCategory.About -> AboutPane(
                         about = uiState.about,
-                        network = uiState.network,
+                        ipAddress = wifiState.ipAddress,
                         devEnabled = uiState.devOptions.enabled,
                         onUnlockDeveloperOptions = {
                             pinGate("Enter your PIN to turn on developer options") {
@@ -717,106 +733,133 @@ fun TvSettingsRoot(
         }
 
         pinGateRequest?.let { (reason, action) ->
-            val pinState = rememberTextFieldState()
-            val pinFocus = remember { FocusRequester() }
-            val keyboard = LocalSoftwareKeyboardController.current
-            LaunchedEffect(reason) {
-                runCatching { pinFocus.requestFocus() }
-                keyboard?.show()
-            }
-            fun submit() {
-                keyboard?.hide()
-                if (onVerifySecurityPin(pinState.text.toString().trim())) {
-                    pinGateRequest = null
-                    action()
-                } else {
-                    pinState.setTextAndPlaceCursorAtEnd("")
-                    showToast("Incorrect PIN — try again", FranklinTone.Error)
-                }
-            }
-            FranklinDialogOverlay(
-                title = "Enter security PIN",
-                body = reason,
-                primaryLabel = "Continue",
-                onPrimary = { submit() },
-                secondaryLabel = "Cancel",
-                onSecondary = {
-                    keyboard?.hide()
-                    pinGateRequest = null
-                },
-            ) {
-                PinField(state = pinState, focusRequester = pinFocus, onDone = { submit() })
+            key(reason) {
+                val pinState = rememberTextFieldState()
+                FranklinTextInputDialog(
+                    title = "Enter security PIN",
+                    body = reason,
+                    primaryLabel = "Continue",
+                    state = pinState,
+                    placeholder = "PIN",
+                    isPassword = true,
+                    showPasswordToggle = false,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done,
+                    ),
+                    resetKey = reason,
+                    validate = { raw ->
+                        if (onVerifySecurityPin(raw.trim())) {
+                            null
+                        } else {
+                            pinState.setTextAndPlaceCursorAtEnd("")
+                            "Incorrect PIN — try again"
+                        }
+                    },
+                    onConfirm = {
+                        pinGateRequest = null
+                        action()
+                    },
+                    onDismiss = { pinGateRequest = null },
+                )
             }
         }
 
-        // Full-screen M3E Bottom Sheet for Default Apps Role Picker (dims entire screen, centered full-screen)
+        // Scrollable M3E Dialog for Default Apps Role Picker (focus-trapped inside Dialog window)
         val sheetRole = uiState.privacySecurity.defaultAppRoles.firstOrNull { it.roleName == activeRoleSheetName }
         if (sheetRole != null) {
-            BackHandler { activeRoleSheetName = null }
-            val sheetFirstFocus = remember { FocusRequester() }
-            LaunchedEffect(sheetRole.roleName) { runCatching { sheetFirstFocus.requestFocus() } }
-            FranklinBottomSheet(
+            val sheetCtx = LocalContext.current
+            FranklinDialog(
+                onDismiss = { activeRoleSheetName = null },
                 title = sheetRole.title,
                 subtitle = "Active: ${sheetRole.currentHolderLabel}",
-                onDismiss = { activeRoleSheetName = null },
+                contentInset = 0.dp,
             ) {
-                if (sheetRole.candidates.isEmpty()) {
-                    FranklinSettingRow(
-                        title = "No eligible apps installed",
-                        position = FranklinShapes.GroupPosition.Single,
-                        showChevron = false,
-                        onClick = { activeRoleSheetName = null },
-                        modifier = Modifier.focusRequester(sheetFirstFocus),
-                    )
-                } else {
-                    val sheetCtx = LocalContext.current
-                    sheetRole.candidates.forEachIndexed { idx, cand ->
-                        val selected = cand.packageName == sheetRole.currentHolderPackage
-                        val iconBmp by produceState<ImageBitmap?>(
-                            initialValue = appIconCache.get(cand.packageName),
-                            cand.packageName,
-                        ) {
-                            value = withContext(Dispatchers.IO) { loadAppIcon(sheetCtx, cand.packageName) }
+                val sheetFirstFocus = remember(sheetRole.roleName) { FocusRequester() }
+                val activeIdx = sheetRole.candidates.indexOfFirst { it.packageName == sheetRole.currentHolderPackage }.coerceAtLeast(0)
+                val roleListState = rememberLazyListState()
+                LaunchedEffect(sheetRole.roleName, activeIdx) {
+                    if (sheetRole.candidates.isNotEmpty()) roleListState.scrollToItem(activeIdx)
+                }
+                FranklinInitialFocusEffect(
+                    requester = sheetFirstFocus,
+                    key = sheetRole.roleName,
+                )
+                LazyColumn(
+                    state = roleListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .focusGroup()
+                        .focusRestorer(),
+                    verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
+                ) {
+                    if (sheetRole.candidates.isEmpty()) {
+                        item(key = "empty", contentType = "row") {
+                            FranklinSettingRow(
+                                title = "No eligible apps installed",
+                                position = FranklinShapes.GroupPosition.Single,
+                                showChevron = false,
+                                onClick = { activeRoleSheetName = null },
+                                modifier = Modifier.focusRequester(sheetFirstFocus),
+                            )
                         }
-                        FranklinSettingRow(
-                            title = cand.label,
-                            subtitle = cand.packageName,
-                            position = FranklinShapes.groupPosition(idx, sheetRole.candidates.size),
-                            showChevron = false,
-                            leadingContent = {
-                                if (iconBmp != null) {
-                                    Image(
-                                        bitmap = iconBmp!!,
-                                        contentDescription = cand.label,
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(RoundedCornerShape(8.dp)),
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = FranklinIcons.Tv,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(22.dp),
-                                    )
+                    } else {
+                        itemsIndexed(
+                            items = sheetRole.candidates,
+                            key = { _, cand -> cand.packageName },
+                            contentType = { _, _ -> "role_candidate" },
+                        ) { idx, cand ->
+                            val selected = cand.packageName == sheetRole.currentHolderPackage
+                            val iconBmp by produceState<ImageBitmap?>(
+                                initialValue = appIconCache.get(cand.packageName),
+                                cand.packageName,
+                            ) {
+                                if (value == null) {
+                                    value = withContext(Dispatchers.IO) { loadAppIcon(sheetCtx, cand.packageName) }
                                 }
-                            },
-                            onClick = {
-                                onSetDefaultAppRole(sheetRole.roleName, cand.packageName)
-                                showToast("Default ${sheetRole.title.lowercase()} updated", FranklinTone.Success)
-                                activeRoleSheetName = null
-                            },
-                            modifier = if (idx == 0) Modifier.focusRequester(sheetFirstFocus) else Modifier,
-                            trailingContent = if (selected) {
-                                { focused ->
-                                    Icon(
-                                        imageVector = FranklinIcons.CheckCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = if (focused) colors.onPrimary else colors.success,
-                                    )
-                                }
-                            } else null,
-                        )
+                            }
+                            FranklinSettingRow(
+                                title = cand.label,
+                                subtitle = cand.packageName,
+                                position = FranklinShapes.groupPosition(idx, sheetRole.candidates.size),
+                                showChevron = false,
+                                leadingContent = {
+                                    if (iconBmp != null) {
+                                        Image(
+                                            bitmap = iconBmp!!,
+                                            contentDescription = cand.label,
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(AppRowIconShape),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = FranklinIcons.Tv,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    onSetDefaultAppRole(sheetRole.roleName, cand.packageName)
+                                    showToast("Default ${sheetRole.title.lowercase()} updated", FranklinTone.Success)
+                                    activeRoleSheetName = null
+                                },
+                                modifier = if (idx == activeIdx) Modifier.focusRequester(sheetFirstFocus) else Modifier,
+                                trailingContent = if (selected) {
+                                    { focused ->
+                                        Icon(
+                                            imageVector = FranklinIcons.CheckCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (focused) colors.onPrimary else colors.success,
+                                        )
+                                    }
+                                } else null,
+                            )
+                        }
                     }
                 }
             }
@@ -834,6 +877,15 @@ fun TvSettingsRoot(
 }
 
 private val BackButtonShape = RoundedCornerShape(12.dp)
+private val RecentCardShape = RoundedCornerShape(16.dp)
+private val AppRowIconShape = RoundedCornerShape(8.dp)
+private val LegendDotShape = RoundedCornerShape(4.dp)
+private val FontScaleOptions = listOf(
+    0.85f to "Small (0.85x)",
+    1.0f to "Default (1.0x)",
+    1.15f to "Large (1.15x)",
+    1.30f to "Largest (1.30x)",
+)
 
 @Composable
 internal fun SettingsSubpageHeader(
@@ -876,554 +928,6 @@ internal fun SettingsSubpageHeader(
     }
 }
 
-private enum class NetworkSubpage { Main, WifiNetworks, WifiDetails, Ethernet }
-
-@Composable
-private fun NetworkPane(
-    network: NetworkSnapshot,
-    isConnecting: Boolean,
-    statusNote: String?,
-    errorNote: String?,
-    onToggleWifi: (Boolean) -> Unit,
-    onToggleEthernet: (Boolean) -> Unit,
-    onScanWifi: () -> Unit,
-    onConnectWifi: (ssid: String, password: String?, secured: Boolean) -> Unit,
-    onConnectSavedWifi: (ssid: String, networkId: Int) -> Unit,
-    onDisconnectWifi: () -> Unit,
-    onForgetWifi: (ssid: String, networkId: Int) -> Unit,
-    joinWifiRequest: String? = null,
-    onJoinWifiRequestHandled: () -> Unit = {},
-    onSubpageActiveChange: (Boolean) -> Unit = {},
-) {
-    val colors = FranklinTheme.colors
-    var promptNetwork by remember { mutableStateOf<WifiScanItem?>(null) }
-    var promptSavedAction by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var confirmForget by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var subpage by remember { mutableStateOf(NetworkSubpage.Main) }
-    var detailBackTarget by remember { mutableStateOf(NetworkSubpage.WifiNetworks) }
-    val passwordState = rememberTextFieldState()
-
-    LaunchedEffect(subpage) {
-        onSubpageActiveChange(subpage != NetworkSubpage.Main)
-    }
-
-    // Deep link from Quick Settings: show the Wi-Fi list and, once the scan lists the network,
-    // its password prompt. A network that is no longer in range just leaves the list open.
-    LaunchedEffect(joinWifiRequest, network.networks) {
-        val ssid = joinWifiRequest ?: return@LaunchedEffect
-        subpage = NetworkSubpage.WifiNetworks
-        if (network.networks.isEmpty()) return@LaunchedEffect
-        network.networks.firstOrNull { it.ssid == ssid }?.let { target ->
-            passwordState.setTextAndPlaceCursorAtEnd("")
-            promptNetwork = target
-        }
-        onJoinWifiRequestHandled()
-    }
-
-    BackHandler(enabled = subpage != NetworkSubpage.Main && promptNetwork == null && promptSavedAction == null && confirmForget == null) {
-        subpage = if (subpage == NetworkSubpage.WifiDetails) detailBackTarget else NetworkSubpage.Main
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        SettingsPages(subpage, { it.ordinal }, "networkSubpage") { shownPage ->
-        when (shownPage) {
-            NetworkSubpage.Ethernet -> {
-                val eth = network.ethernet
-                val firstFocus = remember { FocusRequester() }
-                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
-                LazyColumn(
-                    modifier = Modifier.focusRestorer(),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    item {
-                        SettingsSubpageHeader(
-                            title = "Ethernet (eth0)",
-                            subtitle = if (eth.linkUp) "Wired RJ45 link active" else "Connect an Ethernet cable to the rear RJ45 port.",
-                            onBack = { subpage = NetworkSubpage.Main },
-                        )
-                    }
-                    item {
-                        FranklinSection(title = "Interface Control") {
-                            FranklinToggleRow(
-                                title = "Enable Ethernet",
-                                subtitle = if (eth.linkUp) "Link Up · ${if (eth.speedMbps > 0) "${eth.speedMbps} Mbps" else "Auto"}" else "Cable unplugged",
-                                leadingIcon = FranklinIcons.Ethernet,
-                                checked = eth.enabled,
-                                position = FranklinShapes.GroupPosition.First,
-                                onToggle = onToggleEthernet,
-                                modifier = Modifier.focusRequester(firstFocus),
-                            )
-                            FranklinSettingRow(
-                                title = "Link Status",
-                                value = if (eth.linkUp) "CONNECTED (${if (eth.speedMbps > 0) "${eth.speedMbps} Mbps" else "UP"})" else "DISCONNECTED",
-                                valueMonospace = true,
-                                position = FranklinShapes.GroupPosition.Last,
-                                showChevron = false,
-                                onClick = onScanWifi,
-                            )
-                        }
-                    }
-                    item {
-                        FranklinSection(title = "IPv4 & Hardware") {
-                            FranklinSettingRow("IPv4 Address", FranklinShapes.GroupPosition.First, {}, value = eth.ipAddress, valueMonospace = true, showChevron = false)
-                            FranklinSettingRow("Default Gateway", FranklinShapes.GroupPosition.Middle, {}, value = eth.gateway, valueMonospace = true, showChevron = false)
-                            FranklinSettingRow("DNS Servers", FranklinShapes.GroupPosition.Middle, {}, value = eth.dnsServers, valueMonospace = true, showChevron = false)
-                            FranklinSettingRow("Hardware MAC", FranklinShapes.GroupPosition.Last, {}, value = eth.macAddress, valueMonospace = true, showChevron = false)
-                        }
-                    }
-                }
-            }
-
-            NetworkSubpage.WifiDetails -> {
-                val connected = network.connectedWifi
-                val firstFocus = remember { FocusRequester() }
-                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
-                LazyColumn(
-                    modifier = Modifier.focusRestorer(),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    item {
-                        SettingsSubpageHeader(
-                            title = connected?.ssid ?: "Wi-Fi Details",
-                            subtitle = if (connected != null) {
-                                "Connected · ${connected.band} · ${connected.linkSpeedMbps} Mbps · ${connected.signalLabel}"
-                            } else {
-                                "Not currently connected to Wi-Fi"
-                            },
-                            onBack = { subpage = detailBackTarget },
-                        )
-                    }
-                    if (connected != null) {
-                        item {
-                            FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
-                                FranklinConnectedButton(
-                                    text = "Disconnect",
-                                    position = FranklinShapes.GroupPosition.First,
-                                    onClick = {
-                                        onDisconnectWifi()
-                                        subpage = detailBackTarget
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .focusRequester(firstFocus),
-                                )
-                                FranklinConnectedButton(
-                                    text = "Forget Network",
-                                    position = FranklinShapes.GroupPosition.Last,
-                                    destructive = true,
-                                    onClick = {
-                                        confirmForget = connected.ssid to connected.networkId
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        item {
-                            FranklinSection(title = "Signal & Link") {
-                                FranklinSettingRow("Status", FranklinShapes.GroupPosition.First, {}, value = "Connected", valueMonospace = false, showChevron = false)
-                                FranklinSettingRow("Signal Strength", FranklinShapes.GroupPosition.Middle, {}, value = "${connected.signalLabel} (${connected.rssi} dBm)", valueMonospace = true, showChevron = false)
-                                FranklinSettingRow("Frequency", FranklinShapes.GroupPosition.Middle, {}, value = "${connected.band} (${connected.frequencyMhz} MHz)", valueMonospace = true, showChevron = false)
-                                FranklinSettingRow("Link Speed", FranklinShapes.GroupPosition.Middle, {}, value = if (connected.linkSpeedMbps > 0) "${connected.linkSpeedMbps} Mbps" else "—", valueMonospace = true, showChevron = false)
-                                FranklinSettingRow("Security", FranklinShapes.GroupPosition.Last, {}, value = connected.security, valueMonospace = true, showChevron = false)
-                            }
-                        }
-                        item {
-                            FranklinSection(title = "Network Details") {
-                                FranklinSettingRow("IPv4 Address", FranklinShapes.GroupPosition.First, {}, value = connected.ipAddress, valueMonospace = true, showChevron = false)
-                                FranklinSettingRow("Gateway", FranklinShapes.GroupPosition.Middle, {}, value = connected.gateway, valueMonospace = true, showChevron = false)
-                                FranklinSettingRow("DNS Servers", FranklinShapes.GroupPosition.Middle, {}, value = connected.dnsServers, valueMonospace = true, showChevron = false)
-                                FranklinSettingRow("Wi-Fi MAC", FranklinShapes.GroupPosition.Last, {}, value = connected.macAddress, valueMonospace = true, showChevron = false)
-                            }
-                        }
-                    }
-                }
-            }
-
-            NetworkSubpage.WifiNetworks -> {
-                val connected = network.connectedWifi
-                val available = remember(network.networks, connected?.ssid) {
-                    network.networks.filter { !it.isConnected && it.ssid != connected?.ssid }
-                }
-                val otherSaved = remember(network.savedNetworks, connected?.ssid) {
-                    network.savedNetworks.filter { !it.isConnected && it.ssid != connected?.ssid }
-                }
-                val firstFocus = remember { FocusRequester() }
-                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
-                LazyColumn(
-                    modifier = Modifier.focusRestorer(),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    item {
-                        SettingsSubpageHeader(
-                            title = "Wi-Fi Networks",
-                            subtitle = errorNote ?: statusNote ?: if (connected != null) {
-                                "Connected to ${connected.ssid} (${connected.band} · ${connected.ipAddress})"
-                            } else if (network.wifiEnabled) {
-                                "Select a network to connect. Dual-band 2.4 & 5 GHz SSIDs are grouped automatically."
-                            } else {
-                                "Turn Wi-Fi on to scan for networks."
-                            },
-                            onBack = { subpage = NetworkSubpage.Main },
-                        )
-                    }
-                    if (isConnecting) {
-                        item {
-                            FranklinProgressBar(progress = null, modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                    item {
-                        FranklinSection(title = "Wi-Fi") {
-                            FranklinToggleRow(
-                                title = "Use Wi-Fi",
-                                subtitle = if (network.wifiEnabled) "Interface ${network.interfaceName}" else "Turned off",
-                                leadingIcon = FranklinIcons.Wifi,
-                                checked = network.wifiEnabled,
-                                position = FranklinShapes.GroupPosition.Single,
-                                onToggle = onToggleWifi,
-                                modifier = Modifier.focusRequester(firstFocus),
-                            )
-                        }
-                    }
-                    if (network.wifiEnabled && connected != null) {
-                        item {
-                            FranklinSection(title = "Connected Network") {
-                                FranklinSettingRow(
-                                    title = connected.ssid,
-                                    subtitle = "Connected · ${connected.band} · ${connected.linkSpeedMbps} Mbps · ${connected.signalLabel}",
-                                    leadingIcon = FranklinIcons.Wifi,
-                                    value = "Details",
-                                    valueMonospace = false,
-                                    position = FranklinShapes.GroupPosition.Single,
-                                    onClick = {
-                                        detailBackTarget = NetworkSubpage.WifiNetworks
-                                        subpage = NetworkSubpage.WifiDetails
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    if (network.wifiEnabled) {
-                    item {
-                        FranklinSection(title = "Available Networks", trailing = "${available.size} FOUND") {
-                            if (available.isEmpty()) {
-                                FranklinSettingRow(
-                                    title = "Scan for Wi-Fi networks",
-                                    subtitle = "Press OK to run a live scan",
-                                    leadingIcon = FranklinIcons.Refresh,
-                                    position = FranklinShapes.GroupPosition.Single,
-                                    onClick = onScanWifi,
-                                )
-                            } else {
-                                available.forEachIndexed { idx, net ->
-                                    FranklinSettingRow(
-                                        title = net.ssid,
-                                        subtitle = buildString {
-                                            if (net.isSaved) append("Saved · ")
-                                            append("${net.signalLabel} · ${net.securityLabel}")
-                                        },
-                                        leadingIcon = FranklinIcons.Wifi,
-                                        value = "${net.band} · ${net.rssi} dBm",
-                                        valueMonospace = true,
-                                        position = FranklinShapes.groupPosition(idx, available.size),
-                                        onClick = {
-                                            when {
-                                                net.isSaved && net.savedNetworkId >= 0 -> {
-                                                    promptSavedAction = net.ssid to net.savedNetworkId
-                                                }
-                                                net.secured -> {
-                                                    passwordState.setTextAndPlaceCursorAtEnd("")
-                                                    promptNetwork = net
-                                                }
-                                                else -> onConnectWifi(net.ssid, null, false)
-                                            }
-                                        },
-                                        trailingContent = if (net.secured) {
-                                            { focused ->
-                                                Icon(
-                                                    imageVector = FranklinIcons.Lock,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(14.dp),
-                                                    tint = if (focused) colors.onPrimary else colors.onSurfaceMuted,
-                                                )
-                                            }
-                                        } else null,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (otherSaved.isNotEmpty()) {
-                        item {
-                            FranklinSection(title = "Saved Networks", trailing = "${otherSaved.size} SAVED") {
-                                otherSaved.forEachIndexed { idx, saved ->
-                                    FranklinSettingRow(
-                                        title = saved.ssid,
-                                        subtitle = "Saved · Press OK to connect or forget",
-                                        leadingIcon = FranklinIcons.Wifi,
-                                        value = "Manage",
-                                        valueMonospace = false,
-                                        position = FranklinShapes.groupPosition(idx, otherSaved.size),
-                                        onClick = { promptSavedAction = saved.ssid to saved.networkId },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        FranklinSection(title = "Actions") {
-                            FranklinSettingRow(
-                                title = "Rescan Wi-Fi networks",
-                                subtitle = "Refresh nearby 2.4 GHz & 5 GHz access points",
-                                leadingIcon = FranklinIcons.Refresh,
-                                position = FranklinShapes.GroupPosition.Single,
-                                showChevron = false,
-                                onClick = onScanWifi,
-                            )
-                        }
-                    }
-                    }
-                }
-            }
-
-            NetworkSubpage.Main -> {
-                val connected = network.connectedWifi
-                LazyColumn(
-                    modifier = Modifier.focusRestorer(),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("Network & Internet", style = FranklinTheme.typography.screenTitle, color = colors.onSurface)
-                                Text(
-                                    errorNote ?: statusNote ?: if (connected != null) {
-                                        "Connected to ${connected.ssid} (${connected.band} · ${connected.linkSpeedMbps} Mbps)"
-                                    } else {
-                                        "Wi-Fi networks, wired Ethernet, and IP telemetry."
-                                    },
-                                    style = FranklinTheme.typography.body,
-                                    color = if (errorNote != null) colors.error else colors.onSurfaceVariant,
-                                )
-                            }
-                            FranklinStatusPill(
-                                text = when {
-                                    isConnecting -> "CONNECTING"
-                                    network.transportLabel == "Disconnected" -> "OFFLINE"
-                                    network.hasInternet -> "INTERNET OK"
-                                    else -> "NO INTERNET"
-                                },
-                                leadingIcon = FranklinIcons.Globe,
-                                iconTint = when {
-                                    isConnecting -> colors.warning
-                                    network.transportLabel == "Disconnected" -> colors.error
-                                    network.hasInternet -> colors.success
-                                    else -> colors.warning
-                                },
-                            )
-                        }
-                    }
-                    if (isConnecting) {
-                        item {
-                            FranklinProgressBar(progress = null, modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                    item {
-                        FranklinSection(title = "Connections") {
-                            FranklinSettingRow(
-                                title = "Wi-Fi",
-                                subtitle = when {
-                                    !network.wifiEnabled -> "Off · Press OK to turn on or manage networks"
-                                    connected != null -> "${connected.ssid} · ${connected.band} · ${connected.linkSpeedMbps} Mbps"
-                                    else -> "On · Not connected · ${network.networks.size} networks available"
-                                },
-                                leadingIcon = FranklinIcons.Wifi,
-                                value = when {
-                                    !network.wifiEnabled -> "Off"
-                                    connected != null -> connected.signalLabel
-                                    else -> "On"
-                                },
-                                valueMonospace = false,
-                                position = FranklinShapes.GroupPosition.First,
-                                onClick = {
-                                    if (network.wifiEnabled) onScanWifi()
-                                    subpage = NetworkSubpage.WifiNetworks
-                                },
-                                modifier = Modifier.paneFirstFocusTarget(),
-                            )
-                            FranklinSettingRow(
-                                title = "Ethernet (RJ45)",
-                                subtitle = if (network.ethernet.linkUp) "IP ${network.ethernet.ipAddress}" else "Cable unplugged · eth0",
-                                leadingIcon = FranklinIcons.Ethernet,
-                                value = if (network.ethernet.linkUp) "${network.ethernet.speedMbps.takeIf { it > 0 } ?: 100} Mbps" else "Unplugged",
-                                valueMonospace = network.ethernet.linkUp,
-                                position = FranklinShapes.GroupPosition.Last,
-                                onClick = { subpage = NetworkSubpage.Ethernet },
-                            )
-                        }
-                    }
-                    item {
-                        FranklinSection(title = "Active IP Telemetry") {
-                            FranklinSettingRow(
-                                title = "IPv4 Address",
-                                value = network.ipAddress,
-                                valueMonospace = true,
-                                position = FranklinShapes.GroupPosition.First,
-                                showChevron = false,
-                                onClick = onScanWifi,
-                            )
-                            FranklinSettingRow(
-                                title = "Gateway",
-                                value = network.gateway,
-                                valueMonospace = true,
-                                position = FranklinShapes.GroupPosition.Middle,
-                                showChevron = false,
-                                onClick = onScanWifi,
-                            )
-                            FranklinSettingRow(
-                                title = "DNS Servers",
-                                value = network.dnsServers,
-                                valueMonospace = true,
-                                position = FranklinShapes.GroupPosition.Last,
-                                showChevron = false,
-                                onClick = onScanWifi,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        }
-
-        promptSavedAction?.let { (ssid, netId) ->
-            BackHandler { promptSavedAction = null }
-            FranklinDialogOverlay(
-                title = ssid,
-                body = "This Wi-Fi network is already saved on your JHSD200. Connect using the saved credentials or forget it.",
-                primaryLabel = "Connect",
-                onPrimary = {
-                    promptSavedAction = null
-                    onConnectSavedWifi(ssid, netId)
-                },
-                secondaryLabel = "Forget",
-                onSecondary = {
-                    promptSavedAction = null
-                    confirmForget = ssid to netId
-                },
-            )
-        }
-
-        confirmForget?.let { (ssid, netId) ->
-            BackHandler { confirmForget = null }
-            FranklinDialogOverlay(
-                title = "Forget $ssid?",
-                body = "Your JHSD200 will disconnect and remove the saved password for $ssid.",
-                primaryLabel = "Forget",
-                destructive = true,
-                onPrimary = {
-                    confirmForget = null
-                    onForgetWifi(ssid, netId)
-                    if (subpage == NetworkSubpage.WifiDetails) {
-                        subpage = detailBackTarget
-                    }
-                },
-                secondaryLabel = "Cancel",
-                onSecondary = { confirmForget = null },
-            )
-        }
-
-        promptNetwork?.let { net ->
-            val passwordFocus = remember { FocusRequester() }
-            val keyboardController = LocalSoftwareKeyboardController.current
-            var inputFocused by remember { mutableStateOf(false) }
-            var showPassword by remember { mutableStateOf(false) }
-
-            LaunchedEffect(net.ssid) {
-                runCatching { passwordFocus.requestFocus() }
-                keyboardController?.show()
-            }
-
-            FranklinDialogOverlay(
-                title = "Connect to ${net.ssid}",
-                body = "Enter the WPA2/WPA3 passphrase for ${net.ssid} (${net.band}).",
-                primaryLabel = "Connect",
-                onPrimary = {
-                    val pwd = passwordState.text.toString()
-                    keyboardController?.hide()
-                    promptNetwork = null
-                    onConnectWifi(net.ssid, pwd, true)
-                },
-                secondaryLabel = "Cancel",
-                onSecondary = {
-                    keyboardController?.hide()
-                    promptNetwork = null
-                },
-                extraContent = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colors.surfaceContainerLow)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (inputFocused) colors.primary else colors.outlineStrong,
-                                    shape = RoundedCornerShape(12.dp),
-                                )
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (passwordState.text.isEmpty()) {
-                                Text(
-                                    text = "Enter Wi-Fi password",
-                                    style = FranklinTheme.typography.body,
-                                    color = colors.onSurfaceMuted,
-                                )
-                            }
-                            BasicSecureTextField(
-                                state = passwordState,
-                                textObfuscationMode = if (showPassword) {
-                                    TextObfuscationMode.Visible
-                                } else {
-                                    TextObfuscationMode.RevealLastTyped
-                                },
-                                textStyle = FranklinTheme.typography.rowTitle.copy(color = colors.onSurface),
-                                cursorBrush = SolidColor(colors.primary),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                onKeyboardAction = {
-                                    val pwd = passwordState.text.toString()
-                                    keyboardController?.hide()
-                                    promptNetwork = null
-                                    onConnectWifi(net.ssid, pwd, true)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(passwordFocus)
-                                    .onFocusChanged { inputFocused = it.isFocused },
-                            )
-                        }
-                        FranklinToggleRow(
-                            title = "Show password",
-                            leadingIcon = if (showPassword) FranklinIcons.Eye else FranklinIcons.EyeOff,
-                            checked = showPassword,
-                            position = FranklinShapes.GroupPosition.Single,
-                            onToggle = { showPassword = it },
-                        )
-                    }
-                },
-            )
-        }
-    }
-}
-
 private enum class DisplaySubpage { Main, Resolution, HdrAndFrameRate, AudioOutput, SurroundAudio }
 
 @Composable
@@ -1436,6 +940,7 @@ private fun DisplaySoundPane(
     onSelectAudioOutput: (AudioOutputOption) -> Unit,
     onSetMediaVolume: (Int) -> Unit,
     onToggleCec: (Boolean) -> Unit,
+    onToggleCecVolumeControl: (Boolean) -> Unit,
     onToggleSystemSounds: (Boolean) -> Unit,
     onSubpageActiveChange: (Boolean) -> Unit = {},
 ) {
@@ -1459,22 +964,24 @@ private fun DisplaySoundPane(
                 val firstFocus = remember { FocusRequester() }
                 // "Show all modes" opens by itself when the active mode is one of the extra ones.
                 var showAll by remember { mutableStateOf(display.moreModes.any { it.modeId == display.currentModeId }) }
-                val rows = if (showAll) display.supportedModes + display.moreModes else display.supportedModes
+                val rows = remember(showAll, display.supportedModes, display.moreModes) {
+                    if (showAll) display.supportedModes + display.moreModes else display.supportedModes
+                }
                 val focusIdx = rows.indexOfFirst { it.modeId == display.currentModeId }.coerceAtLeast(0)
-                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+                FranklinInitialFocusEffect(requester = firstFocus, key = "display_resolution")
                 LazyColumn(
-                    modifier = Modifier.focusRestorer(),
+                    modifier = Modifier.focusGroup().focusRestorer(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item {
+                    item(key = "header", contentType = "header") {
                         SettingsSubpageHeader(
                             title = "Resolution",
                             subtitle = "Now: ${display.currentModeLabel}. Videos switch to their own frame rate when Match frame rate is on.",
                             onBack = { subpage = DisplaySubpage.Main },
                         )
                     }
-                    item {
+                    item(key = "modes", contentType = "section") {
                         FranklinSection(title = "Resolution") {
                             rows.forEachIndexed { idx, mode ->
                                 FranklinSettingRow(
@@ -1499,7 +1006,7 @@ private fun DisplaySoundPane(
                         }
                     }
                     if (display.moreModes.isNotEmpty()) {
-                        item {
+                        item(key = "more_modes", contentType = "section") {
                             FranklinSection(title = "More") {
                                 FranklinSettingRow(
                                     title = if (showAll) "Show fewer modes" else "Show all modes",
@@ -1519,20 +1026,20 @@ private fun DisplaySoundPane(
                 val fpsOptions = DisplaySoundChoices.matchFrameRate.options
                 val firstFocus = remember { FocusRequester() }
                 val focusIdx = hdrOptions.indexOfFirst { it.value == display.hdrConversionMode }.coerceAtLeast(0)
-                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+                FranklinInitialFocusEffect(requester = firstFocus, key = "display_hdr")
                 LazyColumn(
-                    modifier = Modifier.focusRestorer(),
+                    modifier = Modifier.focusGroup().focusRestorer(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item {
+                    item(key = "header", contentType = "header") {
                         SettingsSubpageHeader(
                             title = "HDR & Frame Rate",
                             subtitle = "TV supports: ${display.hdrSupported}",
                             onBack = { subpage = DisplaySubpage.Main },
                         )
                     }
-                    item {
+                    item(key = "hdr", contentType = "section") {
                         FranklinSection(title = "Dynamic Range Policy") {
                             hdrOptions.forEachIndexed { idx, choice ->
                                 FranklinSettingRow(
@@ -1556,7 +1063,7 @@ private fun DisplaySoundPane(
                             }
                         }
                     }
-                    item {
+                    item(key = "fps", contentType = "section") {
                         FranklinSection(title = "Match Content Frame Rate") {
                             fpsOptions.forEachIndexed { idx, choice ->
                                 FranklinSettingRow(
@@ -1586,34 +1093,28 @@ private fun DisplaySoundPane(
                 val options = display.audioOutputOptions
                 val firstFocus = remember { FocusRequester() }
                 val focusIdx = options.indexOfFirst { it.isActive || it.isPreferred }.coerceAtLeast(0)
-                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+                FranklinInitialFocusEffect(requester = firstFocus, key = "display_audio_out", enabled = options.isNotEmpty())
                 LazyColumn(
-                    modifier = Modifier.focusRestorer(),
+                    modifier = Modifier.focusGroup().focusRestorer(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item(key = "header") {
+                    item(key = "header", contentType = "header") {
                         SettingsSubpageHeader(
                             title = "Audio Output",
                             subtitle = "Playing now: ${display.activeAudioOutputLabel}",
                             onBack = { subpage = DisplaySubpage.Main },
                         )
                     }
-                    item(key = "outputs") {
+                    item(key = "outputs", contentType = "section") {
                         FranklinSection(
                             title = "Output Device",
                             trailing = if (display.audioOutputAuto) "AUTO" else "MANUAL",
                         ) {
                             if (options.isEmpty()) {
-                                FranklinSettingRow(
-                                    title = "HDMI Audio",
-                                    subtitle = "Default TV audio output",
-                                    leadingIcon = FranklinIcons.Tv,
-                                    value = "Active",
-                                    showChevron = false,
-                                    position = FranklinShapes.GroupPosition.Single,
-                                    onClick = {},
-                                    modifier = Modifier.focusRequester(firstFocus),
+                                SettingsNoteRow(
+                                    text = "HDMI Audio is active as the default TV audio output.",
+                                    icon = FranklinIcons.Tv,
                                 )
                             } else {
                                 options.forEachIndexed { idx, opt ->
@@ -1658,20 +1159,20 @@ private fun DisplaySoundPane(
                 val surroundOptions = DisplaySoundChoices.surround.options
                 val firstFocus = remember { FocusRequester() }
                 val focusIdx = surroundOptions.indexOfFirst { it.value == display.surroundMode }.coerceAtLeast(0)
-                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+                FranklinInitialFocusEffect(requester = firstFocus, key = "display_surround")
                 LazyColumn(
-                    modifier = Modifier.focusRestorer(),
+                    modifier = Modifier.focusGroup().focusRestorer(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item {
+                    item(key = "header", contentType = "header") {
                         SettingsSubpageHeader(
                             title = "Surround Sound",
                             subtitle = "Playing now: ${display.activeAudioOutputLabel}",
                             onBack = { subpage = DisplaySubpage.Main },
                         )
                     }
-                    item {
+                    item(key = "surround", contentType = "section") {
                         FranklinSection(title = "Surround Sound Format") {
                             surroundOptions.forEachIndexed { idx, choice ->
                                 FranklinSettingRow(
@@ -1695,53 +1196,28 @@ private fun DisplaySoundPane(
                             }
                         }
                     }
-                    if (display.audioOutputOptions.isNotEmpty()) {
-                        item {
-                            FranklinSection(title = "Audio Output") {
-                                display.audioOutputOptions.forEachIndexed { idx, opt ->
-                                    val isChosen = opt.isPreferred || (opt.kind == AudioOutputKind.Auto && display.audioOutputAuto)
-                                    FranklinSettingRow(
-                                        title = opt.label,
-                                        subtitle = if (opt.isActive) "Playing now · ${opt.subtitle}" else opt.subtitle,
-                                        leadingIcon = audioOutputIcon(opt.kind),
-                                        value = if (opt.isActive) "Active" else null,
-                                        position = FranklinShapes.groupPosition(idx, display.audioOutputOptions.size),
-                                        showChevron = false,
-                                        onClick = { onSelectAudioOutput(opt) },
-                                        trailingContent = if (opt.isActive || isChosen) {
-                                            { focused ->
-                                                Icon(
-                                                    imageVector = FranklinIcons.CheckCircle,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp),
-                                                    tint = if (focused) colors.onPrimary else colors.success,
-                                                )
-                                            }
-                                        } else null,
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
             DisplaySubpage.Main -> {
-                LaunchedEffect(Unit) {
-                    lastSubpage?.let { runCatching { returnFocus.getValue(it).requestFocus() } }
-                }
+                val returnTarget = lastSubpage?.let { returnFocus.getValue(it) }
+                FranklinInitialFocusEffect(
+                    requester = returnTarget ?: FocusRequester.Default,
+                    key = lastSubpage,
+                    enabled = returnTarget != null,
+                )
                 LazyColumn(
-                    modifier = Modifier.focusRestorer(),
+                    modifier = Modifier.focusGroup().focusRestorer(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item {
+                    item(key = "header", contentType = "header") {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text("Display & Sound", style = FranklinTheme.typography.screenTitle, color = colors.onSurface)
                             Text("HDMI resolution, HDR & frame rate, surround audio, CEC, and volume.", style = FranklinTheme.typography.body, color = colors.onSurfaceVariant)
                         }
                     }
-                    item {
+                    item(key = "display_hdmi", contentType = "section") {
                         FranklinSection(title = "Display & HDMI") {
                             FranklinSettingRow(
                                 title = "Resolution",
@@ -1765,14 +1241,22 @@ private fun DisplaySoundPane(
                             )
                             FranklinToggleRow(
                                 title = "HDMI-CEC",
-                                subtitle = "Power sync, One-Touch Play & TV volume",
+                                subtitle = "Power sync & One-Touch Play with your TV",
                                 checked = display.cecEnabled,
-                                position = FranklinShapes.GroupPosition.Last,
+                                position = FranklinShapes.GroupPosition.Middle,
                                 onToggle = onToggleCec,
+                            )
+                            FranklinToggleRow(
+                                title = "HDMI-CEC Volume Control",
+                                subtitle = if (display.cecEnabled) "Control TV / soundbar volume over HDMI" else "Turn on HDMI-CEC first",
+                                checked = display.cecVolumeControlEnabled,
+                                enabled = display.cecEnabled,
+                                position = FranklinShapes.GroupPosition.Last,
+                                onToggle = onToggleCecVolumeControl,
                             )
                         }
                     }
-                    item {
+                    item(key = "sound_audio", contentType = "section") {
                         FranklinSection(title = "Sound & Audio") {
                             FranklinSlider(
                                 label = "Volume",
@@ -1780,7 +1264,8 @@ private fun DisplaySoundPane(
                                 valueLabel = "${display.mediaVolumePercent}%",
                                 leadingIcon = FranklinIcons.Speaker,
                                 position = FranklinShapes.GroupPosition.First,
-                                onValueChange = { frac -> onSetMediaVolume((frac * 100f).toInt()) },
+                                adjustOnSelect = true,
+                                onValueChange = { frac -> onSetMediaVolume((frac * 100f).roundToInt()) },
                             )
                             FranklinSettingRow(
                                 title = "Audio Output",
@@ -1823,20 +1308,21 @@ sealed interface AppsRoute {
     data class Access(val route: AccessRoute) : AppsRoute
 }
 
-internal val appIconCache = LruCache<String, ImageBitmap>(128)
+internal val appIconCache = LruCache<String, ImageBitmap>(64)
 
 internal fun loadAppIcon(context: Context, packageName: String): ImageBitmap? {
     appIconCache.get(packageName)?.let { return it }
     val bmp = runCatching {
-        val drawable = context.packageManager.getApplicationIcon(packageName)
-        val size = 96
+        val drawable = context.packageManager.getApplicationIcon(packageName).mutate()
+        val size = 64
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         if (drawable is AdaptiveIconDrawable) {
             val off = (size * 0.25f).toInt()
             listOfNotNull(drawable.background, drawable.foreground).forEach { layer ->
-                layer.setBounds(-off, -off, size + off, size + off)
-                layer.draw(canvas)
+                val mutableLayer = layer.mutate()
+                mutableLayer.setBounds(-off, -off, size + off, size + off)
+                mutableLayer.draw(canvas)
             }
         } else {
             drawable.setBounds(0, 0, size, size)
@@ -1901,8 +1387,14 @@ private fun AppsPane(
 
     LaunchedEffect(stack.size) {
         onSubpageActiveChange(stack.isNotEmpty())
-        if (stack.isEmpty()) mainFocusKey?.let { key -> runCatching { mainRequester(key).requestFocus() } }
     }
+
+    val returnRequester = if (stack.isEmpty()) mainFocusKey?.let { mainRequester(it) } else null
+    FranklinInitialFocusEffect(
+        requester = returnRequester ?: FocusRequester.Default,
+        key = stack.size to mainFocusKey,
+        enabled = returnRequester != null,
+    )
 
     fun push(route: AppsRoute) = stack.add(route)
     fun openFromMain(key: String, route: AppsRoute) {
@@ -1917,7 +1409,7 @@ private fun AppsPane(
             return
         }
         if (stack.isNotEmpty()) {
-            focusKeys.remove(stack.size + 1)
+            focusKeys.remove(stack.size)
             stack.removeAt(stack.lastIndex)
         }
     }
@@ -1930,20 +1422,20 @@ private fun AppsPane(
         when (top) {
             AppsRoute.DefaultApps -> {
                 val firstFocus = remember { FocusRequester() }
-                LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+                FranklinInitialFocusEffect(requester = firstFocus, key = "apps_default_roles", enabled = defaultRoles.isNotEmpty())
                 LazyColumn(
-                    modifier = Modifier.focusRestorer(),
+                    modifier = Modifier.focusGroup().focusRestorer(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    item {
+                    item(key = "header", contentType = "header") {
                         SettingsSubpageHeader(
                             title = "Default apps",
                             subtitle = "Home launcher, assistant and browser roles.",
                             onBack = { pop() },
                         )
                     }
-                    item {
+                    item(key = "roles", contentType = "section") {
                         FranklinSection(title = "System Default Roles") {
                             defaultRoles.forEachIndexed { idx, role ->
                                 FranklinSettingRow(
@@ -1983,19 +1475,25 @@ private fun AppsPane(
             AppsRoute.AllApps -> {
                 val firstFocus = remember { FocusRequester() }
                 val restoreFocus = remember { FocusRequester() }
+                val listState = rememberLazyListState()
                 val restoreKey = focusKeys[depth]
-                LaunchedEffect(Unit) {
-                    runCatching {
-                        if (restoreKey != null && filtered.any { it.packageName == restoreKey }) restoreFocus.requestFocus()
-                        else firstFocus.requestFocus()
-                    }
+                val restoreIdx = remember(restoreKey, filtered) {
+                    if (restoreKey == null) -1 else filtered.indexOfFirst { it.packageName == restoreKey }
                 }
+                LaunchedEffect(restoreIdx) {
+                    if (restoreIdx >= 0) listState.scrollToItem(restoreIdx + 1)
+                }
+                FranklinInitialFocusEffect(
+                    requester = if (restoreIdx >= 0) restoreFocus else firstFocus,
+                    key = depth to restoreKey,
+                )
                 LazyColumn(
-                    modifier = Modifier.focusRestorer(),
+                    state = listState,
+                    modifier = Modifier.focusGroup().focusRestorer(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
                 ) {
-                    item(key = "all_apps_header") {
+                    item(key = "all_apps_header", contentType = "header") {
                         Column(
                             modifier = Modifier.padding(bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -2024,8 +1522,13 @@ private fun AppsPane(
                             }
                         }
                     }
-                    itemsIndexed(filtered, key = { _, app -> app.packageName }) { idx, app ->
+                    itemsIndexed(
+                        items = filtered,
+                        key = { _, app -> app.packageName },
+                        contentType = { _, _ -> "app_row" },
+                    ) { idx, app ->
                         FranklinAppListRow(
+                            context = context,
                             app = app,
                             position = FranklinShapes.groupPosition(idx, filtered.size),
                             onClick = {
@@ -2040,11 +1543,11 @@ private fun AppsPane(
         }
     } else {
         LazyColumn(
-            modifier = Modifier.focusRestorer(),
+            modifier = Modifier.focusGroup().focusRestorer(),
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item {
+            item(key = "header", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2054,7 +1557,7 @@ private fun AppsPane(
                     Text("${apps.size} TOTAL", style = FranklinTheme.typography.monoTag, color = colors.onSurfaceMuted)
                 }
             }
-            item {
+            item(key = "storage_bar", contentType = "card") {
                 val b = breakdown
                 val total = (b?.totalBytes ?: storage.totalBytes).coerceAtLeast(1L)
                 val appsOnly = b?.let { (it.appsBytes - it.cacheBytes).coerceAtLeast(0L) } ?: 0L
@@ -2062,6 +1565,7 @@ private fun AppsPane(
                 val other = b?.let { (it.usedBytes - appsOnly - cache).coerceAtLeast(0L) } ?: storage.usedBytes
                 Column(
                     modifier = Modifier
+                        .franklinEnter()
                         .fillMaxWidth()
                         .clip(FranklinShapes.CardLarge)
                         .background(colors.surfaceContainerLow)
@@ -2101,7 +1605,7 @@ private fun AppsPane(
                 }
             }
             if (recentApps.isNotEmpty()) {
-                item {
+                item(key = "recent_apps", contentType = "recent") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "Recently opened",
@@ -2116,6 +1620,7 @@ private fun AppsPane(
                             recentApps.forEachIndexed { idx, recent ->
                                 val key = "recent_${recent.app.packageName}"
                                 FranklinRecentAppCard(
+                                    context = context,
                                     app = recent.app,
                                     caption = recent.sizeBytes?.let { SystemTelemetry.formatBytes(it) } ?: "v${recent.app.versionName}",
                                     onClick = { openFromMain(key, AppsRoute.AppInfo(recent.app.packageName)) },
@@ -2129,7 +1634,7 @@ private fun AppsPane(
                     }
                 }
             }
-            item {
+            item(key = "manage_apps", contentType = "section") {
                 FranklinSection(title = "Manage Apps") {
                     FranklinSettingRow(
                         title = "See all apps",
@@ -2171,7 +1676,7 @@ private fun AppsPane(
                     )
                 }
             }
-            item {
+            item(key = "defaults_perms", contentType = "section") {
                 val homeLabel = defaultRoles.firstOrNull { it.roleName == android.app.role.RoleManager.ROLE_HOME }
                     ?.currentHolderLabel ?: "Home"
                 FranklinSection(title = "Defaults & Permissions") {
@@ -2207,13 +1712,13 @@ private fun AppsPane(
 }
 
 @Composable
-private fun StorageLegend(label: String, bytes: Long, dot: androidx.compose.ui.graphics.Color) {
+private fun StorageLegend(label: String, bytes: Long, dot: Color) {
     val colors = FranklinTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             Modifier
                 .size(8.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(LegendDotShape)
                 .background(dot),
         )
         Text(
@@ -2249,7 +1754,25 @@ private fun AppInfoPage(
     }
     var confirm by remember { mutableStateOf<String?>(null) } // "clear_data" | "disable"
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(details != null) { if (details != null) runCatching { firstFocus.requestFocus() } }
+    val d = details
+    val openEnabled = d != null && d.launchIntent != null && d.enabled
+    val forceStopEnabled = d != null && d.packageName != context.packageName
+    val thirdEnabled = d != null && when {
+        !d.isSystem -> true
+        d.isUpdatedSystem -> d.packageName != context.packageName
+        else -> d.canDisable || !d.enabled
+    }
+    val firstButtonId = when {
+        openEnabled -> "open"
+        forceStopEnabled -> "force_stop"
+        thirdEnabled -> "action"
+        else -> "perms"
+    }
+    FranklinInitialFocusEffect(
+        requester = firstFocus,
+        key = packageName to (d != null),
+        enabled = d != null,
+    )
     // The package was uninstalled while this page was open (or after the uninstall dialog).
     LaunchedEffect(details, loadedOnce, apps) {
         if (loadedOnce && details == null && apps.none { it.packageName == packageName }) onBack()
@@ -2264,7 +1787,6 @@ private fun AppInfoPage(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val d = details
     val item = remember(d) {
         d?.let { InstalledAppItem(it.packageName, it.label, it.versionName, it.isSystem, it.launchIntent) }
     }
@@ -2272,19 +1794,17 @@ private fun AppInfoPage(
     fun runIo(block: () -> Boolean, ok: String, fail: String) {
         scope.launch {
             val success = withContext(Dispatchers.IO) { block() }
-            // Cache / data deletion is asynchronous in PackageManager; give it a moment before re-reading.
-            delay(600)
             refresh++
             toast(if (success) ok else fail, if (success) FranklinTone.Success else FranklinTone.Error)
         }
     }
 
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             SettingsSubpageHeader(
                 title = d?.label ?: packageName,
                 subtitle = d?.let { (if (it.isSystem) "System app" else "Installed app") + " · v${it.versionName}" + if (!it.enabled) " · Disabled" else "" } ?: "Loading…",
@@ -2292,20 +1812,15 @@ private fun AppInfoPage(
             )
         }
         if (d == null || item == null) {
-            item(key = "loading") {
-                FranklinSettingRow(
-                    title = "Loading app details…",
-                    position = FranklinShapes.GroupPosition.Single,
-                    showChevron = false,
-                    onClick = {},
-                    modifier = Modifier.focusRequester(firstFocus),
-                )
+            item(key = "loading", contentType = "note") {
+                SettingsNoteRow("Loading app details…")
             }
             return@LazyColumn
         }
-        item(key = "card") {
+        item(key = "card", contentType = "card") {
             Row(
                 modifier = Modifier
+                    .franklinEnter()
                     .fillMaxWidth()
                     .clip(FranklinShapes.CardLarge)
                     .background(colors.surfaceContainerLow)
@@ -2313,44 +1828,49 @@ private fun AppInfoPage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                AppIconBadge(packageName, size = 44.dp)
+                AppIconBadge(packageName, size = 44.dp, context = context)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
-                    Text(d.label, style = FranklinTheme.typography.rowTitle, color = colors.onSurface)
-                    Text(packageName, style = FranklinTheme.typography.monoValue, color = colors.onSurfaceVariant, maxLines = 1)
+                    Text(d.label, style = FranklinTheme.typography.rowTitle, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(packageName, style = FranklinTheme.typography.monoValue, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 d.storage?.let {
                     Text(SystemTelemetry.formatBytes(it.totalBytes), style = FranklinTheme.typography.monoValue, color = colors.onSurfaceVariant)
                 }
             }
         }
-        item(key = "buttons") {
+        item(key = "buttons", contentType = "actions") {
             FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
                 FranklinConnectedButton(
                     text = "Open",
                     position = FranklinShapes.GroupPosition.First,
-                    enabled = d.launchIntent != null && d.enabled,
+                    enabled = openEnabled,
                     onClick = { onOpenApp(item) },
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(firstFocus),
+                        .then(if (firstButtonId == "open") Modifier.focusRequester(firstFocus) else Modifier),
                 )
                 FranklinConnectedButton(
                     text = "Force stop",
                     position = FranklinShapes.GroupPosition.Middle,
-                    enabled = d.packageName != context.packageName,
+                    enabled = forceStopEnabled,
                     onClick = {
                         onForceStopApp(packageName)
                         refresh++
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (firstButtonId == "force_stop") Modifier.focusRequester(firstFocus) else Modifier),
                 )
+                val actionMod = Modifier
+                    .weight(1f)
+                    .then(if (firstButtonId == "action") Modifier.focusRequester(firstFocus) else Modifier)
                 when {
                     !d.isSystem -> FranklinConnectedButton(
                         text = "Uninstall",
                         position = FranklinShapes.GroupPosition.Last,
                         destructive = true,
                         onClick = { onUninstallApp(packageName) },
-                        modifier = Modifier.weight(1f),
+                        modifier = actionMod,
                     )
                     d.isUpdatedSystem -> FranklinConnectedButton(
                         text = "Uninstall updates",
@@ -2358,23 +1878,23 @@ private fun AppInfoPage(
                         destructive = true,
                         enabled = d.packageName != context.packageName,
                         onClick = { onUninstallApp(packageName) },
-                        modifier = Modifier.weight(1f),
+                        modifier = actionMod,
                     )
                     else -> FranklinConnectedButton(
                         text = if (d.enabled) "Disable" else "Enable",
                         position = FranklinShapes.GroupPosition.Last,
                         destructive = d.enabled,
-                        enabled = d.canDisable || !d.enabled,
+                        enabled = thirdEnabled,
                         onClick = {
                             if (d.enabled) confirm = "disable"
                             else runIo({ AppAccess.setAppEnabled(context, packageName, true).also { if (it) onAppsChanged() } }, "${d.label} enabled", "Couldn't enable ${d.label}")
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = actionMod,
                     )
                 }
             }
         }
-        item(key = "storage") {
+        item(key = "storage", contentType = "section") {
             val s = d.storage
             FranklinSection(title = "Storage & Cache") {
                 FranklinSettingRow(
@@ -2408,7 +1928,7 @@ private fun AppInfoPage(
                 )
             }
         }
-        item(key = "perms") {
+        item(key = "perms", contentType = "section") {
             FranklinSection(title = "Permissions & Notifications") {
                 FranklinSettingRow(
                     title = "Permissions",
@@ -2421,24 +1941,23 @@ private fun AppInfoPage(
                     value = if (d.requestedGroupCount > 0) "${d.grantedGroups.size} of ${d.requestedGroupCount}" else null,
                     position = FranklinShapes.GroupPosition.First,
                     onClick = { onNavigate(AppsRoute.Access(AccessRoute.AppPermissions(packageName))) },
+                    modifier = if (firstButtonId == "perms") Modifier.focusRequester(firstFocus) else Modifier,
                 )
                 if (d.notificationsRequested) {
-                    FranklinSettingRow(
+                    FranklinToggleRow(
                         title = "Notifications",
                         subtitle = if (d.notificationsLocked) "Managed by the system" else "Allow ${d.label} to post notifications",
                         leadingIcon = FranklinIcons.Notifications,
-                        position = FranklinShapes.GroupPosition.Middle,
-                        showChevron = false,
+                        checked = d.notificationsAllowed,
                         enabled = !d.notificationsLocked,
-                        onClick = {
-                            val target = !d.notificationsAllowed
+                        position = FranklinShapes.GroupPosition.Middle,
+                        onToggle = { target ->
                             runIo(
                                 { AppAccess.setGroupGranted(context, packageName, "notifications", target)?.granted == target },
                                 if (target) "Notifications allowed" else "Notifications turned off",
                                 "Couldn't change notifications",
                             )
                         },
-                        trailingContent = { focused -> FranklinM3eSwitch(checked = d.notificationsAllowed, inverted = focused) },
                     )
                 }
                 FranklinSettingRow(
@@ -2450,7 +1969,7 @@ private fun AppInfoPage(
                 )
             }
         }
-        item(key = "defaults") {
+        item(key = "defaults", contentType = "section") {
             FranklinSection(title = "Defaults") {
                 FranklinSettingRow(
                     title = "Clear defaults",
@@ -2458,13 +1977,15 @@ private fun AppInfoPage(
                     position = FranklinShapes.GroupPosition.Single,
                     showChevron = false,
                     onClick = {
-                        SystemTelemetry.clearAppDefaults(context, packageName)
-                        onClearAppDefaults(d.label, packageName)
+                        scope.launch {
+                            withContext(Dispatchers.IO) { SystemTelemetry.clearAppDefaults(context, packageName) }
+                            onClearAppDefaults(d.label, packageName)
+                        }
                     },
                 )
             }
         }
-        item(key = "meta") {
+        item(key = "meta", contentType = "section") {
             val fmt = remember { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM) }
             FranklinSection(title = "App details") {
                 FranklinSettingRow("Package", FranklinShapes.GroupPosition.First, {}, value = packageName, valueMonospace = true, showChevron = false)
@@ -2506,26 +2027,28 @@ private fun AppInfoPage(
 
 @Composable
 private fun FranklinRecentAppCard(
+    context: Context,
     app: InstalledAppItem,
     caption: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = FranklinTheme.colors
-    val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
     val iconBmp by produceState<ImageBitmap?>(initialValue = appIconCache.get(app.packageName), app.packageName) {
-        value = withContext(Dispatchers.IO) { loadAppIcon(context, app.packageName) }
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { loadAppIcon(context, app.packageName) }
+        }
     }
-    val shape = RoundedCornerShape(16.dp)
 
     Surface(
         onClick = onClick,
         modifier = modifier
+            .franklinEnter()
             .height(64.dp)
             .onFocusChanged { focused = it.isFocused }
-            .tvPointerClick(shape = shape, onClick = onClick),
-        shape = ClickableSurfaceDefaults.shape(shape),
+            .tvPointerClick(shape = RecentCardShape, onClick = onClick),
+        shape = ClickableSurfaceDefaults.shape(RecentCardShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = colors.surfaceContainerLow,
             contentColor = colors.onSurface,
@@ -2547,7 +2070,7 @@ private fun FranklinRecentAppCard(
                     contentDescription = app.label,
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp)),
+                        .clip(AppRowIconShape),
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -2555,12 +2078,14 @@ private fun FranklinRecentAppCard(
                     text = app.label,
                     style = FranklinTheme.typography.rowTitle,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = caption,
                     style = FranklinTheme.typography.monoTag,
                     color = if (focused) colors.onPrimary.copy(alpha = 0.72f) else colors.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -2569,89 +2094,39 @@ private fun FranklinRecentAppCard(
 
 @Composable
 private fun FranklinAppListRow(
+    context: Context,
     app: InstalledAppItem,
     position: FranklinShapes.GroupPosition,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = FranklinTheme.colors
-    val context = LocalContext.current
-    var focused by remember { mutableStateOf(false) }
     val iconBmp by produceState<ImageBitmap?>(initialValue = appIconCache.get(app.packageName), app.packageName) {
-        value = withContext(Dispatchers.IO) { loadAppIcon(context, app.packageName) }
-    }
-    val shape = FranklinShapes.groupedRow(position)
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(58.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .tvPointerClick(shape = shape, onClick = onClick),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = colors.surfaceContainerLow,
-            contentColor = colors.onSurface,
-            focusedContainerColor = colors.primary,
-            focusedContentColor = colors.onPrimary,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                if (iconBmp != null) {
-                    Image(
-                        bitmap = iconBmp!!,
-                        contentDescription = app.label,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(9.dp)),
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = app.label,
-                        style = FranklinTheme.typography.rowTitle,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = if (app.isSystem) "System · ${app.packageName}" else "Installed · ${app.packageName}",
-                        style = FranklinTheme.typography.body,
-                        color = if (focused) colors.onPrimary.copy(alpha = 0.72f) else colors.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "v${app.versionName}",
-                    style = FranklinTheme.typography.monoValue,
-                    color = if (focused) colors.onPrimary.copy(alpha = 0.80f) else colors.onSurfaceVariant,
-                    maxLines = 1,
-                )
-                Icon(
-                    imageVector = FranklinIcons.ChevronRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = if (focused) colors.onPrimary else colors.onSurfaceMuted,
-                )
-            }
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { loadAppIcon(context, app.packageName) }
         }
     }
+    FranklinSettingRow(
+        title = app.label,
+        subtitle = if (app.isSystem) "System · ${app.packageName}" else "Installed · ${app.packageName}",
+        value = "v${app.versionName}",
+        valueMonospace = true,
+        position = position,
+        onClick = onClick,
+        modifier = modifier,
+        leadingContent = {
+            if (iconBmp != null) {
+                Image(
+                    bitmap = iconBmp!!,
+                    contentDescription = app.label,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(AppRowIconShape),
+                )
+            } else {
+                Box(modifier = Modifier.size(34.dp))
+            }
+        },
+    )
 }
 
 private enum class StorageSubpage { Main, ExternalDrives, UsbPeripherals }
@@ -2676,13 +2151,19 @@ private fun StoragePane(
 
     LaunchedEffect(subpage) {
         onSubpageActiveChange(subpage != StorageSubpage.Main)
-        if (subpage != StorageSubpage.Main) {
-            lastSubpage = subpage
-            runCatching { subpageFirstFocus.requestFocus() }
-        } else {
-            lastSubpage?.let { runCatching { returnFocus.getValue(it).requestFocus() } }
-        }
+        if (subpage != StorageSubpage.Main) lastSubpage = subpage
     }
+
+    val storageFocusTarget = if (subpage != StorageSubpage.Main) {
+        subpageFirstFocus
+    } else {
+        lastSubpage?.let { returnFocus.getValue(it) }
+    }
+    FranklinInitialFocusEffect(
+        requester = storageFocusTarget ?: FocusRequester.Default,
+        key = subpage to lastSubpage,
+        enabled = storageFocusTarget != null,
+    )
 
     BackHandler(enabled = subpage != StorageSubpage.Main) {
         subpage = StorageSubpage.Main
@@ -2692,18 +2173,18 @@ private fun StoragePane(
     when (shownPage) {
         StorageSubpage.ExternalDrives -> {
             LazyColumn(
-                modifier = Modifier.focusRestorer(),
+                modifier = Modifier.focusGroup().focusRestorer(),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item {
+                item(key = "header", contentType = "header") {
                     SettingsSubpageHeader(
                         title = "External USB Drives",
                         subtitle = "Mounted removable flash drives and SSDs on USB 2.0 / USB 3.0.",
                         onBack = { subpage = StorageSubpage.Main },
                     )
                 }
-                item {
+                item(key = "volumes", contentType = "section") {
                     FranklinSection(title = "Removable Volumes", trailing = "${usb.externalVolumes.size} MOUNTED") {
                         if (usb.externalVolumes.isEmpty()) {
                             FranklinSettingRow(
@@ -2738,18 +2219,18 @@ private fun StoragePane(
 
         StorageSubpage.UsbPeripherals -> {
             LazyColumn(
-                modifier = Modifier.focusRestorer(),
+                modifier = Modifier.focusGroup().focusRestorer(),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item {
+                item(key = "header", contentType = "header") {
                     SettingsSubpageHeader(
                         title = "Connected USB Peripherals",
                         subtitle = "Keyboards, air-mice, hubs, DACs, and controllers attached via USB.",
                         onBack = { subpage = StorageSubpage.Main },
                     )
                 }
-                item {
+                item(key = "devices", contentType = "section") {
                     FranklinSection(title = "USB Devices", trailing = "${usb.devices.size} DEVICES") {
                         if (usb.devices.isEmpty()) {
                             FranklinSettingRow(
@@ -2784,11 +2265,11 @@ private fun StoragePane(
 
         StorageSubpage.Main -> {
             LazyColumn(
-                modifier = Modifier.focusRestorer(),
+                modifier = Modifier.focusGroup().focusRestorer(),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item {
+                item(key = "header", contentType = "header") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2798,9 +2279,10 @@ private fun StoragePane(
                         FranklinStatusPill(text = "${usb.devices.size} USB CONNECTED")
                     }
                 }
-                item {
+                item(key = "hero", contentType = "card") {
                     Column(
                         modifier = Modifier
+                            .franklinEnter()
                             .fillMaxWidth()
                             .clip(FranklinShapes.CardLarge)
                             .background(colors.surfaceContainerLow)
@@ -2839,14 +2321,18 @@ private fun StoragePane(
                         }
                     }
                 }
-                item {
+                item(key = "internal_summary", contentType = "summary") {
                     FranklinSection(title = "Internal Shared Storage") {
-                        FranklinSettingRow("Total Capacity", FranklinShapes.GroupPosition.First, {}, value = SystemTelemetry.formatBytes(storage.totalBytes), valueMonospace = true, showChevron = false)
-                        FranklinSettingRow("Used Space", FranklinShapes.GroupPosition.Middle, {}, value = SystemTelemetry.formatBytes(storage.usedBytes), valueMonospace = true, showChevron = false)
-                        FranklinSettingRow("Available Space", FranklinShapes.GroupPosition.Last, {}, value = SystemTelemetry.formatBytes(storage.freeBytes), valueMonospace = true, showChevron = false)
+                        SettingsSummaryRow(
+                            cells = listOf(
+                                SettingsSummaryCell("Total Capacity", SystemTelemetry.formatBytes(storage.totalBytes), mono = true),
+                                SettingsSummaryCell("Used Space", SystemTelemetry.formatBytes(storage.usedBytes), mono = true),
+                                SettingsSummaryCell("Available Space", SystemTelemetry.formatBytes(storage.freeBytes), mono = true),
+                            ),
+                        )
                     }
                 }
-                item {
+                item(key = "removable", contentType = "section") {
                     FranklinSection(title = "Removable Storage & USB") {
                         FranklinSettingRow(
                             title = "External USB Drives",
@@ -2894,48 +2380,58 @@ private fun PowerSleepPane(
     onRequestPowerAction: (String, String?) -> Unit,
 ) {
     val colors = FranklinTheme.colors
-    Column(modifier = Modifier.focusRestorer(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Power & Sleep", style = FranklinTheme.typography.screenTitle, color = colors.onSurface)
-            Text("Standby timeout, screen saver, CEC sync, and reboot actions.", style = FranklinTheme.typography.body, color = colors.onSurfaceVariant)
+    LazyColumn(
+        modifier = Modifier.focusGroup().focusRestorer(),
+        contentPadding = PaddingValues(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item(key = "header", contentType = "header") {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Power & Sleep", style = FranklinTheme.typography.screenTitle, color = colors.onSurface)
+                Text("Standby timeout, screen saver, CEC sync, and reboot actions.", style = FranklinTheme.typography.body, color = colors.onSurfaceVariant)
+            }
         }
-        FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
-            FranklinConnectedButton(
-                text = "Restart",
-                leadingIcon = FranklinIcons.Refresh,
-                position = FranklinShapes.GroupPosition.First,
-                onClick = { onRequestPowerAction("Restart", null) },
-                modifier = Modifier.weight(1f).paneFirstFocusTarget(),
-            )
-            FranklinConnectedButton(
-                text = "Recovery",
-                leadingIcon = FranklinIcons.Power,
-                position = FranklinShapes.GroupPosition.Last,
-                onClick = { onRequestPowerAction("Reboot to Recovery", "recovery") },
-                modifier = Modifier.weight(1f),
-            )
+        item(key = "power_actions", contentType = "actions") {
+            FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
+                FranklinConnectedButton(
+                    text = "Restart",
+                    leadingIcon = FranklinIcons.Refresh,
+                    position = FranklinShapes.GroupPosition.First,
+                    onClick = { onRequestPowerAction("Restart", null) },
+                    modifier = Modifier.weight(1f).paneFirstFocusTarget(),
+                )
+                FranklinConnectedButton(
+                    text = "Recovery",
+                    leadingIcon = FranklinIcons.Power,
+                    position = FranklinShapes.GroupPosition.Last,
+                    onClick = { onRequestPowerAction("Reboot to Recovery", "recovery") },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
-        FranklinSection(title = "Energy & Standby") {
-            FranklinSettingRow(
-                title = "Sleep Timer",
-                subtitle = "Press OK to cycle 15m / 30m / 1h / Never",
-                value = SystemTelemetry.formatSleepTimeout(prefs.sleepTimeoutMs),
-                valueMonospace = true,
-                position = FranklinShapes.GroupPosition.First,
-                onClick = onCycleSleepTimer,
-            )
-            FranklinToggleRow(
-                title = "Ambient Screen Saver",
-                checked = prefs.screenSaverEnabled,
-                position = FranklinShapes.GroupPosition.Middle,
-                onToggle = onToggleScreenSaver,
-            )
-            FranklinToggleRow(
-                title = "HDMI-CEC Power Sync",
-                checked = cecEnabled,
-                position = FranklinShapes.GroupPosition.Last,
-                onToggle = onToggleCec,
-            )
+        item(key = "energy_standby", contentType = "section") {
+            FranklinSection(title = "Energy & Standby") {
+                FranklinSettingRow(
+                    title = "Sleep Timer",
+                    subtitle = "Press OK to cycle 15m / 30m / 1h / Never",
+                    value = SystemTelemetry.formatSleepTimeout(prefs.sleepTimeoutMs),
+                    valueMonospace = true,
+                    position = FranklinShapes.GroupPosition.First,
+                    onClick = onCycleSleepTimer,
+                )
+                FranklinToggleRow(
+                    title = "Ambient Screen Saver",
+                    checked = prefs.screenSaverEnabled,
+                    position = FranklinShapes.GroupPosition.Middle,
+                    onToggle = onToggleScreenSaver,
+                )
+                FranklinToggleRow(
+                    title = "HDMI-CEC Power Sync",
+                    checked = cecEnabled,
+                    position = FranklinShapes.GroupPosition.Last,
+                    onToggle = onToggleCec,
+                )
+            }
         }
     }
 }
@@ -2950,6 +2446,8 @@ private fun SystemPane(
     onSubpageActiveChange: (Boolean) -> Unit = {},
 ) {
     val colors = FranklinTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showImeSubpage by remember { mutableStateOf(false) }
     var showLanguageSubpage by remember { mutableStateOf(false) }
     var showZoneSubpage by remember { mutableStateOf(false) }
@@ -2957,23 +2455,22 @@ private fun SystemPane(
     val languageRow = remember { FocusRequester() }
     val keyboardRow = remember { FocusRequester() }
     val zoneRow = remember { FocusRequester() }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var zone by remember { mutableStateOf(TimeZones.current()) }
-    var use24Hour by remember { mutableStateOf(android.text.format.DateFormat.is24HourFormat(context)) }
-    var dialCastEnabled by remember { mutableStateOf(DialCastService.isEnabled(context)) }
+    val zonePicker = com.jio.franklin.ui.time.rememberTimeZonePickerState()
 
-    LaunchedEffect(showImeSubpage, showLanguageSubpage, showZoneSubpage) {
-        onSubpageActiveChange(showImeSubpage || showLanguageSubpage || showZoneSubpage)
-        if (showLanguageSubpage) returnTo = "lang"
-        if (showImeSubpage) returnTo = "ime"
-        if (showZoneSubpage) returnTo = "zone"
-        if (!showImeSubpage && !showLanguageSubpage && !showZoneSubpage) {
-            when (returnTo) {
-                "lang" -> runCatching { languageRow.requestFocus() }
-                "ime" -> runCatching { keyboardRow.requestFocus() }
-                "zone" -> runCatching { zoneRow.requestFocus() }
-            }
+    var zone by remember { mutableStateOf<com.jio.franklin.ui.time.TimeZoneChoice?>(null) }
+    var use24Hour by remember { mutableStateOf(false) }
+    var dialCastEnabled by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) {
+            Triple(
+                TimeZones.current(),
+                android.text.format.DateFormat.is24HourFormat(context),
+                DialCastService.isEnabled(context),
+            )
         }
+        zone = loaded.first
+        use24Hour = loaded.second
+        dialCastEnabled = loaded.third
     }
 
     val systemPage = when {
@@ -2982,25 +2479,60 @@ private fun SystemPane(
         showImeSubpage -> 3
         else -> 0
     }
+
+    LaunchedEffect(systemPage) {
+        onSubpageActiveChange(systemPage != 0)
+        when (systemPage) {
+            1 -> returnTo = "zone"
+            2 -> returnTo = "lang"
+            3 -> returnTo = "ime"
+        }
+    }
+
+    val systemReturnFocus = if (systemPage == 0) {
+        when (returnTo) {
+            "lang" -> languageRow
+            "ime" -> keyboardRow
+            "zone" -> zoneRow
+            else -> null
+        }
+    } else null
+    FranklinInitialFocusEffect(
+        requester = systemReturnFocus ?: FocusRequester.Default,
+        key = systemPage to returnTo,
+        enabled = systemReturnFocus != null,
+    )
+
+    BackHandler(enabled = systemPage != 0) {
+        if (showZoneSubpage && zonePicker.canGoBack) {
+            zonePicker.back()
+        } else {
+            showZoneSubpage = false
+            showLanguageSubpage = false
+            showImeSubpage = false
+        }
+    }
+
     SettingsPages(page = systemPage, depth = { if (it == 0) 0 else 1 }, label = "systemPages") { shownSystemPage ->
     if (shownSystemPage == 1) {
-        BackHandler { showZoneSubpage = false }
-        val picker = com.jio.franklin.ui.time.rememberTimeZonePickerState()
-        // Registered after the page's Back: clears the search or leaves a country first.
-        BackHandler(enabled = picker.canGoBack) { picker.back() }
         com.jio.franklin.ui.time.FranklinTimeZonePicker(
             currentId = zone?.id,
             suggestedCountry = java.util.Locale.getDefault().country,
             onPick = { id ->
-                runCatching { TimeZones.set(context, id) }
-                zone = TimeZones.current()
-                showZoneSubpage = false
+                scope.launch {
+                    val updated = withContext(Dispatchers.IO) {
+                        runCatching { TimeZones.set(context, id) }
+                        TimeZones.current()
+                    }
+                    zone = updated
+                    showZoneSubpage = false
+                }
             },
-            state = picker,
-            modifier = Modifier.focusRestorer(),
+            state = zonePicker,
+            modifier = Modifier.focusGroup().focusRestorer(),
             contentPadding = PaddingValues(bottom = 16.dp),
             header = {
-                item(key = "header") {
+                item(key = "header", contentType = "header") {
                     Box(Modifier.padding(bottom = 13.dp)) {
                         SettingsSubpageHeader(
                             title = "Time Zone",
@@ -3015,30 +2547,44 @@ private fun SystemPane(
     }
 
     if (shownSystemPage == 2) {
-        BackHandler { showLanguageSubpage = false }
         val firstFocus = remember { FocusRequester() }
-        // Every language the system image ships resources for (what AOSP LocalePicker offers).
-        val locales = remember {
-            runCatching { android.content.res.Resources.getSystem().assets.locales.toList() }.getOrDefault(emptyList())
-                .asSequence()
-                .filter { it.isNotBlank() && it != "en-XA" && it != "ar-XB" && it.contains('-') }
-                .map { java.util.Locale.forLanguageTag(it) }
-                .filter { it.language.isNotBlank() && it.country.isNotBlank() }
-                .distinctBy { it.toLanguageTag() }
-                .sortedBy { it.getDisplayName(it).lowercase() }
-                .toList()
-                .ifEmpty { listOf(java.util.Locale.US, java.util.Locale.forLanguageTag("en-IN"), java.util.Locale.forLanguageTag("hi-IN")) }
+        val listState = rememberLazyListState()
+        // Every language the system image ships resources for (offloaded from composition).
+        val locales by produceState(initialValue = emptyList<java.util.Locale>(), Unit) {
+            value = withContext(Dispatchers.Default) {
+                runCatching { android.content.res.Resources.getSystem().assets.locales.toList() }.getOrDefault(emptyList())
+                    .asSequence()
+                    .filter { it.isNotBlank() && it != "en-XA" && it != "ar-XB" && it.contains('-') }
+                    .map { java.util.Locale.forLanguageTag(it) }
+                    .filter { it.language.isNotBlank() && it.country.isNotBlank() }
+                    .distinctBy { it.toLanguageTag() }
+                    .sortedBy { it.getDisplayName(it).lowercase() }
+                    .toList()
+                    .ifEmpty { listOf(java.util.Locale.US, java.util.Locale.forLanguageTag("en-IN"), java.util.Locale.forLanguageTag("hi-IN")) }
+            }
         }
         val current = remember { java.util.Locale.getDefault() }
-        val activeIdx = locales.indexOfFirst { it.toLanguageTag() == current.toLanguageTag() }
-            .takeIf { it >= 0 } ?: locales.indexOfFirst { it.displayName.equals(prefs.localeLabel, ignoreCase = true) }
-        LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+        val activeIdx = remember(locales, current, prefs.localeLabel) {
+            locales.indexOfFirst { it.toLanguageTag() == current.toLanguageTag() }
+                .takeIf { it >= 0 }
+                ?: locales.indexOfFirst { it.displayName.equals(prefs.localeLabel, ignoreCase = true) }
+        }
+        val focusIdx = activeIdx.coerceAtLeast(0)
+        LaunchedEffect(locales.size, focusIdx) {
+            if (locales.isNotEmpty()) listState.scrollToItem(focusIdx + 1)
+        }
+        FranklinInitialFocusEffect(
+            requester = firstFocus,
+            key = locales.size to focusIdx,
+            enabled = locales.isNotEmpty(),
+        )
         LazyColumn(
-            modifier = Modifier.focusRestorer(),
+            state = listState,
+            modifier = Modifier.focusGroup().focusRestorer(),
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
         ) {
-            item(key = "header") {
+            item(key = "header", contentType = "header") {
                 Box(Modifier.padding(bottom = 13.dp)) {
                     SettingsSubpageHeader(
                         title = "Language",
@@ -3047,52 +2593,65 @@ private fun SystemPane(
                     )
                 }
             }
-            itemsIndexed(locales, key = { _, loc -> loc.toLanguageTag() }) { idx, loc ->
-                val active = idx == activeIdx
-                FranklinSettingRow(
-                    title = loc.getDisplayName(loc).replaceFirstChar { it.titlecase(loc) },
-                    subtitle = loc.displayName,
-                    position = FranklinShapes.groupPosition(idx, locales.size),
-                    showChevron = false,
-                    onClick = {
-                        onSelectLocale(loc)
-                        showLanguageSubpage = false
-                    },
-                    trailingContent = if (active) {
-                        { focused ->
-                            Icon(
-                                imageVector = FranklinIcons.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = if (focused) colors.onPrimary else colors.success,
-                            )
-                        }
-                    } else null,
-                    modifier = if (idx == activeIdx.coerceAtLeast(0)) Modifier.focusRequester(firstFocus) else Modifier,
-                )
+            if (locales.isEmpty()) {
+                item(key = "loading", contentType = "note") {
+                    SettingsNoteRow("Loading languages…")
+                }
+            } else {
+                itemsIndexed(
+                    items = locales,
+                    key = { _, loc -> loc.toLanguageTag() },
+                    contentType = { _, _ -> "locale_row" },
+                ) { idx, loc ->
+                    val active = idx == activeIdx
+                    FranklinSettingRow(
+                        title = loc.getDisplayName(loc).replaceFirstChar { it.titlecase(loc) },
+                        subtitle = loc.displayName,
+                        position = FranklinShapes.groupPosition(idx, locales.size),
+                        showChevron = false,
+                        onClick = {
+                            onSelectLocale(loc)
+                            showLanguageSubpage = false
+                        },
+                        trailingContent = if (active) {
+                            { focused ->
+                                Icon(
+                                    imageVector = FranklinIcons.CheckCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = if (focused) colors.onPrimary else colors.success,
+                                )
+                            }
+                        } else null,
+                        modifier = if (idx == focusIdx) Modifier.focusRequester(firstFocus) else Modifier,
+                    )
+                }
             }
         }
         return@SettingsPages
     }
 
     if (shownSystemPage == 3) {
-        BackHandler { showImeSubpage = false }
         val firstFocus = remember { FocusRequester() }
         val activeIdx = prefs.installedImes.indexOfFirst { it.id == prefs.activeImeId }.coerceAtLeast(0)
-        LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+        FranklinInitialFocusEffect(
+            requester = firstFocus,
+            key = "system_ime",
+            enabled = prefs.installedImes.isNotEmpty(),
+        )
         LazyColumn(
-            modifier = Modifier.focusRestorer(),
+            modifier = Modifier.focusGroup().focusRestorer(),
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item {
+            item(key = "header", contentType = "header") {
                 SettingsSubpageHeader(
                     title = "TV Keyboard",
                     subtitle = "Active keyboard: ${prefs.activeImeLabel}",
                     onBack = { showImeSubpage = false },
                 )
             }
-            item {
+            item(key = "imes", contentType = "section") {
                 FranklinSection(title = "Installed Keyboards") {
                     prefs.installedImes.forEachIndexed { idx, ime ->
                         FranklinSettingRow(
@@ -3124,14 +2683,14 @@ private fun SystemPane(
     }
 
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
+        item(key = "header", contentType = "header") {
             Text("System", style = FranklinTheme.typography.screenTitle, color = colors.onSurface)
         }
-        item {
+        item(key = "prefs", contentType = "section") {
             FranklinSection(title = "Preferences") {
                 FranklinSettingRow(
                     title = "Language",
@@ -3163,17 +2722,22 @@ private fun SystemPane(
                     checked = use24Hour,
                     position = FranklinShapes.GroupPosition.Middle,
                     onToggle = { on ->
-                        // The system clock format (Settings.System.TIME_12_24), as AOSP Settings writes it.
-                        runCatching {
-                            android.provider.Settings.System.putString(
-                                context.contentResolver, android.provider.Settings.System.TIME_12_24, if (on) "24" else "12"
-                            )
-                            context.sendBroadcast(
-                                android.content.Intent(android.content.Intent.ACTION_TIME_CHANGED)
-                                    .putExtra("android.intent.extra.TIME_PREF_24_HOUR_FORMAT", if (on) 1 else 0)
-                            )
+                        use24Hour = on
+                        scope.launch {
+                            val updated = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    android.provider.Settings.System.putString(
+                                        context.contentResolver, android.provider.Settings.System.TIME_12_24, if (on) "24" else "12"
+                                    )
+                                    context.sendBroadcast(
+                                        android.content.Intent(android.content.Intent.ACTION_TIME_CHANGED)
+                                            .putExtra("android.intent.extra.TIME_PREF_24_HOUR_FORMAT", if (on) 1 else 0)
+                                    )
+                                }
+                                android.text.format.DateFormat.is24HourFormat(context)
+                            }
+                            use24Hour = updated
                         }
-                        use24Hour = android.text.format.DateFormat.is24HourFormat(context)
                     },
                 )
                 FranklinSettingRow(
@@ -3186,7 +2750,7 @@ private fun SystemPane(
                 )
             }
         }
-        item {
+        item(key = "casting", contentType = "section") {
             FranklinSection(title = "Casting") {
                 FranklinToggleRow(
                     title = "YouTube & Netflix DIAL Cast",
@@ -3199,12 +2763,14 @@ private fun SystemPane(
                     position = FranklinShapes.GroupPosition.Single,
                     onToggle = { on ->
                         dialCastEnabled = on
-                        DialCastService.setEnabled(context.applicationContext, on)
+                        scope.launch(Dispatchers.IO) {
+                            DialCastService.setEnabled(context.applicationContext, on)
+                        }
                     },
                 )
             }
         }
-        item {
+        item(key = "platform", contentType = "section") {
             FranklinSection(title = "Platform") {
                 FranklinSettingRow("Android Version", FranklinShapes.GroupPosition.First, {}, value = "AOSP ${about.androidVersion} TV", valueMonospace = false, showChevron = false)
                 FranklinSettingRow("Kernel", FranklinShapes.GroupPosition.Last, {}, value = about.kernelVersion, valueMonospace = true, showChevron = false)
@@ -3228,23 +2794,22 @@ private fun DeveloperOptionsPane(
     onTogglePointerLocation: (Boolean) -> Unit,
     onToggleForceRtl: (Boolean) -> Unit,
     onCycleAnimScale: (String, Float) -> Unit,
-    onToggleUsbMassStorage: (Boolean) -> Unit,
     onRefreshHardware: () -> Unit,
     onRequestReboot: (String, String?) -> Unit,
 ) {
     val colors = FranklinTheme.colors
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
+        item(key = "header", contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Developer Options", style = FranklinTheme.typography.screenTitle, color = colors.onSurface)
                 Text("Full AOSP 17 debugging, USB, input, animation scales, and reboot controls.", style = FranklinTheme.typography.body, color = colors.onSurfaceVariant)
             }
         }
-        item {
+        item(key = "master", contentType = "section") {
             FranklinSection(title = "Master Switch") {
                 FranklinToggleRow(
                     title = "Enable Developer Options",
@@ -3256,7 +2821,7 @@ private fun DeveloperOptionsPane(
                 )
             }
         }
-        item {
+        item(key = "debugging", contentType = "section") {
             FranklinSection(title = "Debugging") {
                 FranklinToggleRow(
                     title = "USB Debugging (ADB)",
@@ -3289,20 +2854,13 @@ private fun DeveloperOptionsPane(
                 )
             }
         }
-        item {
+        item(key = "usb_net", contentType = "section") {
             FranklinSection(title = "USB & Networking") {
-                FranklinToggleRow(
-                    title = "USB Mass Storage",
-                    subtitle = "Auto-mount USB flash drives & external SSDs",
-                    checked = usb.massStorageEnabled,
-                    position = FranklinShapes.GroupPosition.First,
-                    onToggle = onToggleUsbMassStorage,
-                )
                 FranklinToggleRow(
                     title = "Wi-Fi Verbose Logging",
                     subtitle = "Include RSSI & link telemetry in Wi-Fi logs",
                     checked = dev.wifiVerboseLogging,
-                    position = FranklinShapes.GroupPosition.Middle,
+                    position = FranklinShapes.GroupPosition.First,
                     onToggle = onToggleWifiVerbose,
                 )
                 FranklinSettingRow(
@@ -3316,7 +2874,7 @@ private fun DeveloperOptionsPane(
                 )
             }
         }
-        item {
+        item(key = "input_drawing", contentType = "section") {
             FranklinSection(title = "Input & Drawing") {
                 FranklinToggleRow(
                     title = "Show Taps",
@@ -3365,7 +2923,7 @@ private fun DeveloperOptionsPane(
                 )
             }
         }
-        item {
+        item(key = "graphics_drm", contentType = "section") {
             FranklinSection(title = "Graphics, DRM & Reboot") {
                 FranklinSettingRow(
                     title = "RenderEngine Backend",
@@ -3387,7 +2945,7 @@ private fun DeveloperOptionsPane(
                 )
             }
         }
-        item {
+        item(key = "reboot_buttons", contentType = "actions") {
             FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
                 FranklinConnectedButton(
                     text = "Reboot",
@@ -3416,7 +2974,7 @@ private fun DeveloperOptionsPane(
 @Composable
 private fun AboutPane(
     about: DeviceAboutSnapshot,
-    network: NetworkSnapshot,
+    ipAddress: String,
     devEnabled: Boolean,
     onUnlockDeveloperOptions: () -> Unit,
     onRequestFactoryReset: () -> Unit,
@@ -3426,95 +2984,80 @@ private fun AboutPane(
 ) {
     val colors = FranklinTheme.colors
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showStatusSubpage by remember { mutableStateOf(false) }
-    var buildTapCount by remember { mutableStateOf(0) }
+    var buildTapCount by remember { mutableIntStateOf(0) }
     var renaming by remember { mutableStateOf(false) }
     var statusOpened by remember { mutableStateOf(false) }
     val statusRow = remember { FocusRequester() }
+    var buildHint by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(devEnabled) {
+        if (devEnabled && buildTapCount >= 7) {
+            buildHint = "You are now a developer! Developer Options unlocked."
+            buildTapCount = 0
+        }
+    }
 
     LaunchedEffect(showStatusSubpage) {
         onSubpageActiveChange(showStatusSubpage)
         if (showStatusSubpage) statusOpened = true
-        else if (statusOpened) runCatching { statusRow.requestFocus() }
     }
-    var buildHint by remember { mutableStateOf<String?>(null) }
+
+    FranklinInitialFocusEffect(
+        requester = statusRow,
+        key = showStatusSubpage,
+        enabled = !showStatusSubpage && statusOpened,
+    )
+
+    BackHandler(enabled = showStatusSubpage && !renaming) { showStatusSubpage = false }
 
     if (renaming) {
-        val nameState = rememberTextFieldState(about.deviceName)
-        val nameFocus = remember { FocusRequester() }
-        val keyboard = LocalSoftwareKeyboardController.current
-        LaunchedEffect(Unit) {
-            runCatching { nameFocus.requestFocus() }
-            keyboard?.show()
-        }
-        fun save() {
-            val name = nameState.text.toString().trim()
-            keyboard?.hide()
-            if (name.isEmpty()) {
-                onShowToast("Enter a name for this TV", FranklinTone.Error)
-                return
-            }
-            renaming = false
-            val ok = SystemTelemetry.setDeviceName(context, name)
-            onRefreshHardware()
-            onShowToast(if (ok) "Device renamed to $name" else "Couldn't rename this TV", if (ok) FranklinTone.Success else FranklinTone.Error)
-        }
-        FranklinDialogOverlay(
+        FranklinTextInputDialog(
             title = "Device name",
             body = "Shown to phones when casting and to Bluetooth accessories.",
             primaryLabel = "Save",
-            onPrimary = { save() },
-            secondaryLabel = "Cancel",
-            onSecondary = {
-                keyboard?.hide()
-                renaming = false
+            initialValue = about.deviceName,
+            placeholder = about.deviceName,
+            resetKey = about.deviceName,
+            validate = { raw ->
+                if (raw.trim().isEmpty()) "Enter a name for this TV" else null
             },
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(FranklinShapes.Field)
-                    .background(colors.surfaceContainerHigh)
-                    .border(1.5.dp, colors.outlineStrong, FranklinShapes.Field)
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                androidx.compose.foundation.text.BasicTextField(
-                    state = nameState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(nameFocus),
-                    textStyle = FranklinTheme.typography.body.copy(color = colors.onSurface),
-                    cursorBrush = SolidColor(colors.primary),
-                    lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    onKeyboardAction = { save() },
-                )
-            }
-        }
+            onConfirm = { raw ->
+                val name = raw.trim()
+                renaming = false
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { SystemTelemetry.setDeviceName(context, name) }
+                    onRefreshHardware()
+                    onShowToast(
+                        if (ok) "Device renamed to $name" else "Couldn't rename this TV",
+                        if (ok) FranklinTone.Success else FranklinTone.Error,
+                    )
+                }
+            },
+            onDismiss = { renaming = false },
+        )
     }
 
     SettingsPages(page = showStatusSubpage, depth = { if (it) 1 else 0 }, label = "aboutPages") { shownStatus ->
     if (shownStatus) {
-        BackHandler { showStatusSubpage = false }
         val firstFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+        FranklinInitialFocusEffect(requester = firstFocus, key = "about_status")
         LazyColumn(
-            modifier = Modifier.focusRestorer(),
+            modifier = Modifier.focusGroup().focusRestorer(),
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item {
+            item(key = "header", contentType = "header") {
                 SettingsSubpageHeader(
                     title = "Device Status",
                     subtitle = "Live hardware addresses, serial number, and uptime.",
                     onBack = { showStatusSubpage = false },
                 )
             }
-            item {
+            item(key = "identifiers", contentType = "section") {
                 FranklinSection(title = "Network & Hardware Identifiers") {
-                    FranklinSettingRow("IP Address", FranklinShapes.GroupPosition.First, onRefreshHardware, value = network.ipAddress, valueMonospace = true, showChevron = false, modifier = Modifier.focusRequester(firstFocus))
+                    FranklinSettingRow("IP Address", FranklinShapes.GroupPosition.First, onRefreshHardware, value = ipAddress, valueMonospace = true, showChevron = false, modifier = Modifier.focusRequester(firstFocus))
                     FranklinSettingRow("Wi-Fi MAC Address", FranklinShapes.GroupPosition.Middle, onRefreshHardware, value = about.wifiMac, valueMonospace = true, showChevron = false)
                     FranklinSettingRow("Ethernet MAC Address", FranklinShapes.GroupPosition.Middle, onRefreshHardware, value = about.ethMac, valueMonospace = true, showChevron = false)
                     FranklinSettingRow("Serial Number", FranklinShapes.GroupPosition.Middle, onRefreshHardware, value = about.serialNumber, valueMonospace = true, showChevron = false)
@@ -3526,11 +3069,11 @@ private fun AboutPane(
     }
 
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
+        item(key = "header", contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("About", style = FranklinTheme.typography.screenTitle, color = colors.onSurface)
                 Text(
@@ -3540,7 +3083,7 @@ private fun AboutPane(
                 )
             }
         }
-        item {
+        item(key = "device", contentType = "section") {
             FranklinSection(title = "Device") {
                 FranklinSettingRow(
                     title = "Device name",
@@ -3568,7 +3111,7 @@ private fun AboutPane(
                 )
             }
         }
-        item {
+        item(key = "software", contentType = "section") {
             FranklinSection(title = "Software & Build") {
                 FranklinSettingRow("Model", FranklinShapes.GroupPosition.First, {}, value = "${about.model} (${about.device})", valueMonospace = false, showChevron = false)
                 FranklinSettingRow("Android TV OS Version", FranklinShapes.GroupPosition.Middle, {}, value = "${about.androidVersion} (API ${about.sdkInt})", valueMonospace = true, showChevron = false)
@@ -3589,7 +3132,7 @@ private fun AboutPane(
                             buildTapCount += 1
                             val remaining = 7 - buildTapCount
                             if (remaining <= 0) {
-                                buildHint = "You are now a developer! Developer Options unlocked."
+                                // Only set buildHint after devEnabled actually turns true (PIN gate may cancel).
                                 onUnlockDeveloperOptions()
                             } else if (remaining <= 4) {
                                 val msg = "You are now $remaining step${if (remaining == 1) "" else "s"} away from being a developer."
@@ -3615,11 +3158,25 @@ private fun AccountsPane(
 ) {
     val colors = FranklinTheme.colors
     var selectedAccount by remember { mutableStateOf<AccountItem?>(null) }
+    var lastFocusedKey by remember { mutableStateOf<String?>(null) }
+    val accountRowFocus = remember { mutableMapOf<String, FocusRequester>() }
     var confirmRemove by remember { mutableStateOf<AccountItem?>(null) }
+
+    LaunchedEffect(accounts) {
+        val valid = accounts.mapTo(HashSet()) { "${it.type}:${it.name}" }
+        accountRowFocus.keys.retainAll(valid)
+    }
 
     LaunchedEffect(selectedAccount) {
         onSubpageActiveChange(selectedAccount != null)
     }
+
+    val returnFocus = if (selectedAccount == null) lastFocusedKey?.let { accountRowFocus[it] } else null
+    FranklinInitialFocusEffect(
+        requester = returnFocus ?: FocusRequester.Default,
+        key = selectedAccount to lastFocusedKey,
+        enabled = returnFocus != null,
+    )
 
     BackHandler(enabled = selectedAccount != null && confirmRemove == null) {
         selectedAccount = null
@@ -3630,20 +3187,20 @@ private fun AccountsPane(
         if (shownAccount != null) {
             val acc = shownAccount
             val firstFocus = remember { FocusRequester() }
-            LaunchedEffect(acc.name) { runCatching { firstFocus.requestFocus() } }
+            FranklinInitialFocusEffect(requester = firstFocus, key = acc.name)
             LazyColumn(
-                modifier = Modifier.focusRestorer(),
+                modifier = Modifier.focusGroup().focusRestorer(),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item {
+                item(key = "header", contentType = "header") {
                     SettingsSubpageHeader(
                         title = acc.name,
-                        subtitle = "${acc.typeLabel} account signed in on this JHSD200",
+                        subtitle = "${acc.typeLabel} account signed in on this TV",
                         onBack = { selectedAccount = null },
                     )
                 }
-                item {
+                item(key = "actions", contentType = "actions") {
                     FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
                         FranklinConnectedButton(
                             text = "Sync Now",
@@ -3663,7 +3220,7 @@ private fun AccountsPane(
                         )
                     }
                 }
-                item {
+                item(key = "details", contentType = "section") {
                     FranklinSection(title = "Account Details") {
                         FranklinSettingRow("Email / Name", FranklinShapes.GroupPosition.First, {}, value = acc.name, valueMonospace = false, showChevron = false)
                         FranklinSettingRow("Provider", FranklinShapes.GroupPosition.Middle, {}, value = acc.typeLabel, valueMonospace = false, showChevron = false)
@@ -3673,11 +3230,11 @@ private fun AccountsPane(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.focusRestorer(),
+                modifier = Modifier.focusGroup().focusRestorer(),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item {
+                item(key = "header", contentType = "header") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -3690,7 +3247,7 @@ private fun AccountsPane(
                         FranklinStatusPill(text = "${accounts.size} SIGNED IN")
                     }
                 }
-                item {
+                item(key = "accounts", contentType = "section") {
                     FranklinSection(title = "Signed-In Accounts") {
                         if (accounts.isEmpty()) {
                             FranklinSettingRow(
@@ -3704,19 +3261,25 @@ private fun AccountsPane(
                             )
                         } else {
                             accounts.forEachIndexed { idx, acc ->
+                                val key = "${acc.type}:${acc.name}"
                                 FranklinSettingRow(
                                     title = acc.name,
                                     subtitle = acc.typeLabel,
                                     leadingIcon = FranklinIcons.Account,
                                     position = FranklinShapes.groupPosition(idx, accounts.size),
-                                    onClick = { selectedAccount = acc },
-                                    modifier = if (idx == 0) Modifier.paneFirstFocusTarget() else Modifier,
+                                    onClick = {
+                                        lastFocusedKey = key
+                                        selectedAccount = acc
+                                    },
+                                    modifier = Modifier
+                                        .focusRequester(accountRowFocus.getOrPut(key) { FocusRequester() })
+                                        .then(if (idx == 0) Modifier.paneFirstFocusTarget() else Modifier),
                                 )
                             }
                         }
                     }
                 }
-                item {
+                item(key = "add_account", contentType = "section") {
                     FranklinSection(title = "Add Account") {
                         FranklinSettingRow(
                             title = "Add an account",
@@ -3732,7 +3295,6 @@ private fun AccountsPane(
         }
 
         confirmRemove?.let { acc ->
-            BackHandler { confirmRemove = null }
             FranklinDialogOverlay(
                 title = "Remove ${acc.name}?",
                 body = "Removing this account signs out of Play Store and synced apps on this device.",
@@ -3740,6 +3302,7 @@ private fun AccountsPane(
                 destructive = true,
                 onPrimary = {
                     confirmRemove = null
+                    lastFocusedKey = null
                     selectedAccount = null
                     onRemoveAccount(acc.name, acc.type)
                 },
@@ -3759,7 +3322,6 @@ private fun PrivacySecurityPane(
     onSetPin: (String) -> Unit,
     onVerifyPin: (String) -> Boolean,
     onClearPin: () -> Unit,
-    onShowToast: (String, FranklinTone) -> Unit,
     accessRequest: PaneRequest.Access? = null,
     onAccessRequestHandled: () -> Unit = {},
     onExitToCaller: () -> Unit = {},
@@ -3774,7 +3336,6 @@ private fun PrivacySecurityPane(
     val focusKeys = remember { mutableStateMapOf<Int, String>() }
     var mainFocusKey by remember { mutableStateOf<String?>(null) }
     var showPinDialog by remember { mutableStateOf<String?>(null) } // "set" | "remove"
-    val pinState = rememberTextFieldState()
     val mainFocus = remember { mutableStateMapOf<String, FocusRequester>() }
     fun mainRequester(key: String) = mainFocus.getOrPut(key) { FocusRequester() }
 
@@ -3789,11 +3350,15 @@ private fun PrivacySecurityPane(
 
     LaunchedEffect(stack.size) {
         onSubpageActiveChange(stack.isNotEmpty())
-        if (stack.isEmpty()) {
-            onRefresh()
-            mainFocusKey?.let { key -> runCatching { mainRequester(key).requestFocus() } }
-        }
+        if (stack.isEmpty()) onRefresh()
     }
+
+    val privacyReturnFocus = if (stack.isEmpty()) mainFocusKey?.let { mainRequester(it) } else null
+    FranklinInitialFocusEffect(
+        requester = privacyReturnFocus ?: FocusRequester.Default,
+        key = stack.size to mainFocusKey,
+        enabled = privacyReturnFocus != null,
+    )
 
     fun open(key: String, route: AccessRoute) {
         mainFocusKey = key
@@ -3808,7 +3373,7 @@ private fun PrivacySecurityPane(
             return
         }
         if (stack.isNotEmpty()) {
-            focusKeys.remove(stack.size + 1)
+            focusKeys.remove(stack.size)
             stack.removeAt(stack.lastIndex)
         }
     }
@@ -3818,7 +3383,6 @@ private fun PrivacySecurityPane(
     Box(modifier = Modifier.fillMaxSize()) {
         SettingsPages(page = stack.size to stack.lastOrNull(), depth = { it.first }, label = "privacyPages") { (depth, route) ->
         if (route != null) {
-
             key(depth, route) {
                 AccessRouteScreen(
                     route = route,
@@ -3830,11 +3394,11 @@ private fun PrivacySecurityPane(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.focusRestorer(),
+                modifier = Modifier.focusGroup().focusRestorer(),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item {
+                item(key = "header", contentType = "header") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -3850,7 +3414,7 @@ private fun PrivacySecurityPane(
                         )
                     }
                 }
-                item {
+                item(key = "device_privacy", contentType = "section") {
                     FranklinSection(title = "Device Privacy") {
                         FranklinToggleRow(
                             title = "Location",
@@ -3870,7 +3434,7 @@ private fun PrivacySecurityPane(
                         )
                     }
                 }
-                item {
+                item(key = "app_permissions", contentType = "section") {
                     FranklinSection(title = "App Permissions & Access") {
                         FranklinSettingRow(
                             title = "App permissions",
@@ -3899,7 +3463,7 @@ private fun PrivacySecurityPane(
                         )
                     }
                 }
-                item {
+                item(key = "security_pin", contentType = "section") {
                     FranklinSection(title = "Security & PIN Lock") {
                         FranklinSettingRow(
                             title = if (privacy.pinEnabled) "Change security PIN" else "Set security PIN",
@@ -3907,20 +3471,14 @@ private fun PrivacySecurityPane(
                             leadingIcon = FranklinIcons.Lock,
                             value = if (privacy.pinEnabled) "On" else "Off",
                             position = FranklinShapes.GroupPosition.First,
-                            onClick = {
-                                pinState.setTextAndPlaceCursorAtEnd("")
-                                showPinDialog = "set"
-                            },
+                            onClick = { showPinDialog = "set" },
                         )
                         if (privacy.pinEnabled) {
                             FranklinSettingRow(
                                 title = "Remove security PIN",
                                 subtitle = "Enter your current PIN to turn the lock off",
                                 position = FranklinShapes.GroupPosition.Middle,
-                                onClick = {
-                                    pinState.setTextAndPlaceCursorAtEnd("")
-                                    showPinDialog = "remove"
-                                },
+                                onClick = { showPinDialog = "remove" },
                             )
                         }
                         FranklinToggleRow(
@@ -3947,80 +3505,53 @@ private fun PrivacySecurityPane(
         }
 
         showPinDialog?.let { mode ->
-            val pinFocus = remember { FocusRequester() }
-            val keyboardController = LocalSoftwareKeyboardController.current
-            LaunchedEffect(mode) {
-                runCatching { pinFocus.requestFocus() }
-                keyboardController?.show()
-            }
-            FranklinDialogOverlay(
-                title = if (mode == "set") "Set security PIN" else "Enter current PIN",
-                body = if (mode == "set") "Enter at least 4 digits. You'll be asked for it before sensitive changes." else "Enter your current PIN to remove the lock.",
-                primaryLabel = if (mode == "set") "Save PIN" else "Remove PIN",
-                destructive = mode == "remove",
-                onPrimary = {
-                    val entered = pinState.text.toString().trim()
-                    keyboardController?.hide()
-                    if (mode == "set") {
-                        if (entered.length < 4 || !entered.all { it.isDigit() }) {
-                            onShowToast("PIN must be at least 4 digits", FranklinTone.Error)
-                        } else {
-                            showPinDialog = null
-                            onSetPin(entered)
-                        }
+            key(mode) {
+                val pinState = rememberTextFieldState()
+                FranklinTextInputDialog(
+                    title = if (mode == "set") "Set security PIN" else "Enter current PIN",
+                    body = if (mode == "set") {
+                        "Enter at least 4 digits. You'll be asked for it before sensitive changes."
                     } else {
-                        if (onVerifyPin(entered)) {
-                            showPinDialog = null
-                            onClearPin()
+                        "Enter your current PIN to remove the lock."
+                    },
+                    primaryLabel = if (mode == "set") "Save PIN" else "Remove PIN",
+                    destructive = mode == "remove",
+                    state = pinState,
+                    placeholder = "PIN",
+                    isPassword = true,
+                    showPasswordToggle = false,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done,
+                    ),
+                    resetKey = mode,
+                    validate = { raw ->
+                        val entered = raw.trim()
+                        if (mode == "set") {
+                            if (entered.length < 4 || !entered.all { it.isDigit() }) {
+                                "PIN must be at least 4 digits"
+                            } else {
+                                null
+                            }
                         } else {
-                            onShowToast("Incorrect PIN — try again", FranklinTone.Error)
+                            if (onVerifyPin(entered)) {
+                                null
+                            } else {
+                                pinState.setTextAndPlaceCursorAtEnd("")
+                                "Incorrect PIN — try again"
+                            }
                         }
-                    }
-                },
-                secondaryLabel = "Cancel",
-                onSecondary = {
-                    keyboardController?.hide()
-                    showPinDialog = null
-                },
-            ) {
-                PinField(state = pinState, focusRequester = pinFocus)
+                    },
+                    onConfirm = { raw ->
+                        val entered = raw.trim()
+                        showPinDialog = null
+                        if (mode == "set") onSetPin(entered) else onClearPin()
+                    },
+                    onDismiss = { showPinDialog = null },
+                )
             }
         }
-    }
-}
-
-/** Masked numeric PIN field shared by the PIN set/remove dialogs and the PIN gate. */
-@Composable
-internal fun PinField(
-    state: androidx.compose.foundation.text.input.TextFieldState,
-    focusRequester: FocusRequester,
-    onDone: (() -> Unit)? = null,
-) {
-    val colors = FranklinTheme.colors
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(FranklinShapes.Field)
-            .background(colors.surfaceContainerHigh)
-            .border(1.5.dp, colors.outlineStrong, FranklinShapes.Field)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        BasicSecureTextField(
-            state = state,
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focusRequester),
-            textStyle = FranklinTheme.typography.monoValue.copy(color = colors.onSurface),
-            cursorBrush = SolidColor(colors.primary),
-            textObfuscationMode = TextObfuscationMode.RevealLastTyped,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
-                imeAction = ImeAction.Done,
-            ),
-            onKeyboardAction = if (onDone != null) { { onDone() } } else null,
-        )
     }
 }
 
@@ -4040,6 +3571,8 @@ private fun AccessibilityPane(
     val toast = LocalSettingsToast.current
     val scope = rememberCoroutineScope()
     var showFontScaleSubpage by remember { mutableStateOf(false) }
+    var fontScaleOpened by remember { mutableStateOf(false) }
+    val fontScaleRow = remember { FocusRequester() }
     var confirmService by remember { mutableStateOf<Pair<AccessibilityServiceItem, Boolean>?>(null) }
     val pendingServices = remember { mutableStateMapOf<String, Boolean>() }
 
@@ -4059,40 +3592,59 @@ private fun AccessibilityPane(
 
     LaunchedEffect(showFontScaleSubpage) {
         onSubpageActiveChange(showFontScaleSubpage)
+        if (showFontScaleSubpage) fontScaleOpened = true
+    }
+
+    FranklinInitialFocusEffect(
+        requester = fontScaleRow,
+        key = showFontScaleSubpage,
+        enabled = !showFontScaleSubpage && fontScaleOpened,
+    )
+
+    BackHandler(enabled = showFontScaleSubpage && confirmService == null) {
+        showFontScaleSubpage = false
     }
 
     SettingsPages(page = showFontScaleSubpage, depth = { if (it) 1 else 0 }, label = "a11yPages") { shownFontScale ->
     if (shownFontScale) {
-        BackHandler { showFontScaleSubpage = false }
         val firstFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
-        val scales = listOf(0.85f to "Small (0.85x)", 1.0f to "Default (1.0x)", 1.15f to "Large (1.15x)", 1.30f to "Largest (1.30x)")
+        val activeIdx = FontScaleOptions.indexOfFirst { kotlin.math.abs(a11y.fontScale - it.first) < 0.05f }.coerceAtLeast(0)
+        FranklinInitialFocusEffect(requester = firstFocus, key = "a11y_font_scale")
         LazyColumn(
-            modifier = Modifier.focusRestorer(),
+            modifier = Modifier.focusGroup().focusRestorer(),
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item {
+            item(key = "header", contentType = "header") {
                 SettingsSubpageHeader(
                     title = "Text Scaling",
                     subtitle = "Adjust system-wide font size for easier 10-foot viewing.",
                     onBack = { showFontScaleSubpage = false },
                 )
             }
-            item {
+            item(key = "scales", contentType = "section") {
                 FranklinSection(title = "Font Size") {
-                    scales.forEachIndexed { idx, (scale, label) ->
-                        val active = kotlin.math.abs(a11y.fontScale - scale) < 0.05f
+                    FontScaleOptions.forEachIndexed { idx, (scale, label) ->
+                        val active = idx == activeIdx
                         FranklinSettingRow(
                             title = label,
-                            value = if (active) "Active" else null,
-                            position = FranklinShapes.groupPosition(idx, scales.size),
+                            position = FranklinShapes.groupPosition(idx, FontScaleOptions.size),
                             showChevron = false,
                             onClick = {
                                 onSelectFontScale(scale)
                                 showFontScaleSubpage = false
                             },
-                            modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            modifier = if (idx == activeIdx) Modifier.focusRequester(firstFocus) else Modifier,
+                            trailingContent = if (active) {
+                                { focused ->
+                                    Icon(
+                                        imageVector = FranklinIcons.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (focused) colors.onPrimary else colors.success,
+                                    )
+                                }
+                            } else null,
                         )
                     }
                 }
@@ -4102,17 +3654,17 @@ private fun AccessibilityPane(
     }
 
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
+        item(key = "header", contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Accessibility", style = FranklinTheme.typography.screenTitle, color = colors.onSurface)
                 Text("Captions, text scaling, contrast, audio description, and screen readers.", style = FranklinTheme.typography.body, color = colors.onSurfaceVariant)
             }
         }
-        item {
+        item(key = "display_text", contentType = "section") {
             FranklinSection(title = "Display & Text") {
                 FranklinSettingRow(
                     title = "Text Scaling",
@@ -4120,7 +3672,9 @@ private fun AccessibilityPane(
                     value = SystemTelemetry.formatFontScale(a11y.fontScale),
                     position = FranklinShapes.GroupPosition.First,
                     onClick = { showFontScaleSubpage = true },
-                    modifier = Modifier.paneFirstFocusTarget(),
+                    modifier = Modifier
+                        .paneFirstFocusTarget()
+                        .focusRequester(fontScaleRow),
                 )
                 FranklinToggleRow(
                     title = "Bold Text",
@@ -4138,7 +3692,7 @@ private fun AccessibilityPane(
                 )
             }
         }
-        item {
+        item(key = "audio_captions", contentType = "section") {
             FranklinSection(title = "Audio & Captions") {
                 FranklinToggleRow(
                     title = "Captions",
@@ -4156,25 +3710,19 @@ private fun AccessibilityPane(
                 )
             }
         }
-        item {
+        item(key = "services", contentType = "section") {
             FranklinSection(title = "Installed Services", trailing = "${a11y.services.size} SERVICES") {
                 if (a11y.services.isEmpty()) {
-                    FranklinSettingRow(
-                        title = "No accessibility services installed",
-                        position = FranklinShapes.GroupPosition.Single,
-                        showChevron = false,
-                        onClick = {},
-                    )
+                    SettingsNoteRow("No accessibility services installed.")
                 } else {
                     a11y.services.forEachIndexed { idx, svc ->
                         val on = pendingServices[svc.id] ?: svc.enabled
-                        FranklinSettingRow(
+                        FranklinToggleRow(
                             title = svc.label,
                             subtitle = svc.id.substringBefore('/'),
+                            checked = on,
                             position = FranklinShapes.groupPosition(idx, a11y.services.size),
-                            showChevron = false,
-                            onClick = { confirmService = svc to !on },
-                            trailingContent = { focused -> FranklinM3eSwitch(checked = on, inverted = focused) },
+                            onToggle = { confirmService = svc to !on },
                         )
                     }
                 }
@@ -4184,7 +3732,9 @@ private fun AccessibilityPane(
     }
 
     confirmService?.let { (svc, enable) ->
-        val description = remember(svc.id) { AppAccess.accessibilityServiceSummary(context, svc.id) }
+        val description by produceState<String?>(initialValue = null, svc.id) {
+            value = withContext(Dispatchers.IO) { AppAccess.accessibilityServiceSummary(context, svc.id) }
+        }
         FranklinDialogOverlay(
             title = if (enable) "Allow ${svc.label} to have full control of your TV?" else "Stop ${svc.label}?",
             body = if (enable) {

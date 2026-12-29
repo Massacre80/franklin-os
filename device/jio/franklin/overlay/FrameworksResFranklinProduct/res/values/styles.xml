@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Franklin OS window & task transitions (product overlay, priority 1400: outranks
+    TvFrameworkOverlay (0) and ATVOverlay (1337)). The WM Shell reads these attributes in
+    TransitionAnimationHelper.loadAttributeAnimation.
+
+    Rule for every pair: only the layer the Shell puts ON TOP changes alpha; the layer below
+    holds alpha 1.0 and scale 1.0 (the shape of AOSP TV's atv_fade_* set). The Shell orders
+    layers by transition type, not by android:zAdjustment (it never reads it):
+      opening type (OPEN, TO_FRONT)  -> the entering container is on top
+      closing type (CLOSE, TO_BACK)  -> the exiting container is on top
+      wallpaperOpen*                 -> the exiting container is on top (the Shell flips it)
+    With one side always opaque and full screen, the colour layer the Shell puts behind task
+    transitions (values/colors.xml) is never visible, so there is no dark dip.
+
+    Not used on purpose:
+      showBackdrop / backdropColor - not needed when one side is opaque; in a wallpaper
+                                     transition a backdrop would cover the wallpaper.
+      zAdjustment                  - ignored by the Shell.
+      hasRoundedCorners            - no effect at rounded_corner_radius 0.
+
+    An overlaid style replaces the framework style as a whole, so every attribute the Shell
+    should find is listed here. Animation.Wallpaper is left to TvFrameworkOverlay (plain fade).
+-->
+<resources>
+    <style name="Animation" />
+
+    <style name="Animation.Activity">
+        <!-- Activity to activity inside one task; also used by the Shell for translucent
+             activities and translucent tasks. Fade only, no zoom. -->
+        <item name="android:activityOpenEnterAnimation">@anim/franklin_activity_open_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/franklin_activity_open_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/franklin_activity_close_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/franklin_activity_close_exit</item>
+
+        <!-- Launching an app / returning from it. -->
+        <item name="android:taskOpenEnterAnimation">@anim/franklin_task_open_enter</item>
+        <item name="android:taskOpenExitAnimation">@anim/franklin_task_open_exit</item>
+        <item name="android:taskCloseEnterAnimation">@anim/franklin_task_close_enter</item>
+        <item name="android:taskCloseExitAnimation">@anim/franklin_task_close_exit</item>
+
+        <!-- Existing task brought forward (Home key, Recents) / moved to the back. -->
+        <item name="android:taskToFrontEnterAnimation">@anim/franklin_task_open_enter</item>
+        <item name="android:taskToFrontExitAnimation">@anim/franklin_task_open_exit</item>
+        <item name="android:taskToBackEnterAnimation">@anim/franklin_task_close_enter</item>
+        <item name="android:taskToBackExitAnimation">@anim/franklin_task_close_exit</item>
+
+        <!-- A home screen that shows the wallpaper comes back: the leaving app is on top. -->
+        <item name="android:wallpaperOpenEnterAnimation">@anim/franklin_task_close_enter</item>
+        <item name="android:wallpaperOpenExitAnimation">@anim/franklin_task_close_exit</item>
+        <!-- An app opens over a home screen that shows the wallpaper: the app is on top. -->
+        <item name="android:wallpaperCloseEnterAnimation">@anim/franklin_task_open_enter</item>
+        <item name="android:wallpaperCloseExitAnimation">@anim/franklin_task_open_exit</item>
+
+        <!-- Both sides show the wallpaper. -->
+        <item name="android:wallpaperIntraOpenEnterAnimation">@anim/franklin_task_open_enter</item>
+        <item name="android:wallpaperIntraOpenExitAnimation">@anim/franklin_task_open_exit</item>
+        <item name="android:wallpaperIntraCloseEnterAnimation">@anim/franklin_task_close_enter</item>
+        <item name="android:wallpaperIntraCloseExitAnimation">@anim/franklin_task_close_exit</item>
+    </style>
+
+    <!-- Windows that use android:Theme.Translucent's animation style. The framework default is
+         the phone's slide from the right edge (translucent_enter / translucent_exit). -->
+    <style name="Animation.Translucent">
+        <item name="android:windowEnterAnimation">@anim/franklin_activity_open_enter</item>
+        <item name="android:windowExitAnimation">@anim/franklin_activity_close_exit</item>
+    </style>
+</resources>

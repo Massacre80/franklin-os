@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -21,9 +22,9 @@ import com.jio.franklin.ui.theme.FranklinTheme
 
 /**
  * Round icon-only button, as tall as the [FranklinConnectedButton]s and filter pills beside it
- * ([size] Compact = 34dp). Resting `surfaceContainerHigh` with an `onSurfaceVariant` icon;
- * focused `primary` with `onPrimary`, like every other button. [contentDescription] is required:
- * there is no visible label.
+ * ([size] Compact = 34dp, or custom [diameter] such as 40dp beside a pill search bar). Resting
+ * `surfaceContainerHigh` with an `onSurfaceVariant` icon; focused `primary` with `onPrimary`, like
+ * every other button. [contentDescription] is required: there is no visible label.
  */
 @Composable
 fun FranklinIconButton(
@@ -32,6 +33,8 @@ fun FranklinIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: FranklinButtonSize = FranklinButtonSize.Compact,
+    diameter: Dp = size.height,
+    active: Boolean = false,
     enabled: Boolean = true,
 ) {
     val colors = FranklinTheme.colors
@@ -39,7 +42,7 @@ fun FranklinIconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .size(size.height)
+            .size(diameter)
             .semantics {
                 this.contentDescription = contentDescription
                 role = Role.Button
@@ -47,8 +50,8 @@ fun FranklinIconButton(
             .tvPointerClick(enabled = enabled, shape = CircleShape, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape = CircleShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = colors.surfaceContainerHigh,
-            contentColor = colors.onSurfaceVariant,
+            containerColor = if (active) colors.secondaryContainer else colors.surfaceContainerHigh,
+            contentColor = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant,
             focusedContainerColor = colors.primary,
             focusedContentColor = colors.onPrimary,
             pressedContainerColor = colors.primary,
@@ -60,7 +63,7 @@ fun FranklinIconButton(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(size.iconSize + 1.dp))
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(size.iconSize + 2.dp))
         }
     }
 }

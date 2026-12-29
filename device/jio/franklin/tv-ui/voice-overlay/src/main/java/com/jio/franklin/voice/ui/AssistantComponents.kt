@@ -93,20 +93,24 @@ internal fun FocusSurface(
     shape: Shape,
     container: Color,
     modifier: Modifier = Modifier,
+    onFocused: (() -> Unit)? = null,
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val c = FranklinTheme.colors
     Surface(
         onClick = onClick,
-        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        modifier = modifier.onFocusChanged {
+            focused = it.isFocused
+            if (it.isFocused) onFocused?.invoke()
+        },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = container, contentColor = c.onSurface,
             focusedContainerColor = c.primary, focusedContentColor = c.onPrimary,
             pressedContainerColor = c.primary, pressedContentColor = c.onPrimary,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 0.98f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = 0.97f),
     ) { content(focused) }
 }
 
@@ -179,8 +183,18 @@ internal fun Orb(offline: Boolean, modifier: Modifier = Modifier) {
 internal val WideTileWidth = 145.dp
 internal val PosterTileWidth = 112.dp
 
+private val TileShapeRounded = RoundedCornerShape(Spec.TileRadius)
+private val TileArtBg = Brush.verticalGradient(listOf(Color(0xFF2A2C36), Color(0xFF16171B)))
+private val BadgeScrim = Color(0xB3000000)
+
 @Composable
-internal fun ResultTile(tile: Tile, onClick: () -> Unit, modifier: Modifier = Modifier, large: Boolean = false) {
+internal fun ResultTile(
+    tile: Tile,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    large: Boolean = false,
+    onFocused: (() -> Unit)? = null,
+) {
     val width = if (tile.shape == TileShape.Wide) WideTileWidth else PosterTileWidth
     val artHeight = when {
         tile.shape == TileShape.Wide -> 78.dp
@@ -188,11 +202,19 @@ internal fun ResultTile(tile: Tile, onClick: () -> Unit, modifier: Modifier = Mo
         else -> 150.dp
     }
     val c = FranklinTheme.colors
-    FocusSurface(onClick, RoundedCornerShape(Spec.TileRadius), c.surfaceContainerHigh, modifier.width(width)) { focused ->
+    FocusSurface(
+        onClick = onClick,
+        shape = TileShapeRounded,
+        container = c.surfaceContainerHigh,
+        modifier = modifier.width(width),
+        onFocused = onFocused,
+    ) { focused ->
         Column {
             Box(
-                Modifier.fillMaxWidth().height(artHeight)
-                    .background(Brush.verticalGradient(listOf(Color(0xFF2A2C36), Color(0xFF16171B)))),
+                Modifier
+                    .fillMaxWidth()
+                    .height(artHeight)
+                    .background(TileArtBg),
                 contentAlignment = Alignment.Center,
             ) {
                 if (tile.more) {
@@ -217,17 +239,38 @@ internal fun ResultTile(tile: Tile, onClick: () -> Unit, modifier: Modifier = Mo
                         fallback = monogram,
                     )
                 }
-                tile.badge?.let { badge ->
+                // Top-left: LIVE channel pill or subtle MOVIE / SERIES pill
+                val leftBadge = tile.badge ?: tile.mediaType?.takeIf { !tile.more && tile.shape == TileShape.Poster }
+                if (leftBadge != null) {
                     Row(
-                        Modifier.align(Alignment.TopStart).padding(6.dp).height(18.dp)
-                            .background(Color(0x99000000), CircleShape).padding(horizontal = 6.dp),
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .height(18.dp)
+                            .background(BadgeScrim, CircleShape)
+                            .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (tile.live) Box(Modifier.size(5.dp).background(Spec.LiveDot, CircleShape))
-                        Text(badge, style = Spec.Badge, color = Color(0xFFF5F6FA))
+                        Text(leftBadge, style = Spec.Badge, color = Color(0xFFF5F6FA), maxLines = 1)
                     }
                 }
+                // Top-right: Rating badge (★ 8.4)
+                tile.rating?.let { rating ->
+                    Row(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .height(18.dp)
+                            .background(BadgeScrim, CircleShape)
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("★ $rating", style = Spec.Badge, color = Color(0xFFF5F6FA), maxLines = 1)
+                    }
+                }
+                // Bottom: Watch progress or Live EPG progress bar
                 tile.progress?.let { p ->
                     Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x66000000))) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(p.coerceIn(0, 100) / 100f).background(Spec.Red))
@@ -245,6 +288,41 @@ internal fun ResultTile(tile: Tile, onClick: () -> Unit, modifier: Modifier = Mo
     }
 }
 
+/** Focused metadata detail bar (Apple TV / Google TV Assistant detail strip). */
+@Composable
+internal fun FocusedTileDetailBar(tile: Tile?, modifier: Modifier = Modifier) {
+    if (tile == null || tile.more) return
+    val meta = tile.detailMeta
+    val overview = tile.overview
+    if (meta.isNullOrBlank() && overview.isNullOrBlank()) return
+    val c = FranklinTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (!meta.isNullOrBlank()) {
+            Text(
+                text = "${tile.title} · $meta",
+                style = Spec.Meta,
+                color = c.onSurface.copy(alpha = 0.88f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!overview.isNullOrBlank() && overview != tile.subtitle) {
+            Text(
+                text = overview,
+                style = Spec.Meta.copy(fontWeight = FontWeight.Normal),
+                color = c.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 private fun monogramOf(name: String): String {
     val words = name.split(' ', '-', '_').filter { it.isNotBlank() }
     return when {
@@ -252,12 +330,6 @@ private fun monogramOf(name: String): String {
         words.size >= 2 -> words.take(3).joinToString("") { it.first().uppercase() }
         else -> name.take(6).uppercase()
     }
-}
-
-/** Grey placeholder tile for the thinking state. */
-@Composable
-internal fun SkeletonTile(alpha: Float, modifier: Modifier = Modifier) {
-    Box(modifier.height(82.dp).clip(RoundedCornerShape(Spec.TileRadius)).background(FranklinTheme.colors.surfaceContainerHigh.copy(alpha = alpha)))
 }
 
 @Composable

@@ -5,6 +5,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 
 /**
  * Sleep and screensaver calls that are hidden platform API. Settings is a platform-signed
@@ -13,6 +14,8 @@ import android.provider.Settings
  */
 internal object SystemPower {
 
+    private const val TAG = "SystemPower"
+
     /** Puts the device to sleep now, as the remote's power key does. */
     fun goToSleep(context: Context): Boolean = runCatching {
         val pm = context.getSystemService(PowerManager::class.java) ?: return false
@@ -20,17 +23,7 @@ internal object SystemPower {
             .getMethod("goToSleep", Long::class.javaPrimitiveType)
             .invoke(pm, SystemClock.uptimeMillis())
         true
-    }.getOrDefault(false)
-
-    /**
-     * Uptime (as [SystemClock.uptimeMillis]) of the last time the device woke up, or null if the
-     * platform does not say. Used to drop a sleep timer once the device has slept and woken.
-     */
-    fun lastWakeUptime(context: Context): Long? = runCatching {
-        val pm = context.getSystemService(PowerManager::class.java) ?: return null
-        val wake = PowerManager::class.java.getMethod("getLastWakeup").invoke(pm) ?: return null
-        wake.javaClass.getField("wakeTime").getLong(wake)
-    }.getOrNull()
+    }.onFailure { Log.w(TAG, "goToSleep failed", it) }.getOrDefault(false)
 
     /**
      * Whether "Start screensaver" can do anything: screensavers are on and one is chosen. When
@@ -38,7 +31,7 @@ internal object SystemPower {
      */
     fun screensaverAvailable(context: Context): Boolean = runCatching {
         val cr = context.contentResolver
-        val enabled = Settings.Secure.getInt(cr, "screensaver_enabled", 0) == 1
+        val enabled = Settings.Secure.getInt(cr, "screensaver_enabled", 1) == 1
         val component = Settings.Secure.getString(cr, "screensaver_components")
             ?: Settings.Secure.getString(cr, "screensaver_default_component")
         enabled && !component.isNullOrBlank()
@@ -61,6 +54,6 @@ internal object SystemPower {
                 .invoke(null, binder)
             service.javaClass.getMethod("dream").invoke(service)
             true
-        }.getOrDefault(false)
+        }.onFailure { Log.w(TAG, "startScreensaver failed", it) }.getOrDefault(false)
     }
 }

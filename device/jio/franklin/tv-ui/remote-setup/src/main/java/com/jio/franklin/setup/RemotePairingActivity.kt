@@ -31,6 +31,7 @@ class RemotePairingActivity : ComponentActivity() {
             context = this,
             autoPairJioRemote = true,
             hogpOnlyScan = true,
+            autoCompleteIfAlreadyConnected = false,
         )
 
         setFranklinContent {

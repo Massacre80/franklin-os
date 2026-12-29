@@ -21,6 +21,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /**
@@ -47,12 +49,16 @@ object DisplayModeGuard {
     )
 
     private val handler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "FranklinDisplayMode").apply { isDaemon = true }
+    }
     private val _pending = MutableStateFlow<Pending?>(null)
     val pending: StateFlow<Pending?> = _pending.asStateFlow()
     private var revertTask: Runnable? = null
     private var settleTask: Runnable? = null
     private var listener: DisplayManager.DisplayListener? = null
     private var displayManager: DisplayManager? = null
+    private var activityRef: WeakReference<Activity>? = null
 
     fun apply(activity: Activity, modeId: Int, onChanged: () -> Unit = {}) {
         val display = activity.display ?: return
@@ -62,11 +68,16 @@ object DisplayModeGuard {
             else display.supportedModes.firstOrNull { it.modeId == modeId } ?: return
         val wasAuto = SystemTelemetry.readGlobalDisplayMode(activity) == null
         if (auto && wasAuto) return
+        val appContext = activity.applicationContext
+        val weakActivity = WeakReference(activity)
+        val weakOnChanged = WeakReference(onChanged)
         if (sameMode(current, target)) {
             // Same picture either way: only the pin changes, nothing to confirm.
-            if (auto) SystemTelemetry.clearGlobalDisplayMode(activity)
-            else SystemTelemetry.applyDisplayMode(activity, target.modeId)
-            onChanged()
+            ioExecutor.execute {
+                if (auto) SystemTelemetry.clearGlobalDisplayMode(appContext)
+                else applyModeWithFallback(appContext, weakActivity, target.modeId)
+                handler.post { weakOnChanged.get()?.invoke() }
+            }
             return
         }
         // A second change inside the window keeps the original fallback.
@@ -77,34 +88,79 @@ object DisplayModeGuard {
         val previousAuto = first?.previousAuto ?: wasAuto
         cancelCallbacks()
 
-        val context = activity.applicationContext
+        activityRef = weakActivity
         _pending.value = Pending(previous, previousLabel, previousAuto, SystemClock.uptimeMillis() + CONFIRM_MS)
-        watchForMode(context, target)
-        if (auto) SystemTelemetry.clearGlobalDisplayMode(activity)
-        else SystemTelemetry.applyDisplayMode(activity, target.modeId)
-        revertTask = Runnable { revert(context); onChanged() }.also {
+        watchForMode(appContext, target)
+        ioExecutor.execute {
+            if (auto) SystemTelemetry.clearGlobalDisplayMode(appContext)
+            else applyModeWithFallback(appContext, weakActivity, target.modeId)
+        }
+        revertTask = Runnable {
+            revert(appContext)
+            weakOnChanged.get()?.invoke()
+        }.also {
             handler.postDelayed(it, CONFIRM_MS)
+        }
+    }
+
+    private fun applyModeWithFallback(
+        appContext: Context,
+        weakActivity: WeakReference<Activity>,
+        modeId: Int,
+    ) {
+        val dm = appContext.getSystemService(DisplayManager::class.java)
+        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val applied = display != null && SystemTelemetry.setGlobalDisplayMode(appContext, display, modeId)
+        if (!applied) {
+            handler.post {
+                val act = weakActivity.get() ?: return@post
+                if (!act.isFinishing && !act.isDestroyed) {
+                    val attrs = act.window.attributes
+                    attrs.preferredDisplayModeId = modeId
+                    act.window.attributes = attrs
+                }
+            }
         }
     }
 
     fun keep() {
         cancelCallbacks()
+        activityRef = null
         _pending.value = null
     }
 
     fun revert(context: Context) {
         val target = _pending.value ?: return
+        val actRef = activityRef
         cancelCallbacks()
+        activityRef = null
         _pending.value = null
-        if (target.previousAuto) {
-            SystemTelemetry.clearGlobalDisplayMode(context)
-            return
+        // Clear any window-level fallback preferredDisplayModeId if the activity is still alive.
+        actRef?.get()?.let { act ->
+            if (!act.isFinishing && !act.isDestroyed) {
+                handler.post {
+                    runCatching {
+                        val attrs = act.window.attributes
+                        if (attrs.preferredDisplayModeId != 0) {
+                            attrs.preferredDisplayModeId = 0
+                            act.window.attributes = attrs
+                        }
+                    }
+                }
+            }
         }
-        val display = context.getSystemService(DisplayManager::class.java)
-            ?.getDisplay(Display.DEFAULT_DISPLAY) ?: return
-        // Mode ids are renumbered when the TV is re-plugged; match on size and rate instead.
-        val mode = display.supportedModes.firstOrNull { sameMode(it, target.previousMode) } ?: return
-        SystemTelemetry.setGlobalDisplayMode(context, display, mode.modeId)
+        val appContext = context.applicationContext
+        ioExecutor.execute {
+            if (target.previousAuto) {
+                SystemTelemetry.clearGlobalDisplayMode(appContext)
+                return@execute
+            }
+            val display = appContext.getSystemService(DisplayManager::class.java)
+                ?.getDisplay(Display.DEFAULT_DISPLAY) ?: return@execute
+            // Mode ids are renumbered when the TV is re-plugged; match on size and rate instead.
+            val mode = display.supportedModes.firstOrNull { sameMode(it, target.previousMode) } ?: return@execute
+            SystemTelemetry.setGlobalDisplayMode(appContext, display, mode.modeId)
+        }
     }
 
     private fun watchForMode(context: Context, target: Display.Mode) {

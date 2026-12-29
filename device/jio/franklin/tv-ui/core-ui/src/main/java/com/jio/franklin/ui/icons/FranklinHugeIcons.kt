@@ -295,4 +295,26 @@ object FranklinHugeIcons {
             strokeWidth = 1.8f
         )
     }
+
+    // Paper `16 · Search` Recent chip clock mark (Hugeicons clock-01).
+    val Clock: ImageVector by lazy {
+        svgIcon(
+            name = "Clock",
+            paths = listOf(
+                "M2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z",
+                "M12 7V12L15.5 14"
+            )
+        )
+    }
+
+    // Paper `16 · Search` Clear action button (Hugeicons cancel-01).
+    val Close: ImageVector by lazy {
+        svgIcon(
+            name = "Close",
+            paths = listOf(
+                "M18 6L6 18",
+                "M6 6L18 18"
+            )
+        )
+    }
 }

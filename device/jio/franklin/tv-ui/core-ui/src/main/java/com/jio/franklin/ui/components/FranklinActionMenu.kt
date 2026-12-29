@@ -1,15 +1,10 @@
 package com.jio.franklin.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -27,20 +22,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +53,7 @@ import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.motion.FranklinMotion
 import com.jio.franklin.ui.theme.FranklinLayout
 import com.jio.franklin.ui.theme.FranklinTheme
+import kotlinx.coroutines.launch
 
 /**
  * One interactive row inside a [FranklinActionMenu].
@@ -85,6 +77,8 @@ data class FranklinMenuAction(
     val keepsMenuOpen: Boolean = false,
     val onClick: () -> Unit,
 )
+
+private class ActionMenuPivot(var opensLeft: Boolean = false)
 
 /**
  * Canonical anchored hold-OK / context dropdown menu for Franklin OS TV surfaces.
@@ -111,14 +105,16 @@ fun FranklinActionMenu(
     subtitle: String? = null,
     width: Dp = 248.dp,
 ) {
-    val nonEmptySections = sections.filter { it.isNotEmpty() }
+    val nonEmptySections = remember(sections) { sections.filter { it.isNotEmpty() } }
     if (nonEmptySections.isEmpty()) return
 
     val density = LocalDensity.current
     val gapPx = with(density) { 8.dp.roundToPx() }
     val marginX = with(density) { FranklinLayout.ScreenMarginHorizontal.roundToPx() }
     val marginY = with(density) { 16.dp.roundToPx() }
-    var opensLeft by remember { mutableStateOf(false) }
+    // Plain non-state holder written in calculatePosition and read in Draw-phase graphicsLayer
+    // (avoids Layout -> Composition backwards writes and ensures frame 1 uses the right pivot).
+    val pivot = remember { ActionMenuPivot() }
 
     val positionProvider = remember(gapPx, marginX, marginY) {
         object : PopupPositionProvider {
@@ -131,7 +127,7 @@ fun FranklinActionMenu(
                 val right = anchorBounds.right + gapPx
                 val left = anchorBounds.left - gapPx - popupContentSize.width
                 val x = if (right + popupContentSize.width <= windowSize.width - marginX || left < marginX) right else left
-                opensLeft = x == left
+                pivot.opensLeft = (x == left)
                 val y = anchorBounds.top
                     .coerceAtMost(windowSize.height - marginY - popupContentSize.height)
                     .coerceAtLeast(marginY)
@@ -143,97 +139,87 @@ fun FranklinActionMenu(
         }
     }
 
-    val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        repeat(6) {
-            withFrameNanos {}
-            if (runCatching { firstFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
-        }
-    }
+    val menuAlpha = remember { Animatable(0f) }
+    val menuScale = remember { Animatable(0.92f) }
 
-    // Ignore the held OK press / release that opened this menu so releasing OK never clicks row 0.
-    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        launch { menuAlpha.animateTo(1f, FranklinMotion.fastEffects()) }
+        launch { menuScale.animateTo(1f, FranklinMotion.fastSpatial()) }
+    }
 
     Popup(
         popupPositionProvider = positionProvider,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
-        AnimatedVisibility(
-            visibleState = shown,
-            enter = fadeIn(FranklinMotion.fastEffects()) + scaleIn(
-                FranklinMotion.fastSpatial(),
-                initialScale = 0.92f,
-                transformOrigin = TransformOrigin(if (opensLeft) 1f else 0f, 0f),
-            ),
-            exit = fadeOut(FranklinMotion.fastEffects()) + scaleOut(targetScale = 0.92f),
+        FranklinInitialFocusEffect(requester = firstFocus)
+        val colors = FranklinTheme.colors
+        val typography = FranklinTheme.typography
+        val hasAnyIcon = remember(nonEmptySections) {
+            nonEmptySections.any { sec -> sec.any { it.icon != null } }
+        }
+        Column(
+            modifier = Modifier
+                .width(width)
+                .graphicsLayer {
+                    val s = menuScale.value
+                    alpha = menuAlpha.value
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = TransformOrigin(if (pivot.opensLeft) 1f else 0f, 0f)
+                }
+                .background(colors.surfaceContainer, ActionMenuPanelShape)
+                .border(BorderStroke(1.dp, colors.outline), ActionMenuPanelShape)
+                .suppressSelectKeyUp()
+                .focusRestorer(firstFocus)
+                .focusGroup(),
         ) {
-            val colors = FranklinTheme.colors
-            val typography = FranklinTheme.typography
-            val hasAnyIcon = remember(nonEmptySections) {
-                nonEmptySections.any { sec -> sec.any { it.icon != null } }
-            }
-            Column(
-                modifier = Modifier
-                    .width(width)
-                    .background(colors.surfaceContainer, ActionMenuPanelShape)
-                    .border(BorderStroke(1.dp, colors.outline), ActionMenuPanelShape)
-                    .onPreviewKeyEvent { e ->
-                        if (!armed) {
-                            val native = e.nativeKeyEvent
-                            if (e.type == KeyEventType.KeyDown && native.repeatCount == 0) armed = true
-                            else return@onPreviewKeyEvent true
-                        }
-                        false
-                    },
-            ) {
-                if (title != null) {
-                    Column(
-                        // 8dp outer + 12dp inner row pad = 20dp optical alignment with row content.
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
+            if (title != null) {
+                Column(
+                    // 8dp outer + 12dp inner row pad = 20dp optical alignment with row content.
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = typography.rowTitle,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
                         Text(
-                            text = title,
-                            style = typography.rowTitle,
-                            color = colors.onSurface,
+                            text = subtitle,
+                            style = typography.caption,
+                            color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (!subtitle.isNullOrBlank()) {
-                            Text(
-                                text = subtitle,
-                                style = typography.caption,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
-                    ActionMenuDivider()
                 }
-                nonEmptySections.forEachIndexed { sectionIdx, section ->
-                    if (sectionIdx > 0) ActionMenuDivider()
-                    Column(
-                        modifier = Modifier.padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        section.forEachIndexed { rowIdx, action ->
-                            FranklinActionMenuRow(
-                                action = action,
-                                reserveIconSlot = hasAnyIcon,
-                                modifier = if (sectionIdx == 0 && rowIdx == 0) {
-                                    Modifier.focusRequester(firstFocus)
-                                } else {
-                                    Modifier
-                                },
-                                onClick = {
-                                    if (!action.keepsMenuOpen) onDismiss()
-                                    action.onClick()
-                                },
-                            )
-                        }
+                ActionMenuDivider()
+            }
+            nonEmptySections.forEachIndexed { sectionIdx, section ->
+                if (sectionIdx > 0) ActionMenuDivider()
+                Column(
+                    modifier = Modifier.padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    section.forEachIndexed { rowIdx, action ->
+                        FranklinActionMenuRow(
+                            action = action,
+                            reserveIconSlot = hasAnyIcon,
+                            modifier = if (sectionIdx == 0 && rowIdx == 0) {
+                                Modifier.focusRequester(firstFocus)
+                            } else {
+                                Modifier
+                            },
+                            onClick = {
+                                if (!action.keepsMenuOpen) onDismiss()
+                                action.onClick()
+                            },
+                        )
                     }
                 }
             }
@@ -267,11 +253,7 @@ fun FranklinActionMenuRow(
     val typography = FranklinTheme.typography
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val container by animateColorAsState(
-        targetValue = if (focused) colors.primary else Color.Transparent,
-        animationSpec = FranklinMotion.fastEffects(),
-        label = "actionMenuRowBg",
-    )
+    val container = if (focused) colors.primary else Color.Transparent
     val restInk = if (action.destructive) colors.error else colors.onSurface
     val contentInk = if (focused) colors.onPrimary else restInk
     val detailInk = if (focused) colors.onPrimary.copy(alpha = 0.68f) else colors.onSurfaceVariant
@@ -299,7 +281,6 @@ fun FranklinActionMenuRow(
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
     ) {
-        // Enforce minHeight on Row itself so tv.material3.Surface's TopStart box never pins content to top.
         Row(
             modifier = Modifier
                 .fillMaxWidth()

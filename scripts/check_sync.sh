@@ -3,7 +3,7 @@
 # rebuilt from GitHub:
 #   1. every project in scripts/patch_projects.txt = its pinned commit + patches/<file>, byte for byte
 #   2. every other project in the snapshot manifest is at its pinned commit, with no changes
-#   3. the Franklin trees (device/jio, device/lineage, vendor/jio, kernel/vendor/jio) are identical
+#   3. the Franklin trees (device/jio/franklin, device/lineage, vendor/jio/franklin, kernel/vendor/jio) are identical
 #   4. the .find-ignore markers and the kernel common_drivers link exist
 # Read-only: it never changes the tree.
 #

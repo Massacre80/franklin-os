@@ -1,0 +1,8 @@
+HSPLcom/jio/franklin/ime/FranklinKeyboardService;->**(**)**
+HSPLcom/jio/franklin/ime/FranklinKeyboardServiceKt;->**(**)**
+HSPLcom/jio/franklin/ime/Dictation;->**(**)**
+HSPLcom/jio/franklin/ime/Dictation$listener$1;->**(**)**
+Lcom/jio/franklin/ime/FranklinKeyboardService;
+Lcom/jio/franklin/ime/KeyboardState;
+Lcom/jio/franklin/ime/Dictation;
+Lcom/jio/franklin/ime/DictationUi;

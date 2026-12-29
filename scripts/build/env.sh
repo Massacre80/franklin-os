@@ -18,7 +18,8 @@ franklin_lunch() {
     export ANDROID_JAVA_HOME=$JAVA_HOME
     cd "$TREE" || return 1
     source build/envsetup.sh >/dev/null
-    lunch aosp_franklin-cp4a-userdebug || return 1
+    # userdebug for development; build_release.sh sets user.
+    lunch aosp_franklin-cp4a-${FRANKLIN_VARIANT:-userdebug} || return 1
     # lunch resets these; set them again.
     export JAVA_HOME=$TREE/prebuilts/jdk/jdk21/linux-x86
     export ANDROID_JAVA_HOME=$JAVA_HOME

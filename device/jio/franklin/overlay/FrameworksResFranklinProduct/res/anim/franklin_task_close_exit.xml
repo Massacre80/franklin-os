@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Task close / task to back, EXIT side: the closing task is ABOVE the one being returned to in
+    a closing-type transition, so it is the only layer that fades. It recedes 1.0 -> 0.96 and
+    fades out; alpha and scale share one 200 ms duration (12 frames at 60 Hz) so there is no
+    invisible tail keeping the transition alive.
+-->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="true"
+    android:interpolator="@android:interpolator/fast_out_linear_in"
+    android:duration="200"
+    android:fillEnabled="true"
+    android:fillBefore="true"
+    android:fillAfter="true">
+
+    <alpha
+        android:fromAlpha="1.0"
+        android:toAlpha="0.0" />
+
+    <scale
+        android:fromXScale="1.0"
+        android:toXScale="0.96"
+        android:fromYScale="1.0"
+        android:toYScale="0.96"
+        android:pivotX="50%"
+        android:pivotY="50%" />
+</set>

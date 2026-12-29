@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Task open / task to front, EXIT side: the outgoing task sits BELOW the entering one and must
+    stay fully opaque and unscaled for the whole transition, so nothing behind it (the Shell's
+    task-transition colour layer) can ever show through. Same shape as AOSP TV's
+    atv_fade_in_bottom (alpha 1 -> 1). Duration matches franklin_task_open_enter.
+-->
+<alpha xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromAlpha="1.0"
+    android:toAlpha="1.0"
+    android:duration="250" />

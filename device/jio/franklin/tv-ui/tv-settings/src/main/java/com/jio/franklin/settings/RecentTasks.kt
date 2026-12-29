@@ -4,10 +4,12 @@ import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Process
+import android.os.UserHandle
 import android.util.Log
 import android.util.LruCache
 import java.io.File
@@ -53,8 +55,9 @@ internal object RecentTasks {
             .onFailure { Log.w(TAG, "IActivityTaskManager unavailable", it) }.getOrNull()
     }
 
-    /** UserHandle.getIdentifier() is a system API; hashCode() returns the same identifier. */
-    private fun userId(): Int = Process.myUserHandle().hashCode()
+    private fun userId(): Int = runCatching {
+        UserHandle::class.java.getMethod("getIdentifier").invoke(Process.myUserHandle()) as Int
+    }.getOrElse { Process.myUserHandle().hashCode() }
 
     /** Apps to show, newest first, one card per app. Home, Recents and our own screens are left out. */
     fun load(context: Context): List<RecentApp> {
@@ -67,17 +70,19 @@ internal object RecentTasks {
         }.onFailure { Log.w(TAG, "getRecentTasks failed", it) }.getOrElse { return emptyList() }
 
         val pm = context.packageManager
-        val home = pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
-            ?.activityInfo?.packageName
+        val home = SystemTelemetry.homePackage(context)
         val seen = HashSet<String>()
         val out = ArrayList<RecentApp>()
         for (task in tasks) {
             val pkg = (task.baseActivity ?: task.baseIntent.component)?.packageName ?: continue
             if (pkg == context.packageName || pkg == home || !seen.add(pkg)) continue
             // Only apps someone can launch from the home screen (not services' helper screens).
-            if (pm.getLeanbackLaunchIntentForPackage(pkg) == null && pm.getLaunchIntentForPackage(pkg) == null) continue
-            val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
-                .getOrDefault(pkg)
+            if (SystemTelemetry.launchIntentFor(pm, pkg) == null) continue
+            val label = runCatching {
+                pm.getApplicationLabel(
+                    pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L)),
+                ).toString()
+            }.getOrDefault(pkg)
             // TaskInfo.lastActiveTime is a hidden public field (elapsed realtime when last active).
             val lastActive = runCatching { task.javaClass.getField("lastActiveTime").getLong(task) }.getOrDefault(0L)
             val lastActiveMs = if (lastActive > 0) {
@@ -98,8 +103,7 @@ internal object RecentTasks {
             true
         }.onFailure { Log.w(TAG, "startActivityFromRecents(${app.taskId}) failed", it) }.getOrDefault(false)
         if (ok) return
-        val pm = context.packageManager
-        (pm.getLeanbackLaunchIntentForPackage(app.packageName) ?: pm.getLaunchIntentForPackage(app.packageName))
+        SystemTelemetry.launchIntentFor(context.packageManager, app.packageName)
             ?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
@@ -153,6 +157,10 @@ internal object RecentTasks {
             // scaled to the tile's own pixel size (Compose image guidance: decode what you render).
             val full = hw.copy(Bitmap.Config.ARGB_8888, false)
             hw.recycle()
+            if (full == null) {
+                Log.w(TAG, "hw.copy returned null for ${app.packageName}")
+                return
+            }
             val (w, h) = previewSize(context)
             val small = Bitmap.createScaledBitmap(full, w, h, true)
             if (small !== full) full.recycle()
@@ -195,35 +203,70 @@ internal fun previewSize(context: Context): Pair<Int, Int> {
 
 /** Card previews: one small JPEG per app in app storage, plus a small in-memory cache. */
 internal object Previews {
+    private val diskLock = Any()
+
     // 12 apps x 768x432 at 2 bytes per pixel (RGB_565 from disk; ARGB right after a capture) fits.
     private val memory = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
 
-    private fun file(context: Context, pkg: String) = File(File(context.filesDir, "recents"), "$pkg.jpg")
+    private fun dir(context: Context) = File(context.filesDir, "recents")
+    private fun file(context: Context, pkg: String) = File(dir(context), "$pkg.jpg")
 
     fun store(context: Context, pkg: String, bitmap: Bitmap) {
         memory.put(pkg, bitmap)
-        runCatching {
-            val f = file(context, pkg)
-            f.parentFile?.mkdirs()
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-            tmp.renameTo(f)
-        }.onFailure { Log.w(TAG, "saving preview of $pkg failed", it) }
+        synchronized(diskLock) {
+            runCatching {
+                val f = file(context, pkg)
+                f.parentFile?.mkdirs()
+                val tmp = File(f.parentFile, f.name + ".tmp")
+                tmp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                if (!tmp.renameTo(f)) {
+                    tmp.copyTo(f, overwrite = true)
+                    tmp.delete()
+                }
+            }.onFailure { Log.w(TAG, "saving preview of $pkg failed", it) }
+        }
     }
 
     fun forget(context: Context, pkg: String) {
         memory.remove(pkg)
-        file(context, pkg).delete()
+        synchronized(diskLock) {
+            file(context, pkg).delete()
+        }
+    }
+
+    fun pruneUninstalled(context: Context, activePackages: Set<String>) {
+        synchronized(diskLock) {
+            val d = dir(context)
+            if (!d.isDirectory) return
+            val pm = context.packageManager
+            d.listFiles()?.forEach { f ->
+                if (!f.name.endsWith(".jpg")) return@forEach
+                val pkg = f.name.removeSuffix(".jpg")
+                if (pkg in activePackages) return@forEach
+                val installed = runCatching {
+                    pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+                    true
+                }.getOrDefault(false)
+                if (!installed) {
+                    memory.remove(pkg)
+                    f.delete()
+                }
+            }
+        }
     }
 
     fun load(context: Context, pkg: String): Bitmap? {
         memory.get(pkg)?.let { return it }
-        val f = file(context, pkg)
-        if (!f.isFile) return null
-        val b = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 })
-            ?: return null
+        val b = synchronized(diskLock) {
+            val f = file(context, pkg)
+            if (!f.isFile) return@synchronized null
+            BitmapFactory.decodeFile(
+                f.path,
+                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 },
+            )
+        } ?: return null
         memory.put(pkg, b)
         return b
     }

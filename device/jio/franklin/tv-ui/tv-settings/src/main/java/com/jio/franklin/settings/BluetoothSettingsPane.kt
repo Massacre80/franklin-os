@@ -2,20 +2,24 @@ package com.jio.franklin.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +33,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
@@ -41,15 +44,18 @@ import com.jio.franklin.ui.bluetooth.PairingPhase
 import com.jio.franklin.ui.components.FranklinButtonGroup
 import com.jio.franklin.ui.components.FranklinConnectedButton
 import com.jio.franklin.ui.components.FranklinDialogOverlay
+import com.jio.franklin.ui.components.FranklinInitialFocusEffect
 import com.jio.franklin.ui.components.FranklinSection
 import com.jio.franklin.ui.components.FranklinSettingRow
 import com.jio.franklin.ui.components.FranklinSpinner
-import com.jio.franklin.ui.components.FranklinTextField
+import com.jio.franklin.ui.components.FranklinTextInputDialog
 import com.jio.franklin.ui.components.FranklinToggleRow
 import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 import kotlinx.coroutines.delay
+
+private val PromptTileShape = RoundedCornerShape(14.dp)
 
 /** How long the "Connected" row state stays visible before the new device's page opens. */
 private const val PAIRING_CONNECTED_HANDOFF_MS = 1100L
@@ -76,6 +82,7 @@ private enum class RemotesSubpage { Main, Detail, Pairing }
 fun RemotesAndBluetoothPane(
     btState: BluetoothUiState,
     onToggleBluetooth: (Boolean) -> Unit,
+    onSetDiscoverable: (Boolean) -> Unit = {},
     onStartPairingScan: () -> Unit,
     onStopPairingScan: () -> Unit,
     onCancelPairing: () -> Unit = onStopPairingScan,
@@ -85,6 +92,7 @@ fun RemotesAndBluetoothPane(
     onDisconnectDevice: (BluetoothAccessory) -> Unit,
     onForgetDevice: (BluetoothAccessory) -> Unit,
     onUseForAudio: (BluetoothAccessory) -> Unit = {},
+    onSetHdAudio: (BluetoothAccessory, Boolean) -> Unit = { _, _ -> },
     onSwitchToTvAudio: () -> Unit = {},
     onRenameDevice: (BluetoothAccessory, String) -> Unit = { _, _ -> },
     onRetryPairing: (String) -> Unit = {},
@@ -107,21 +115,42 @@ fun RemotesAndBluetoothPane(
     val latestAcknowledge by rememberUpdatedState(onAcknowledgeConnected)
 
     val detailDevice = detailAddress?.let { addr -> btState.pairedDevices.firstOrNull { it.address == addr } }
+    // Snapshot so the outgoing DetailPage stays rendered during SettingsPages slide-out.
+    var lastDetailSnapshot by remember { mutableStateOf<BluetoothAccessory?>(null) }
+    SideEffect {
+        if (detailDevice != null) lastDetailSnapshot = detailDevice
+    }
+
+    // Prune stale FocusRequesters when accessories are forgotten/removed.
+    LaunchedEffect(btState.pairedDevices) {
+        val valid = btState.pairedDevices.mapTo(HashSet()) { it.address }
+        pairedRowFocus.keys.retainAll(valid)
+    }
+
+    // AOSP AlwaysDiscoverable: broadcast the TV's real name while Remotes & Accessories is open.
+    DisposableEffect(Unit) {
+        onSetDiscoverable(true)
+        onDispose { onSetDiscoverable(false) }
+    }
 
     fun openPairing() {
+        lastFocusedAddress = null
         subpage = RemotesSubpage.Pairing
         onStartPairingScan()
     }
 
     LaunchedEffect(subpage) {
         onSubpageActiveChange(subpage != RemotesSubpage.Main)
-        if (subpage == RemotesSubpage.Main) {
-            lastFocusedAddress?.let { addr ->
-                delay(32)
-                runCatching { pairedRowFocus[addr]?.requestFocus() }
-            }
-        }
     }
+
+    val returnFocusRequester = if (subpage == RemotesSubpage.Main) {
+        lastFocusedAddress?.let { pairedRowFocus[it] }
+    } else null
+    FranklinInitialFocusEffect(
+        requester = returnFocusRequester ?: FocusRequester.Default,
+        key = subpage to lastFocusedAddress,
+        enabled = returnFocusRequester != null,
+    )
 
     // The device went away under its page (forgotten, unpaired elsewhere, Bluetooth off).
     LaunchedEffect(subpage, detailDevice == null) {
@@ -167,60 +196,76 @@ fun RemotesAndBluetoothPane(
         }
     }
 
-    when (subpage) {
-        RemotesSubpage.Main -> MainPage(
-            btState = btState,
-            pairedRowFocus = pairedRowFocus,
-            // Stock TvSettings confirms turning Bluetooth off: the remote's voice needs it.
-            onToggleBluetooth = { on -> if (on) onToggleBluetooth(true) else confirmBluetoothOff = true },
-            onOpenDevice = { dev ->
-                lastFocusedAddress = dev.address
-                detailAddress = dev.address
-                subpage = RemotesSubpage.Detail
-            },
-            onOpenPairing = ::openPairing,
-            onLaunchDedicatedRemotePair = onLaunchDedicatedRemotePair,
-        )
-        RemotesSubpage.Detail -> {
-            BackHandler(enabled = confirmForget == null && renameTarget == null && confirmDisconnect == null) {
-                subpage = RemotesSubpage.Main
+    val exitPairing: () -> Unit = {
+        when (btState.phase) {
+            PairingPhase.Pairing, PairingPhase.Connecting -> onCancelPairing()
+            PairingPhase.Connected -> {
+                btState.activeDeviceAddress?.let { lastFocusedAddress = it }
+                onAcknowledgeConnected()
             }
-            detailDevice?.let { dev ->
-                DetailPage(
-                    dev = dev,
-                    onBack = { subpage = RemotesSubpage.Main },
-                    onConnect = { onConnectDevice(dev) },
-                    onDisconnect = { confirmDisconnect = dev },
-                    onUseForAudio = { use -> if (use) onUseForAudio(dev) else onSwitchToTvAudio() },
-                    onRename = { renameTarget = dev },
-                    onForget = { confirmForget = dev },
-                )
-            }
+            else -> onStopPairingScan()
         }
-        RemotesSubpage.Pairing -> {
-            val exitPairing: () -> Unit = {
-                when (btState.phase) {
-                    PairingPhase.Pairing, PairingPhase.Connecting -> onCancelPairing()
-                    PairingPhase.Connected -> {
-                        btState.activeDeviceAddress?.let { lastFocusedAddress = it }
-                        onAcknowledgeConnected()
-                    }
-                    else -> onStopPairingScan()
-                }
-                subpage = RemotesSubpage.Main
-            }
-            BackHandler(enabled = btState.confirmationPrompt == null, onBack = exitPairing)
-            PairingPage(
+        subpage = RemotesSubpage.Main
+    }
+
+    val noModalOpen = btState.confirmationPrompt == null &&
+        confirmForget == null &&
+        renameTarget == null &&
+        confirmDisconnect == null &&
+        !confirmBluetoothOff &&
+        !(subpage == RemotesSubpage.Pairing && btState.failedDeviceAddress != null)
+
+    BackHandler(enabled = subpage != RemotesSubpage.Main && noModalOpen) {
+        if (subpage == RemotesSubpage.Pairing) exitPairing() else subpage = RemotesSubpage.Main
+    }
+
+    SettingsPages(
+        page = subpage,
+        depth = ::enumDepth,
+        label = "bluetoothSubpage",
+    ) { shown ->
+        when (shown) {
+            RemotesSubpage.Main -> MainPage(
                 btState = btState,
-                onBack = exitPairing,
-                onScan = { if (btState.phase == PairingPhase.Scanning) onStopPairingScan() else onStartPairingScan() },
-                onPairDevice = onPairDevice,
-                onCancelPairing = {
-                    onCancelPairing()
-                    onStartPairingScan()
+                pairedRowFocus = pairedRowFocus,
+                // Stock TvSettings confirms turning Bluetooth off: the remote's voice needs it.
+                onToggleBluetooth = { on -> if (on) onToggleBluetooth(true) else confirmBluetoothOff = true },
+                onOpenDevice = { dev ->
+                    lastFocusedAddress = dev.address
+                    detailAddress = dev.address
+                    subpage = RemotesSubpage.Detail
                 },
+                onOpenPairing = ::openPairing,
                 onLaunchDedicatedRemotePair = onLaunchDedicatedRemotePair,
             )
+            RemotesSubpage.Detail -> {
+                val dev = detailDevice ?: lastDetailSnapshot
+                if (dev != null) {
+                    DetailPage(
+                        dev = dev,
+                        onBack = { subpage = RemotesSubpage.Main },
+                        onConnect = { onConnectDevice(dev) },
+                        onDisconnect = { confirmDisconnect = dev },
+                        onUseForAudio = { use -> if (use) onUseForAudio(dev) else onSwitchToTvAudio() },
+                        onSetHdAudio = { enabled -> onSetHdAudio(dev, enabled) },
+                        onRename = { renameTarget = dev },
+                        onForget = { confirmForget = dev },
+                    )
+                }
+            }
+            RemotesSubpage.Pairing -> {
+                PairingPage(
+                    btState = btState,
+                    onBack = exitPairing,
+                    onScan = { if (btState.phase == PairingPhase.Scanning) onStopPairingScan() else onStartPairingScan() },
+                    onPairDevice = onPairDevice,
+                    onCancelPairing = {
+                        onCancelPairing()
+                        onStartPairingScan()
+                    },
+                    onLaunchDedicatedRemotePair = onLaunchDedicatedRemotePair,
+                )
+            }
         }
     }
 
@@ -324,6 +369,7 @@ private fun MainPage(
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
+            .focusGroup()
             .focusRestorer(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -337,7 +383,7 @@ private fun MainPage(
 
         if (!btState.isBluetoothAvailable) {
             item(key = "unavailable", contentType = "note") {
-                NoteRow("Bluetooth isn't available on this TV.")
+                SettingsNoteRow("Bluetooth isn't available on this TV.")
             }
             return@LazyColumn
         }
@@ -349,7 +395,7 @@ private fun MainPage(
                     trailing = if (paired.size == 1) "1 DEVICE" else "${paired.size} DEVICES",
                 ) {
                     if (paired.isEmpty()) {
-                        NoteRow("No accessories paired yet. Pair one below.")
+                        SettingsNoteRow("No accessories paired yet. Pair one below.")
                     } else {
                         paired.forEachIndexed { idx, dev ->
                             key(dev.address) {
@@ -375,11 +421,14 @@ private fun MainPage(
                     subtitle = when {
                         btState.isAdapterChanging && btState.isBluetoothEnabled -> "Turning off…"
                         btState.isAdapterChanging -> "Turning on…"
-                        btState.isBluetoothEnabled -> "Visible as ${btState.adapterName}"
+                        btState.isBluetoothEnabled && btState.isDiscoverable ->
+                            "Discoverable as ${btState.adapterName} · Visible to nearby devices"
+                        btState.isBluetoothEnabled -> "On · ${btState.adapterName}"
                         else -> "Off"
                     },
                     leadingIcon = FranklinIcons.Bluetooth,
                     checked = btState.isBluetoothEnabled,
+                    enabled = !btState.isAdapterChanging,
                     position = FranklinShapes.GroupPosition.First,
                     onToggle = { if (!btState.isAdapterChanging) onToggleBluetooth(it) },
                     modifier = if (!showPaired || paired.isEmpty()) Modifier.paneFirstFocusTarget() else Modifier,
@@ -416,10 +465,15 @@ private fun PairedRow(
 ) {
     val colors = FranklinTheme.colors
     val battery = dev.batteryPercent?.takeIf { dev.isConnected }
+    val rowSubtitle = when {
+        dev.connectError != null -> dev.connectError!!
+        dev.droppedMessage != null -> dev.droppedMessage!!
+        else -> "${accessoryKindLabel(dev.category)} · ${pairedStatus(dev)}"
+    }
     FranklinSettingRow(
         title = dev.name,
-        subtitle = "${accessoryKindLabel(dev.category)} · ${pairedStatus(dev)}",
-        leadingContent = { focused -> AccessoryTile(accessoryIcon(dev.category), focused) },
+        subtitle = rowSubtitle,
+        leadingContent = { focused -> SettingsIconTile(accessoryIcon(dev.category), focused) },
         position = position,
         onClick = onClick,
         modifier = modifier,
@@ -430,7 +484,12 @@ private fun PairedRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 when {
-                    dev.isConnecting -> FranklinSpinner(size = 16.dp, color = tint)
+                    dev.isConnecting || dev.isDisconnecting -> FranklinSpinner(size = 16.dp, color = tint)
+                    dev.connectError != null -> Text(
+                        text = "Try again",
+                        style = FranklinTheme.typography.body,
+                        color = if (focused) colors.onPrimary else colors.error,
+                    )
                     dev.isActiveAudio -> Text(
                         text = "Audio output",
                         style = FranklinTheme.typography.body,
@@ -468,22 +527,22 @@ private fun DetailPage(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onUseForAudio: (Boolean) -> Unit,
+    onSetHdAudio: (Boolean) -> Unit,
     onRename: () -> Unit,
     onForget: () -> Unit,
 ) {
     val colors = FranklinTheme.colors
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(dev.address) {
-        delay(32)
-        runCatching { firstFocus.requestFocus() }
-    }
+    FranklinInitialFocusEffect(requester = firstFocus, key = dev.address)
 
     val showAudio = dev.isConnected && dev.isAudioDevice
+    val showHdAudio = showAudio && dev.hdAudioSupported
     // Stock TvSettings never offers Disconnect for a remote: it would lock the user out.
     val showConnection = !(dev.category == AccessoryCategory.Remote && dev.isConnected)
     // Rows in order; the group's corner shapes follow how many there are.
     val rows = buildList {
         if (showAudio) add("audio")
+        if (showHdAudio) add("hd_audio")
         if (showConnection) add("connection")
         add("rename")
         add("forget")
@@ -494,17 +553,25 @@ private fun DetailPage(
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
+            .focusGroup()
             .focusRestorer(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
+            val detailSubtitle = buildList {
+                add(accessoryKindLabel(dev.category))
+                add(pairedStatus(dev))
+                if (dev.isConnected && !dev.audioCodecLabel.isNullOrBlank()) {
+                    add(dev.audioCodecLabel!!.substringBefore(" ·"))
+                }
+            }.joinToString(" · ")
             SettingsSubpageHeader(
                 title = dev.name,
-                subtitle = "${accessoryKindLabel(dev.category)} · ${pairedStatus(dev)}",
+                subtitle = detailSubtitle,
                 onBack = onBack,
             )
         }
-        item(key = "device") {
+        item(key = "device", contentType = "section") {
             FranklinSection(title = "Device") {
                 if (showAudio) {
                     FranklinToggleRow(
@@ -520,25 +587,39 @@ private fun DetailPage(
                         modifier = focusFirst("audio"),
                     )
                 }
+                if (showHdAudio) {
+                    FranklinToggleRow(
+                        title = "HD audio: ${dev.audioCodecLabel?.substringBefore(" ·") ?: "AAC"}",
+                        subtitle = "Higher quality audio when supported by this accessory",
+                        checked = dev.hdAudioEnabled,
+                        position = pos("hd_audio"),
+                        onToggle = onSetHdAudio,
+                        modifier = focusFirst("hd_audio"),
+                    )
+                }
                 if (showConnection) FranklinSettingRow(
                     title = when {
+                        dev.isDisconnecting -> "Disconnecting…"
                         dev.isConnected -> "Disconnect"
                         dev.isConnecting -> "Connecting…"
                         else -> "Connect"
                     },
-                    subtitle = if (!dev.isConnected && !dev.isConnecting) {
-                        "Turn it on and bring it close to the TV"
-                    } else null,
+                    subtitle = when {
+                        dev.connectError != null -> dev.connectError
+                        !dev.isConnected && !dev.isConnecting -> "Turn it on and bring it close to the TV"
+                        else -> null
+                    },
                     showChevron = false,
                     position = pos("connection"),
                     onClick = {
                         when {
+                            dev.isDisconnecting || dev.isConnecting -> Unit
                             dev.isConnected -> onDisconnect()
-                            !dev.isConnecting -> onConnect()
+                            else -> onConnect()
                         }
                     },
                     modifier = focusFirst("connection"),
-                    trailingContent = if (dev.isConnecting) {
+                    trailingContent = if (dev.isConnecting || dev.isDisconnecting) {
                         { focused ->
                             FranklinSpinner(
                                 size = 16.dp,
@@ -562,58 +643,27 @@ private fun DetailPage(
                 )
             }
         }
-        item(key = "details") {
+        item(key = "details", contentType = "summary") {
             FranklinSection(title = "Details") {
-                DetailsRow(dev)
+                SettingsSummaryRow(
+                    cells = listOf(
+                        SettingsSummaryCell("Type", accessoryKindLabel(dev.category)),
+                        if (dev.isAudioDevice && !dev.audioCodecLabel.isNullOrBlank()) {
+                            SettingsSummaryCell("Audio", dev.audioCodecLabel!!)
+                        } else {
+                            SettingsSummaryCell("Connection", if (dev.isBle) "Bluetooth LE" else "Bluetooth")
+                        },
+                        SettingsSummaryCell(
+                            label = "Battery",
+                            value = dev.batteryPercent?.takeIf { dev.isConnected }?.let { "$it%" } ?: "Not reported",
+                            muted = dev.batteryPercent == null || !dev.isConnected,
+                        ),
+                        SettingsSummaryCell("Address", dev.address, weight = 1.3f, mono = true),
+                    ),
+                )
             }
         }
-        item(key = "bottom_spacer") { Spacer(modifier = Modifier.height(12.dp)) }
-    }
-}
-
-/** Read-only facts about the accessory, in one row (not focusable). */
-@Composable
-private fun DetailsRow(dev: BluetoothAccessory) {
-    val colors = FranklinTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(58.dp)
-            .clip(FranklinShapes.groupedRow(FranklinShapes.GroupPosition.Single))
-            .background(colors.surfaceContainerLow)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        DetailCell("Type", accessoryKindLabel(dev.category), Modifier.weight(1f))
-        DetailCell("Connection", if (dev.isBle) "Bluetooth LE" else "Bluetooth", Modifier.weight(1f))
-        DetailCell(
-            label = "Battery",
-            value = dev.batteryPercent?.takeIf { dev.isConnected }?.let { "$it%" } ?: "Not reported",
-            muted = dev.batteryPercent == null || !dev.isConnected,
-            modifier = Modifier.weight(1f),
-        )
-        DetailCell("Address", dev.address, Modifier.weight(1.3f), mono = true)
-    }
-}
-
-@Composable
-private fun DetailCell(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    mono: Boolean = false,
-    muted: Boolean = false,
-) {
-    val colors = FranklinTheme.colors
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(text = label, style = FranklinTheme.typography.caption, color = colors.onSurfaceVariant)
-        Text(
-            text = value,
-            style = if (mono) FranklinTheme.typography.monoValue else FranklinTheme.typography.rowTitle,
-            color = if (muted) colors.onSurfaceMuted else colors.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(12.dp)) }
     }
 }
 
@@ -630,25 +680,22 @@ private fun PairingPage(
     onCancelPairing: () -> Unit,
     onLaunchDedicatedRemotePair: () -> Unit,
 ) {
-    val colors = FranklinTheme.colors
     val phase = btState.phase
     val busy = phase == PairingPhase.Pairing || phase == PairingPhase.Connecting || phase == PairingPhase.Connected
     val scanning = phase == PairingPhase.Scanning || phase == PairingPhase.EnablingBluetooth
     val scanFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        delay(32)
-        runCatching { scanFocus.requestFocus() }
-    }
+    FranklinInitialFocusEffect(requester = scanFocus, key = "bt_pairing")
     val activeName = btState.activeDeviceName ?: "accessory"
     val nearby = btState.nearbyDevices
 
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
+            .focusGroup()
             .focusRestorer(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             SettingsSubpageHeader(
                 title = "Pair Bluetooth accessory",
                 subtitle = when (phase) {
@@ -656,12 +703,12 @@ private fun PairingPage(
                     PairingPhase.Connecting -> "Connecting to $activeName…"
                     PairingPhase.Connected -> "$activeName is connected"
                     PairingPhase.EnablingBluetooth -> "Turning on Bluetooth…"
-                    else -> "Put your remote, headphones, speaker or gamepad into pairing mode"
+                    else -> "Put your accessory in pairing mode · Discoverable as ${btState.adapterName}"
                 },
                 onBack = onBack,
             )
         }
-        item(key = "actions") {
+        item(key = "actions", contentType = "actions") {
             FranklinButtonGroup {
                 FranklinConnectedButton(
                     text = if (scanning) "Scanning…" else "Scan again",
@@ -672,7 +719,9 @@ private fun PairingPage(
                     enabled = !busy,
                     onClick = onScan,
                     height = 38.dp,
-                    modifier = Modifier.focusRequester(scanFocus),
+                    modifier = Modifier
+                        .widthIn(min = 132.dp)
+                        .focusRequester(scanFocus),
                 )
                 FranklinConnectedButton(
                     text = "Jio Remote guided pair",
@@ -684,7 +733,7 @@ private fun PairingPage(
                 )
             }
         }
-        item(key = "nearby") {
+        item(key = "nearby", contentType = "section") {
             FranklinSection(
                 title = "Nearby Devices",
                 trailing = "${nearby.size} FOUND",
@@ -713,16 +762,16 @@ private fun PairingPage(
                     }
                 }
                 if (footer != null) {
-                    NoteRow(
+                    SettingsNoteRow(
                         text = footer,
+                        icon = if (scanning) FranklinIcons.Search else null,
                         position = FranklinShapes.groupPosition(rows - 1, rows),
                         isError = phase == PairingPhase.Error && btState.failedDeviceAddress == null,
-                        showSearch = scanning,
                     )
                 }
             }
         }
-        item(key = "bottom_spacer") { Spacer(modifier = Modifier.height(12.dp)) }
+        item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(12.dp)) }
     }
 }
 
@@ -749,7 +798,7 @@ private fun NearbyRow(
     FranklinSettingRow(
         title = dev.name,
         subtitle = "${accessoryKindLabel(dev.category)} · $status",
-        leadingContent = { focused -> AccessoryTile(accessoryIcon(dev.category), focused) },
+        leadingContent = { focused -> SettingsIconTile(accessoryIcon(dev.category), focused) },
         showChevron = false,
         // While one accessory pairs, the others stay visible but can't start a second pairing.
         enabled = !busy || isActive,
@@ -778,39 +827,17 @@ private fun NearbyRow(
                     modifier = Modifier.size(16.dp),
                     tint = if (focused) colors.onPrimary else colors.success,
                 )
-                else -> SignalBars(rssi = dev.rssi, focused = focused)
+                else -> dev.rssi?.let { rssi ->
+                    val bars = when {
+                        rssi >= -60 -> 3
+                        rssi >= -75 -> 2
+                        else -> 1
+                    }
+                    SettingsSignalBars(barsFilled = bars, focused = focused)
+                }
             }
         },
     )
-}
-
-/** Three bars from the last RSSI: a hint at which of two same-named accessories is nearer. */
-@Composable
-private fun SignalBars(rssi: Int?, focused: Boolean) {
-    if (rssi == null) return
-    val colors = FranklinTheme.colors
-    val level = when {
-        rssi >= -60 -> 3
-        rssi >= -75 -> 2
-        else -> 1
-    }
-    val on = if (focused) colors.onPrimary else colors.onSurfaceVariant
-    val off = on.copy(alpha = 0.3f)
-    Row(
-        modifier = Modifier.height(11.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        listOf(5.dp, 8.dp, 11.dp).forEachIndexed { i, h ->
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(h)
-                    .clip(RoundedCornerShape(1.dp))
-                    .background(if (i < level) on else off),
-            )
-        }
-    }
 }
 
 // endregion
@@ -877,7 +904,7 @@ private fun CodeTile(code: String) {
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(PromptTileShape)
             .background(colors.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
@@ -898,7 +925,7 @@ private fun PinTile(pin: String) {
         modifier = Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(PromptTileShape)
             .background(colors.surfaceContainerHigh)
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -915,34 +942,20 @@ private fun PinTile(pin: String) {
 
 @Composable
 private fun RenameDialog(dev: BluetoothAccessory, onSave: (String) -> Unit, onCancel: () -> Unit) {
-    var name by remember(dev.address) { mutableStateOf(dev.name) }
-    val fieldFocus = remember { FocusRequester() }
-    LaunchedEffect(dev.address) {
-        delay(120)
-        runCatching { fieldFocus.requestFocus() }
+    key(dev.address) {
+        FranklinTextInputDialog(
+            title = "Rename",
+            body = "The name this TV shows for ${dev.name}. The accessory itself keeps its own name.",
+            primaryLabel = "Save",
+            initialValue = dev.name,
+            placeholder = dev.name,
+            inputTransformation = InputTransformation.maxLengthTrim(MAX_ALIAS_LENGTH),
+            resetKey = dev.address,
+            validate = { raw -> if (raw.trim().isEmpty()) "Enter a name" else null },
+            onConfirm = { onSave(it.trim()) },
+            onDismiss = onCancel,
+        )
     }
-    val trimmed = name.trim()
-    FranklinDialogOverlay(
-        title = "Rename",
-        body = "The name this TV shows for ${dev.name}. The accessory itself keeps its own name.",
-        primaryLabel = "Save",
-        onPrimary = { if (trimmed.isNotEmpty()) onSave(trimmed) else onCancel() },
-        secondaryLabel = "Cancel",
-        onSecondary = onCancel,
-        extraContent = {
-            FranklinTextField(
-                value = name,
-                onValueChange = { name = it.take(MAX_ALIAS_LENGTH) },
-                placeholder = dev.name,
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                    onDone = { if (trimmed.isNotEmpty()) onSave(trimmed) else onCancel() },
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(fieldFocus),
-            )
-        },
-    )
 }
 
 private fun forgetBody(dev: BluetoothAccessory, paired: List<BluetoothAccessory>): String {
@@ -957,65 +970,10 @@ private fun forgetBody(dev: BluetoothAccessory, paired: List<BluetoothAccessory>
 
 // endregion
 
-// region Shared pieces
-
-/** Leading 30dp tile: dark tile with a light icon when the row is focused (Settings pattern). */
-@Composable
-private fun AccessoryTile(icon: ImageVector, focused: Boolean) {
-    val colors = FranklinTheme.colors
-    Box(
-        modifier = Modifier
-            .size(30.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (focused) colors.onFocusSurface else colors.surfaceContainerHigh),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = if (focused) colors.focusSurface else colors.onSurface,
-        )
-    }
-}
-
-@Composable
-private fun NoteRow(
-    text: String,
-    position: FranklinShapes.GroupPosition = FranklinShapes.GroupPosition.Single,
-    isError: Boolean = false,
-    showSearch: Boolean = false,
-) {
-    val colors = FranklinTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(FranklinShapes.groupedRow(position))
-            .background(colors.surfaceContainerLow)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (showSearch) {
-            Icon(
-                imageVector = FranklinIcons.Search,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = colors.onSurfaceMuted,
-            )
-        }
-        Text(
-            text = text,
-            style = FranklinTheme.typography.body,
-            color = if (isError) colors.error else colors.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
+// region Shared helpers
 
 private fun pairedStatus(dev: BluetoothAccessory): String = when {
+    dev.isDisconnecting -> "Disconnecting…"
     dev.isActiveAudio -> "Playing TV audio"
     dev.isConnected && dev.isAudioDevice -> "Connected · Sound on TV"
     dev.isConnected -> "Connected"

@@ -7,19 +7,18 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.net.wifi.SupplicantState
-import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import com.jio.franklin.ui.components.setFranklinContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.jio.franklin.ui.bluetooth.FranklinBluetoothController
 import com.jio.franklin.ui.theme.FranklinTvTheme
+import com.jio.franklin.ui.wifi.FranklinWifiController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -51,36 +50,16 @@ class TvSettingsActivity : ComponentActivity() {
     }
 
     private lateinit var bluetoothController: FranklinBluetoothController
+    private lateinit var wifiController: FranklinWifiController
     private val settingsState = MutableStateFlow(TvSettingsUiState())
-    private var wifiReceiverRegistered = false
     private var categoryRefreshJob: Job? = null
+    private var displayRefreshJob: Job? = null
+    private var fullRefreshJob: Job? = null
+    private var volumeReceiverRegistered = false
 
-    private val wifiScanReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent?) {
-            if (intent?.action == WifiManager.SUPPLICANT_STATE_CHANGED_ACTION) {
-                val err = intent.getIntExtra(WifiManager.EXTRA_SUPPLICANT_ERROR, -1)
-                if (err == WifiManager.ERROR_AUTHENTICATING) {
-                    settingsState.update {
-                        it.copy(
-                            isWifiConnecting = false,
-                            wifiConnectError = "Wrong Wi-Fi password — please try again",
-                            wifiConnectStatus = null,
-                        )
-                    }
-                    return
-                }
-                val supState = intent.getParcelableExtra(WifiManager.EXTRA_NEW_STATE, SupplicantState::class.java)
-                val stepText = when (supState) {
-                    SupplicantState.ASSOCIATING, SupplicantState.ASSOCIATED -> "Associating with Wi-Fi..."
-                    SupplicantState.AUTHENTICATING, SupplicantState.FOUR_WAY_HANDSHAKE, SupplicantState.GROUP_HANDSHAKE -> "Authenticating..."
-                    SupplicantState.COMPLETED -> "Obtaining IP address..."
-                    else -> null
-                }
-                if (stepText != null && settingsState.value.isWifiConnecting) {
-                    settingsState.update { it.copy(wifiConnectStatus = stepText, wifiConnectError = null) }
-                }
-            }
-            refreshNetworkOnly()
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshDisplay()
         }
     }
 
@@ -88,13 +67,13 @@ class TvSettingsActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         bluetoothController.start(autoScan = false)
-        SystemTelemetry.triggerWifiScan(this)
+        wifiController.refresh()
         refreshAllTelemetry()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        enableEdgeToEdge()
         observeDisplayChanges(this) { refreshDisplay() }
         AudioOutputRouter.observeChanges(this) { refreshDisplay() }
         lifecycleScope.launch(Dispatchers.IO) { DialCastService.start(applicationContext) }
@@ -104,18 +83,8 @@ class TvSettingsActivity : ComponentActivity() {
             autoPairJioRemote = false,
             hogpOnlyScan = false,
         )
-
-        registerReceiver(
-            wifiScanReceiver,
-            IntentFilter().apply {
-                addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
-                addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
-                addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
-                addAction(WifiManager.SUPPLICANT_STATE_CHANGED_ACTION)
-            },
-            Context.RECEIVER_EXPORTED,
-        )
-        wifiReceiverRegistered = true
+        wifiController = FranklinWifiController(context = this)
+        wifiController.start()
 
         // First frame first: the layout shows at once with placeholder values, and every
         // telemetry read (all binder / storage / package-manager work, on Dispatchers.IO) starts
@@ -126,9 +95,11 @@ class TvSettingsActivity : ComponentActivity() {
             FranklinTvTheme {
                 val ui by settingsState.collectAsStateWithLifecycle()
                 val bt by bluetoothController.state.collectAsStateWithLifecycle()
+                val wifi by wifiController.state.collectAsStateWithLifecycle()
 
                 TvSettingsRoot(
                     uiState = ui,
+                    wifiState = wifi,
                     btState = bt,
                     onPaneRequestHandled = { settingsState.update { it.copy(paneRequest = null) } },
                     onSelectCategory = { cat ->
@@ -137,118 +108,40 @@ class TvSettingsActivity : ComponentActivity() {
                             refreshCategoryAsync(cat)
                         }
                     },
-                    onToggleWifi = { enabled ->
-                        SystemTelemetry.setWifiEnabled(this, enabled)
-                        settingsState.update { it.copy(network = it.network.copy(wifiEnabled = enabled)) }
+                    onSetWifiVisible = { visible -> wifiController.setVisible(visible) },
+                    onToggleWifi = { enabled -> wifiController.setWifiEnabled(enabled) },
+                    onToggleEthernet = { enabled -> wifiController.setEthernetEnabled(enabled) },
+                    onScanWifi = { wifiController.requestManualScan() },
+                    onConnectWifi = { ssid, password, security, hidden ->
+                        wifiController.connect(ssid = ssid, passphrase = password, security = security, hidden = hidden)
                     },
-                    onToggleEthernet = { enabled ->
-                        SystemTelemetry.setEthernetEnabled(this, enabled)
-                        refreshNetworkOnly()
-                    },
-                    onScanWifi = {
-                        SystemTelemetry.triggerWifiScan(this)
-                        refreshNetworkOnly()
-                    },
-                    onConnectWifi = { ssid, password, secured ->
-                        settingsState.update {
-                            it.copy(
-                                isWifiConnecting = true,
-                                wifiConnectError = null,
-                                wifiConnectStatus = "Connecting to $ssid...",
-                            )
-                        }
-                        SystemTelemetry.connectWifi(
-                            context = this,
-                            ssid = ssid,
-                            passphrase = password,
-                            secured = secured,
-                            onActionSuccess = {
-                                runOnUiThread {
-                                    settingsState.update { it.copy(wifiConnectStatus = "Authenticating with $ssid...") }
-                                }
-                            },
-                            onActionFailure = { reason ->
-                                runOnUiThread {
-                                    settingsState.update {
-                                        it.copy(
-                                            isWifiConnecting = false,
-                                            wifiConnectError = "Connection failed ($reason) — try again",
-                                            wifiConnectStatus = null,
-                                        )
-                                    }
-                                }
-                            },
-                        )
-                        refreshNetworkOnly()
-                    },
-                    onConnectSavedWifi = { ssid, networkId ->
-                        settingsState.update {
-                            it.copy(
-                                isWifiConnecting = true,
-                                wifiConnectError = null,
-                                wifiConnectStatus = "Connecting to $ssid...",
-                            )
-                        }
-                        SystemTelemetry.connectSavedWifi(
-                            context = this,
-                            networkId = networkId,
-                            onActionSuccess = {
-                                runOnUiThread {
-                                    settingsState.update { it.copy(wifiConnectStatus = "Connected to $ssid") }
-                                    refreshNetworkOnly()
-                                }
-                            },
-                            onActionFailure = { reason ->
-                                runOnUiThread {
-                                    settingsState.update {
-                                        it.copy(
-                                            isWifiConnecting = false,
-                                            wifiConnectError = "Connection failed ($reason)",
-                                            wifiConnectStatus = null,
-                                        )
-                                    }
-                                }
-                            },
-                        )
-                        refreshNetworkOnly()
-                    },
-                    onDisconnectWifi = {
-                        SystemTelemetry.disconnectWifi(this)
-                        settingsState.update {
-                            it.copy(
-                                isWifiConnecting = false,
-                                wifiConnectError = null,
-                                wifiConnectStatus = "Disconnected from Wi-Fi",
-                            )
-                        }
-                        refreshNetworkOnly()
-                    },
-                    onForgetWifi = { ssid, networkId ->
-                        SystemTelemetry.forgetWifi(this, ssid, networkId)
-                        settingsState.update {
-                            it.copy(
-                                isWifiConnecting = false,
-                                wifiConnectError = null,
-                                wifiConnectStatus = "Forgot $ssid",
-                            )
-                        }
-                        refreshNetworkOnly()
-                    },
+                    onConnectSavedWifi = { ssid, networkId -> wifiController.connectSaved(ssid, networkId) },
+                    onCancelWifiConnect = { wifiController.cancelConnect() },
+                    onClearWifiFailure = { ssid -> wifiController.clearFailure(ssid) },
+                    onDisconnectWifi = { wifiController.disconnectWifi() },
+                    onForgetWifi = { ssid, networkId -> wifiController.forgetWifi(ssid, networkId) },
+                    onOpenCaptivePortal = { wifiController.openCaptivePortal() },
                     onSelectDisplayMode = { modeId ->
-                        DisplayModeGuard.apply(this, modeId) { refreshAllTelemetry() }
-                        refreshAllTelemetry()
+                        DisplayModeGuard.apply(this, modeId) { refreshDisplay() }
                     },
                     onSelectHdrMode = { mode ->
-                        SystemTelemetry.setHdrConversionMode(this, mode)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(display = it.display.copy(hdrConversionMode = mode)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setHdrConversionMode(this@TvSettingsActivity, mode)
+                            refreshDisplay()
+                        }
                     },
                     onSelectMatchFrameRate = { mode ->
-                        SystemTelemetry.setMatchFrameRateMode(this, mode)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(display = it.display.copy(matchFrameRateMode = mode)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setMatchFrameRateMode(this@TvSettingsActivity, mode)
+                        }
                     },
                     onSelectSurroundMode = { mode ->
-                        SystemTelemetry.setSurroundSoundMode(this, mode)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(display = it.display.copy(surroundMode = mode)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setSurroundSoundMode(this@TvSettingsActivity, mode)
+                        }
                     },
                     onSelectAudioOutput = { option ->
                         lifecycleScope.launch(Dispatchers.IO) {
@@ -258,27 +151,36 @@ class TvSettingsActivity : ComponentActivity() {
                                 connectedBtAudio = bluetoothController.connectedAudioDevices(),
                             )
                             delay(240L)
-                            val disp = SystemTelemetry.readDisplay(
-                                this@TvSettingsActivity,
-                                display,
-                                bluetoothController.connectedAudioDevices(),
-                            )
-                            settingsState.update { it.copy(display = disp) }
+                            refreshDisplay()
                         }
                     },
                     onSetMediaVolume = { percent ->
-                        val actual = SystemTelemetry.setMediaVolumePercent(this, percent)
-                        settingsState.update { it.copy(display = it.display.copy(mediaVolumePercent = actual)) }
+                        settingsState.update { it.copy(display = it.display.copy(mediaVolumePercent = percent)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            val actual = SystemTelemetry.setMediaVolumePercent(this@TvSettingsActivity, percent)
+                            settingsState.update { it.copy(display = it.display.copy(mediaVolumePercent = actual)) }
+                        }
                     },
                     onToggleCec = { enabled ->
-                        SystemTelemetry.setHdmiCecEnabled(this, enabled)
                         settingsState.update { it.copy(display = it.display.copy(cecEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setHdmiCecEnabled(this@TvSettingsActivity, enabled)
+                        }
+                    },
+                    onToggleCecVolumeControl = { enabled ->
+                        settingsState.update { it.copy(display = it.display.copy(cecVolumeControlEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setHdmiCecVolumeControlEnabled(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onToggleSystemSounds = { enabled ->
-                        SystemTelemetry.setSystemSoundsEnabled(this, enabled)
                         settingsState.update { it.copy(display = it.display.copy(systemSoundsEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setSystemSoundsEnabled(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onToggleBluetooth = { enabled -> bluetoothController.setBluetoothEnabled(enabled) },
+                    onSetBtDiscoverable = { disc -> bluetoothController.setDiscoverable(disc) },
                     onStartBtScan = { bluetoothController.startScan() },
                     onStopBtScan = { bluetoothController.stopScanning() },
                     onCancelBtPairing = { bluetoothController.cancelPairing(resumeScan = false) },
@@ -290,23 +192,15 @@ class TvSettingsActivity : ComponentActivity() {
                     onConnectBtDevice = { dev -> bluetoothController.connectBondedDevice(dev.address) },
                     onDisconnectBtDevice = { dev -> bluetoothController.disconnectDevice(dev.address) },
                     onForgetBtDevice = { dev -> bluetoothController.forgetDevice(dev.address) },
+                    onSetBtHdAudio = { dev, enabled -> bluetoothController.setHdAudioEnabled(dev.address, enabled) },
                     onUseBtForAudio = { dev ->
                         lifecycleScope.launch(Dispatchers.IO) {
-                            bluetoothController.setActiveAudioDevice(dev.address)
-                            val current = AudioOutputRouter.readState(
-                                this@TvSettingsActivity,
-                                bluetoothController.connectedAudioDevices(),
+                            AudioOutputRouter.switchBluetoothAudio(
+                                context = this@TvSettingsActivity,
+                                btController = bluetoothController,
+                                address = dev.address,
+                                useForTvAudio = true,
                             )
-                            val btOpt = current.options.firstOrNull {
-                                it.isBluetooth && it.address.equals(dev.address, ignoreCase = true)
-                            }
-                            if (btOpt != null) {
-                                AudioOutputRouter.selectOutput(
-                                    this@TvSettingsActivity,
-                                    btOpt,
-                                    bluetoothController.connectedAudioDevices(),
-                                )
-                            }
                             delay(240L)
                             refreshDisplay()
                         }
@@ -329,7 +223,9 @@ class TvSettingsActivity : ComponentActivity() {
                         app.launchIntent?.let { runCatching { startActivity(it) } }
                     },
                     onForceStopApp = { pkg ->
-                        SystemTelemetry.forceStopApp(this, pkg)
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.forceStopApp(this@TvSettingsActivity, pkg)
+                        }
                     },
                     onUninstallApp = { pkg ->
                         val intent = Intent(Intent.ACTION_DELETE).apply {
@@ -342,167 +238,247 @@ class TvSettingsActivity : ComponentActivity() {
                         val cur = settingsState.value.systemPrefs.sleepTimeoutMs
                         val nextIdx = (options.indexOfFirst { it >= cur }.takeIf { it >= 0 } ?: 0) + 1
                         val next = options[nextIdx % options.size]
-                        SystemTelemetry.setSleepTimeout(this, next)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(systemPrefs = it.systemPrefs.copy(sleepTimeoutMs = next)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setSleepTimeout(this@TvSettingsActivity, next)
+                        }
                     },
                     onToggleScreenSaver = { enabled ->
-                        SystemTelemetry.setScreenSaverEnabled(this, enabled)
-                        refreshAllTelemetry()
-                    },
-                    onOpenLanguageSettings = {
-                        // Handled natively inside SystemPane Language subpage
+                        settingsState.update { it.copy(systemPrefs = it.systemPrefs.copy(screenSaverEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setScreenSaverEnabled(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onSelectLocale = { locale ->
-                        SystemTelemetry.setSystemLocale(locale)
-                        refreshAllTelemetry()
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setSystemLocale(locale)
+                            refreshCategoryAsync(SettingsCategory.System, debounce = false)
+                        }
                     },
                     onToggleAutoTime = { enabled ->
-                        SystemTelemetry.setAutoTime(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(systemPrefs = it.systemPrefs.copy(autoTimeEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setAutoTime(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onSelectIme = { imeId ->
-                        SystemTelemetry.setActiveIme(this, imeId)
-                        refreshAllTelemetry()
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setActiveIme(this@TvSettingsActivity, imeId)
+                            refreshCategoryAsync(SettingsCategory.System, debounce = false)
+                        }
                     },
                     onToggleAdb = { enabled ->
-                        runCatching {
-                            Settings.Global.putInt(contentResolver, Settings.Global.ADB_ENABLED, if (enabled) 1 else 0)
+                        settingsState.update {
+                            it.copy(
+                                devOptions = it.devOptions.copy(adbEnabled = enabled),
+                                about = it.about.copy(adbEnabled = enabled),
+                            )
                         }
-                        refreshAllTelemetry()
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                Settings.Global.putInt(contentResolver, Settings.Global.ADB_ENABLED, if (enabled) 1 else 0)
+                            }
+                        }
                     },
                     onToggleDevOptions = { enabled ->
-                        SystemTelemetry.setDeveloperOptionsEnabled(this, enabled)
-                        if (!enabled && settingsState.value.selectedCategory == SettingsCategory.Developer) {
-                            settingsState.update { it.copy(selectedCategory = SettingsCategory.About) }
+                        settingsState.update {
+                            it.copy(
+                                devOptions = it.devOptions.copy(enabled = enabled),
+                                selectedCategory = if (!enabled && it.selectedCategory == SettingsCategory.Developer) {
+                                    SettingsCategory.About
+                                } else {
+                                    it.selectedCategory
+                                },
+                            )
                         }
-                        refreshAllTelemetry()
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setDeveloperOptionsEnabled(this@TvSettingsActivity, enabled)
+                            refreshCategoryAsync(SettingsCategory.Developer, debounce = false)
+                        }
                     },
                     onToggleStayAwake = { enabled ->
-                        SystemTelemetry.setStayAwake(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(devOptions = it.devOptions.copy(stayAwake = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setStayAwake(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onToggleVerifyAppsUsb = { enabled ->
-                        SystemTelemetry.setVerifyAppsOverUsb(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(devOptions = it.devOptions.copy(verifyAppsOverUsb = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setVerifyAppsOverUsb(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onToggleWifiVerbose = { enabled ->
-                        SystemTelemetry.setWifiVerboseLogging(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(devOptions = it.devOptions.copy(wifiVerboseLogging = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setWifiVerboseLogging(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onToggleShowTaps = { enabled ->
-                        SystemTelemetry.setShowTaps(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(devOptions = it.devOptions.copy(showTaps = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setShowTaps(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onTogglePointerLocation = { enabled ->
-                        SystemTelemetry.setPointerLocation(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(devOptions = it.devOptions.copy(pointerLocation = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setPointerLocation(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onToggleForceRtl = { enabled ->
-                        SystemTelemetry.setForceRtl(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(devOptions = it.devOptions.copy(forceRtl = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setForceRtl(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onCycleAnimScale = { key, cur ->
-                        SystemTelemetry.cycleAnimationScale(this, key, cur)
-                        refreshAllTelemetry()
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.cycleAnimationScale(this@TvSettingsActivity, key, cur)
+                            refreshCategoryAsync(SettingsCategory.Developer, debounce = false)
+                        }
                     },
                     onToggleWirelessAdb = { enabled ->
-                        SystemTelemetry.setWirelessAdbEnabled(this, enabled)
-                        refreshAllTelemetry()
-                    },
-                    onToggleUsbMassStorage = { enabled ->
-                        SystemTelemetry.setUsbMassStorageEnabled(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update {
+                            it.copy(
+                                devOptions = it.devOptions.copy(wirelessAdbEnabled = enabled),
+                                usb = it.usb.copy(wirelessAdbEnabled = enabled),
+                            )
+                        }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setWirelessAdbEnabled(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onEjectUsbVolume = { volId ->
-                        SystemTelemetry.ejectExternalVolume(this, volId)
-                        refreshAllTelemetry()
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.ejectExternalVolume(this@TvSettingsActivity, volId)
+                            refreshCategoryAsync(SettingsCategory.Storage, debounce = false)
+                        }
                     },
-                    onFactoryReset = { SystemTelemetry.requestFactoryReset(this) },
+                    onFactoryReset = {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.requestFactoryReset(this@TvSettingsActivity)
+                        }
+                    },
                     onRefreshHardware = { refreshAllTelemetry() },
-                    onReboot = { reason -> SystemTelemetry.requestReboot(this, reason) },
+                    onReboot = { reason ->
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.requestReboot(this@TvSettingsActivity, reason)
+                        }
+                    },
                     onAddAccount = {
-                        runCatching {
-                            val am = android.accounts.AccountManager.get(this)
-                            val type = am.authenticatorTypes.firstOrNull { it.type == "com.google" }?.type
-                                ?: am.authenticatorTypes.firstOrNull()?.type
-                                ?: "com.google"
-                            am.addAccount(
-                                type,
-                                null,
-                                null,
-                                null,
-                                this,
-                                { runOnUiThread { refreshAllTelemetry() } },
-                                null,
-                            )
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                val am = android.accounts.AccountManager.get(this@TvSettingsActivity)
+                                val type = am.authenticatorTypes.firstOrNull { it.type == "com.google" }?.type
+                                    ?: am.authenticatorTypes.firstOrNull()?.type
+                                    ?: "com.google"
+                                am.addAccount(
+                                    type,
+                                    null,
+                                    null,
+                                    null,
+                                    this@TvSettingsActivity,
+                                    { runOnUiThread { refreshCategoryAsync(SettingsCategory.Accounts, debounce = false) } },
+                                    null,
+                                )
+                            }
                         }
                     },
                     onSyncAccount = { name, type ->
-                        SystemTelemetry.syncAccount(name, type)
-                    },
-                    onRemoveAccount = { name, type ->
-                        val ok = SystemTelemetry.removeAccount(this, name, type)
-                        refreshAllTelemetry()
-                        ok
-                    },
-                    onToggleLocation = { enabled ->
-                        SystemTelemetry.setLocationEnabled(this, enabled)
-                        refreshAllTelemetry()
-                    },
-                    onToggleUsageDiagnostics = { enabled ->
-                        SystemTelemetry.setUsageDiagnosticsEnabled(this, enabled)
-                        refreshAllTelemetry()
-                    },
-                    onTogglePlayProtect = { enabled ->
-                        SystemTelemetry.setPlayProtectEnabled(this, enabled)
-                        refreshAllTelemetry()
-                    },
-                    onSetDefaultAppRole = { roleName, pkg ->
-                        SystemTelemetry.setDefaultAppRole(this, roleName, pkg) {
-                            refreshAllTelemetry()
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.syncAccount(name, type)
                         }
                     },
-                    onAppsChanged = { refreshAllTelemetry() },
+                    onRemoveAccount = { name, type, onComplete ->
+                        SystemTelemetry.removeAccount(this, name, type) { ok ->
+                            refreshCategoryAsync(SettingsCategory.Accounts, debounce = false)
+                            runOnUiThread { onComplete(ok) }
+                        }
+                    },
+                    onToggleLocation = { enabled ->
+                        settingsState.update { it.copy(privacySecurity = it.privacySecurity.copy(locationEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setLocationEnabled(this@TvSettingsActivity, enabled)
+                        }
+                    },
+                    onToggleUsageDiagnostics = { enabled ->
+                        settingsState.update { it.copy(privacySecurity = it.privacySecurity.copy(usageDiagnosticsEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setUsageDiagnosticsEnabled(this@TvSettingsActivity, enabled)
+                        }
+                    },
+                    onTogglePlayProtect = { enabled ->
+                        settingsState.update { it.copy(privacySecurity = it.privacySecurity.copy(playProtectVerifyEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setPlayProtectEnabled(this@TvSettingsActivity, enabled)
+                        }
+                    },
+                    onSetDefaultAppRole = { roleName, pkg ->
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setDefaultAppRole(this@TvSettingsActivity, roleName, pkg) {
+                                refreshCategoryAsync(SettingsCategory.PrivacySecurity, debounce = false)
+                            }
+                        }
+                    },
+                    onAppsChanged = { refreshCategoryAsync(SettingsCategory.Apps, debounce = false) },
                     onRefreshCategory = { cat -> refreshCategoryAsync(cat, debounce = false) },
                     onExitToCaller = { finishToCaller() },
                     onSetSecurityPin = { pin ->
-                        SystemTelemetry.setSecurityPin(this, pin)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(privacySecurity = it.privacySecurity.copy(pinEnabled = true)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setSecurityPin(this@TvSettingsActivity, pin)
+                            refreshCategoryAsync(SettingsCategory.PrivacySecurity, debounce = false)
+                        }
                     },
                     onVerifySecurityPin = { pin -> SystemTelemetry.verifySecurityPin(this, pin) },
                     onClearSecurityPin = {
-                        SystemTelemetry.clearSecurityPin(this)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(privacySecurity = it.privacySecurity.copy(pinEnabled = false)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.clearSecurityPin(this@TvSettingsActivity)
+                        }
                     },
                     onToggleCaptions = { enabled ->
-                        SystemTelemetry.setCaptionsEnabled(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(accessibility = it.accessibility.copy(captionsEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setCaptionsEnabled(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onSelectFontScale = { scale ->
-                        SystemTelemetry.setFontScale(this, scale)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(accessibility = it.accessibility.copy(fontScale = scale)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setFontScale(this@TvSettingsActivity, scale)
+                        }
                     },
                     onToggleBoldText = { enabled ->
-                        SystemTelemetry.setBoldTextEnabled(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(accessibility = it.accessibility.copy(boldTextEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setBoldTextEnabled(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onToggleHighContrast = { enabled ->
-                        SystemTelemetry.setHighContrastText(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(accessibility = it.accessibility.copy(highContrastText = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setHighContrastText(this@TvSettingsActivity, enabled)
+                        }
                     },
                     onToggleAudioDescription = { enabled ->
-                        SystemTelemetry.setAudioDescriptionEnabled(this, enabled)
-                        refreshAllTelemetry()
+                        settingsState.update { it.copy(accessibility = it.accessibility.copy(audioDescriptionEnabled = enabled)) }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            SystemTelemetry.setAudioDescriptionEnabled(this@TvSettingsActivity, enabled)
+                        }
                     },
                 )
-                DisplayModeConfirmDialog(this@TvSettingsActivity) { refreshAllTelemetry() }
+                DisplayModeConfirmDialog(this@TvSettingsActivity) { refreshDisplay() }
             }
         }
 
         val required = arrayOf(
             Manifest.permission.BLUETOOTH_SCAN,
             Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_ADVERTISE,
             Manifest.permission.ACCESS_FINE_LOCATION,
+            "android.permission.ACCESS_LOCAL_NETWORK",
         )
         // A message posted now runs after the first traversal (the window's first frame holds a
         // sync barrier until it is drawn), so none of this delays the first frame.
@@ -513,12 +489,45 @@ class TvSettingsActivity : ComponentActivity() {
                 permissionLauncher.launch(required)
             } else {
                 bluetoothController.start(autoScan = false)
-                SystemTelemetry.triggerWifiScan(this)
+                wifiController.refresh()
                 lifecycleScope.launch {
                     delay(STARTUP_FULL_REFRESH_DELAY_MS)
                     refreshAllTelemetry()
                 }
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!volumeReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+                addAction("android.media.STREAM_MUTE_CHANGED_ACTION")
+            }
+            runCatching { registerReceiver(volumeReceiver, filter, RECEIVER_NOT_EXPORTED) }
+            volumeReceiverRegistered = true
+        }
+    }
+
+    override fun onStop() {
+        if (volumeReceiverRegistered) {
+            runCatching { unregisterReceiver(volumeReceiver) }
+            volumeReceiverRegistered = false
+        }
+        if (::bluetoothController.isInitialized) {
+            bluetoothController.setDiscoverable(false)
+        }
+        if (::wifiController.isInitialized) {
+            wifiController.setVisible(false)
+        }
+        super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            appIconCache.evictAll()
         }
     }
 
@@ -557,6 +566,8 @@ class TvSettingsActivity : ComponentActivity() {
         val pkg = packageOf(intent)
         pendingAdminRequest = null
         val (target, request) = when (intent.action) {
+            Settings.ACTION_SETTINGS, "com.jio.franklin.action.SETTINGS" ->
+                settingsState.value.selectedCategory to null
             Settings.ACTION_WIFI_SETTINGS -> SettingsCategory.Network to
                 intent.getStringExtra(EXTRA_JOIN_WIFI_SSID)?.takeIf { it.isNotBlank() }?.let { PaneRequest.JoinWifi(it) }
             Settings.ACTION_BLUETOOTH_SETTINGS -> SettingsCategory.Remotes to
@@ -601,31 +612,35 @@ class TvSettingsActivity : ComponentActivity() {
             Settings.ACTION_INTERNAL_STORAGE_SETTINGS, Settings.ACTION_MEMORY_CARD_SETTINGS -> SettingsCategory.Storage to null
             Settings.ACTION_LOCALE_SETTINGS, Settings.ACTION_DATE_SETTINGS,
             Settings.ACTION_INPUT_METHOD_SETTINGS -> SettingsCategory.System to null
-            Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS ->
-                (if (settingsState.value.devOptions.enabled) SettingsCategory.Developer else SettingsCategory.About) to null
+            Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS -> {
+                val devEnabled = runCatching {
+                    Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+                }.getOrDefault(settingsState.value.devOptions.enabled)
+                (if (devEnabled) SettingsCategory.Developer else SettingsCategory.About) to null
+            }
             Settings.ACTION_DEVICE_INFO_SETTINGS -> SettingsCategory.About to null
+            // Actions with no page of their own here: open the pane that holds the setting.
+            "android.settings.VPN_SETTINGS", "android.settings.WIRELESS_SETTINGS",
+            "android.settings.AIRPLANE_MODE_SETTINGS", "android.settings.DATA_USAGE_SETTINGS",
+            "android.settings.WIFI_IP_SETTINGS", "android.net.wifi.PICK_WIFI_NETWORK" -> SettingsCategory.Network to null
+            "android.settings.CAST_SETTINGS" -> SettingsCategory.Display to null
+            "android.settings.DREAM_SETTINGS", "android.settings.BATTERY_SAVER_SETTINGS" -> SettingsCategory.Power to null
+            "android.settings.LOCATION_SOURCE_SETTINGS" -> SettingsCategory.PrivacySecurity to null
+            "android.settings.NOTIFICATION_SETTINGS", "android.settings.ALL_APPS_NOTIFICATION_SETTINGS",
+            "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS" ->
+                SettingsCategory.Apps to PaneRequest.Apps(AppsRoute.AllApps, external = true)
+            "android.settings.APP_OPEN_BY_DEFAULT_SETTINGS" ->
+                SettingsCategory.Apps to (pkg?.let { PaneRequest.Apps(AppsRoute.AppInfo(it), external = true) }
+                    ?: PaneRequest.Apps(AppsRoute.AllApps, external = true))
+            "android.settings.WEBVIEW_SETTINGS", "android.settings.APP_LOCALE_SETTINGS",
+            "android.settings.HARD_KEYBOARD_SETTINGS" -> SettingsCategory.System to null
+            "android.os.storage.action.MANAGE_STORAGE" -> SettingsCategory.Storage to null
             else -> return
         }
         settingsState.update {
             it.copy(selectedCategory = target, paneRequest = request, deepLinkNonce = it.deepLinkNonce + 1)
         }
         if (refresh) refreshCategoryAsync(target, debounce = false)
-    }
-
-    private fun refreshNetworkOnly() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val net = SystemTelemetry.readNetwork(this@TvSettingsActivity)
-            val connectedNow = net.transportLabel == "Wi-Fi" && net.ipAddress != "—"
-            settingsState.update {
-                val justFinishedConnecting = it.isWifiConnecting && connectedNow
-                it.copy(
-                    network = net,
-                    isWifiConnecting = if (connectedNow) false else it.isWifiConnecting,
-                    wifiConnectError = if (connectedNow) null else it.wifiConnectError,
-                    wifiConnectStatus = if (justFinishedConnecting) "Connected · ${net.ipAddress}" else it.wifiConnectStatus,
-                )
-            }
-        }
     }
 
     /**
@@ -638,8 +653,7 @@ class TvSettingsActivity : ComponentActivity() {
             if (debounce) delay(120L)
             when (cat) {
                 SettingsCategory.Network -> {
-                    val net = SystemTelemetry.readNetwork(this@TvSettingsActivity)
-                    settingsState.update { it.copy(network = net) }
+                    if (::wifiController.isInitialized) wifiController.refresh()
                 }
                 SettingsCategory.Accounts -> {
                     val accounts = SystemTelemetry.readAccounts(this@TvSettingsActivity)
@@ -678,8 +692,8 @@ class TvSettingsActivity : ComponentActivity() {
                 }
                 SettingsCategory.About -> {
                     val about = SystemTelemetry.readAbout(this@TvSettingsActivity)
-                    val net = SystemTelemetry.readNetwork(this@TvSettingsActivity)
-                    settingsState.update { it.copy(about = about, network = net) }
+                    if (::wifiController.isInitialized) wifiController.refresh()
+                    settingsState.update { it.copy(about = about) }
                 }
                 SettingsCategory.Remotes -> Unit
             }
@@ -690,15 +704,17 @@ class TvSettingsActivity : ComponentActivity() {
         if (::bluetoothController.isInitialized) bluetoothController.connectedAudioDevices() else emptyList()
 
     private fun refreshDisplay() {
-        lifecycleScope.launch(Dispatchers.IO) {
+        displayRefreshJob?.cancel()
+        displayRefreshJob = lifecycleScope.launch(Dispatchers.IO) {
             val disp = SystemTelemetry.readDisplay(this@TvSettingsActivity, display, connectedBtAudioSafe())
             settingsState.update { it.copy(display = disp) }
         }
     }
 
     private fun refreshAllTelemetry() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            val net = SystemTelemetry.readNetwork(this@TvSettingsActivity)
+        fullRefreshJob?.cancel()
+        fullRefreshJob = lifecycleScope.launch(Dispatchers.IO) {
+            if (::wifiController.isInitialized) wifiController.refresh()
             val disp = SystemTelemetry.readDisplay(this@TvSettingsActivity, display, connectedBtAudioSafe())
             val stor = SystemTelemetry.readStorage()
             val usb = SystemTelemetry.readUsb(this@TvSettingsActivity)
@@ -711,7 +727,6 @@ class TvSettingsActivity : ComponentActivity() {
             val a11y = SystemTelemetry.readAccessibility(this@TvSettingsActivity)
             settingsState.update {
                 it.copy(
-                    network = net,
                     display = disp,
                     storage = stor,
                     usb = usb,
@@ -729,9 +744,8 @@ class TvSettingsActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (wifiReceiverRegistered) {
-            runCatching { unregisterReceiver(wifiScanReceiver) }
-            wifiReceiverRegistered = false
+        if (::wifiController.isInitialized) {
+            wifiController.destroy()
         }
         if (::bluetoothController.isInitialized) {
             bluetoothController.destroy()

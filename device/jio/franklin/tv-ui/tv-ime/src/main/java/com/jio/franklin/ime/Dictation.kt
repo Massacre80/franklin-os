@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -14,25 +16,37 @@ import java.util.Locale
 data class DictationUi(
     val listening: Boolean,
     val partial: String = "",
-    val level: Float = 0f,
     val message: String? = null,
 )
 
 /**
  * Voice typing for the keyboard: one [SpeechRecognizer] on the system's default recognition
  * service. Partial words go to [onPartial] (shown as composing text in the field), the final
- * text to [onFinal]. Everything runs on the main thread, as SpeechRecognizer requires.
+ * text to [onFinal], and RMS level (0..1) goes to [onLevel] so 30 Hz audio metering never
+ * recomposes the keyboard grid. Everything runs on the main thread, as SpeechRecognizer requires.
  */
 class Dictation(
     private val context: Context,
     private val onUi: (DictationUi?) -> Unit,
+    private val onLevel: (Float) -> Unit,
     private val onPartial: (String) -> Unit,
     private val onFinal: (String) -> Unit,
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var lastPartial = ""
     var active = false
         private set
+
+    private val finishTimeout = Runnable {
+        if (!active) return@Runnable
+        Log.w(TAG, "finish() timed out waiting for final results; committing partial")
+        active = false
+        recognizer?.cancel()
+        onLevel(0f)
+        if (lastPartial.isNotBlank()) onFinal(lastPartial) else onPartial("")
+        onUi(null)
+    }
 
     fun start() {
         if (active) return
@@ -50,6 +64,8 @@ class Dictation(
         }
         lastPartial = ""
         active = true
+        mainHandler.removeCallbacks(finishTimeout)
+        onLevel(0f)
         onUi(DictationUi(listening = true))
         r.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -61,24 +77,35 @@ class Dictation(
         )
     }
 
-    /** OK / mic again: stop listening and type what was heard. */
+    /** OK / mic again: stop listening and type what was heard (with hang protection). */
     fun finish() {
-        if (active) recognizer?.stopListening()
+        if (!active) return
+        mainHandler.removeCallbacks(finishTimeout)
+        mainHandler.postDelayed(finishTimeout, FINISH_TIMEOUT_MS)
+        recognizer?.stopListening()
     }
 
     /** Back / keyboard hidden: drop it, type nothing. */
     fun cancel() {
+        mainHandler.removeCallbacks(finishTimeout)
         if (!active) return
         active = false
         recognizer?.cancel()
+        onLevel(0f)
         onPartial("")
         onUi(null)
     }
 
-    fun destroy() {
-        active = false
+    /** Releases the underlying recognizer binding when the keyboard window is hidden. */
+    fun release() {
+        cancel()
         recognizer?.destroy()
         recognizer = null
+    }
+
+    fun destroy() {
+        release()
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     private val listener = object : RecognitionListener {
@@ -90,7 +117,7 @@ class Dictation(
 
         override fun onRmsChanged(rmsdB: Float) {
             if (!active) return
-            onUi(DictationUi(listening = true, partial = lastPartial, level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)))
+            onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
@@ -105,6 +132,8 @@ class Dictation(
         override fun onResults(results: Bundle?) {
             if (!active) return
             active = false
+            mainHandler.removeCallbacks(finishTimeout)
+            onLevel(0f)
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() } ?: lastPartial
             if (text.isNotBlank()) onFinal(text) else onPartial("")
             onUi(null)
@@ -113,6 +142,8 @@ class Dictation(
         override fun onError(error: Int) {
             if (!active) return
             active = false
+            mainHandler.removeCallbacks(finishTimeout)
+            onLevel(0f)
             Log.w(TAG, "recognizer error $error")
             if (lastPartial.isNotBlank()) {
                 onFinal(lastPartial)
@@ -130,5 +161,8 @@ class Dictation(
         }
     }
 
-    private companion object { const val TAG = "FranklinDictation" }
+    private companion object {
+        const val TAG = "FranklinDictation"
+        const val FINISH_TIMEOUT_MS = 3_500L
+    }
 }

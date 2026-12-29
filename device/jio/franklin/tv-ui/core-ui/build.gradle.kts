@@ -29,6 +29,7 @@ dependencies {
     api(libs.androidx.compose.animation)
     api("androidx.compose.material:material-icons-extended")
     api(libs.androidx.tv.material)
+    api(libs.androidx.activity.compose)
     api(libs.androidx.core.ktx)
     api(libs.androidx.lifecycle.runtime.compose)
     api(libs.kotlinx.coroutines.android)

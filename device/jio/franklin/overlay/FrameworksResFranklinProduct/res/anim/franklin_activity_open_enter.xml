@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Activity open inside a task, translucent activity / translucent task open, and the enter
+    animation of Animation.Translucent windows: plain 150 ms fade-in on the top layer, no scale.
+    An activity that starts another one in the same task (a trampoline such as a launch shim
+    handing over to the real activity) must not replay the task zoom.
+-->
+<alpha xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromAlpha="0.0"
+    android:toAlpha="1.0"
+    android:duration="150"
+    android:interpolator="@android:interpolator/linear_out_slow_in" />

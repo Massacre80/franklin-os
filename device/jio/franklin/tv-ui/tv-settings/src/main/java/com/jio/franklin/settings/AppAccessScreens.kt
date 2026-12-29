@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,10 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.jio.franklin.ui.components.FranklinDialogOverlay
-import com.jio.franklin.ui.components.FranklinM3eSwitch
+import com.jio.franklin.ui.components.FranklinInitialFocusEffect
 import com.jio.franklin.ui.components.FranklinSettingRow
+import com.jio.franklin.ui.components.FranklinToggleRow
 import com.jio.franklin.ui.components.FranklinTone
 import com.jio.franklin.ui.icons.FranklinIcons
+import com.jio.franklin.ui.motion.franklinEnter
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 import kotlinx.coroutines.Dispatchers
@@ -102,16 +106,30 @@ private fun openPermissionController(context: Context, intent: Intent, onToast: 
     if (!ok) onToast("Permission manager is not available", FranklinTone.Error)
 }
 
+private val AppIconBadgeShape = RoundedCornerShape(FranklinShapes.concentric(FranklinShapes.CardRadius, 12.dp))
+
+private val ConfirmSpecialTypes = setOf(
+    SpecialAccessType.DeviceAdmin,
+    SpecialAccessType.NotificationAccess,
+    SpecialAccessType.AllFiles,
+)
+
 @Composable
-internal fun AppIconBadge(packageName: String, size: Dp = 30.dp) {
-    val context = LocalContext.current
-    val bmp by produceState<ImageBitmap?>(initialValue = appIconCache.get(packageName), packageName) {
-        value = withContext(Dispatchers.IO) { loadAppIcon(context, packageName) }
+internal fun AppIconBadge(
+    packageName: String,
+    size: Dp = 30.dp,
+    context: Context = LocalContext.current,
+) {
+    val cached = appIconCache.get(packageName)
+    val bmp by produceState<ImageBitmap?>(initialValue = cached, packageName) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { loadAppIcon(context, packageName) }
+        }
     }
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(FranklinShapes.concentric(FranklinShapes.CardRadius, 12.dp)))
+            .clip(AppIconBadgeShape)
             .background(FranklinTheme.colors.surfaceContainerHigh),
     ) {
         bmp?.let { Image(bitmap = it, contentDescription = null, modifier = Modifier.fillMaxSize()) }
@@ -138,25 +156,30 @@ internal fun AccessRouteScreen(
 ) {
     when (route) {
         AccessRoute.SpecialHub -> SpecialAccessHub(onNavigate, onBack, focusKey, onFocusKey)
-        is AccessRoute.Special -> SpecialAccessList(route.type, route.packageName, onBack, onNavigate)
+        is AccessRoute.Special -> SpecialAccessList(route.type, route.packageName, onBack)
         AccessRoute.PermissionsHub -> PermissionsHub(onNavigate, onBack, focusKey, onFocusKey)
-        is AccessRoute.PermissionGroup -> PermissionGroupApps(route.groupId, onBack, onNavigate, focusKey, onFocusKey)
+        is AccessRoute.PermissionGroup -> PermissionGroupApps(route.groupId, onBack)
         is AccessRoute.AppPermissions -> AppPermissionsPage(route.packageName, onBack)
     }
 }
 
-/** A trailing switch that inverts with focus, like [com.jio.franklin.ui.components.FranklinToggleRow]. */
-private fun switchTrailing(checked: Boolean): @Composable (Boolean) -> Unit = { focused ->
-    FranklinM3eSwitch(checked = checked, inverted = focused)
+private val ExternalLinkTrailing: @Composable (Boolean) -> Unit = { focused ->
+    Icon(
+        imageVector = FranklinIcons.OpenExternal,
+        contentDescription = null,
+        modifier = Modifier.size(15.dp),
+        tint = if (focused) FranklinTheme.colors.onPrimary else FranklinTheme.colors.onSurfaceMuted,
+    )
 }
 
 private fun LazyListScope.sectionLabel(key: String, title: String, trailing: String? = null) {
-    item(key = key) {
+    item(key = key, contentType = "section_label") {
         val colors = FranklinTheme.colors
         androidx.compose.foundation.layout.Row(
             modifier = Modifier
+                .franklinEnter()
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 4.dp, top = 13.dp, bottom = 3.dp),
+                .padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(title, style = FranklinTheme.typography.sectionTitle, color = colors.focusSurface)
@@ -167,13 +190,7 @@ private fun LazyListScope.sectionLabel(key: String, title: String, trailing: Str
 
 @Composable
 private fun LoadingRow(modifier: Modifier = Modifier) {
-    FranklinSettingRow(
-        title = "Loading…",
-        position = FranklinShapes.GroupPosition.Single,
-        showChevron = false,
-        onClick = {},
-        modifier = modifier,
-    )
+    SettingsNoteRow(text = "Loading…", icon = FranklinIcons.Info, modifier = modifier)
 }
 
 // ------------------------------------------------------------------ Special app access hub
@@ -186,17 +203,29 @@ private fun SpecialAccessHub(
     onFocusKey: (String) -> Unit,
 ) {
     val summaries = rememberLoaded(Unit) { AppAccess.loadSpecialAccessSummaries(it) }
+    val types = SpecialAccessType.entries
+    val restoreIdx = remember(focusKey) {
+        focusKey?.let { fk -> types.indexOfFirst { it.name == fk }.takeIf { it >= 0 } }
+    }
+    val listState = rememberLazyListState()
     val firstFocus = remember { FocusRequester() }
     val restoreFocus = remember { FocusRequester() }
-    LaunchedEffect(summaries != null) {
-        runCatching { if (focusKey != null && summaries != null) restoreFocus.requestFocus() else firstFocus.requestFocus() }
+    LaunchedEffect(restoreIdx, summaries != null) {
+        if (restoreIdx != null && summaries != null) {
+            listState.scrollToItem(restoreIdx + 1)
+        }
     }
+    FranklinInitialFocusEffect(
+        requester = if (restoreIdx != null && summaries != null) restoreFocus else firstFocus,
+        key = (summaries != null) to focusKey,
+    )
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        state = listState,
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Box(Modifier.padding(bottom = 13.dp)) {
                 SettingsSubpageHeader(
                     title = "Special app access",
@@ -205,8 +234,7 @@ private fun SpecialAccessHub(
                 )
             }
         }
-        val types = SpecialAccessType.entries
-        itemsIndexed(types, key = { _, t -> t.name }) { idx, type ->
+        itemsIndexed(types, key = { _, t -> t.name }, contentType = { _, _ -> "access_type" }) { idx, type ->
             val s = summaries?.firstOrNull { it.type == type }
             FranklinSettingRow(
                 title = type.title,
@@ -234,7 +262,6 @@ private fun SpecialAccessList(
     type: SpecialAccessType,
     packageFilter: String?,
     onBack: () -> Unit,
-    onNavigate: (AccessRoute) -> Unit,
 ) {
     val context = LocalContext.current
     val toast = LocalSettingsToast.current
@@ -245,9 +272,15 @@ private fun SpecialAccessList(
     val pending = remember(type) { mutableStateMapOf<String, Boolean>() }
     var confirm by remember { mutableStateOf<Pair<AccessAppEntry, Boolean>?>(null) }
     var showAll by remember(packageFilter) { mutableStateOf(packageFilter == null) }
-    val entries = loaded?.let { list -> if (showAll) list else list.filter { it.packageName == packageFilter } }
+    val entries = remember(loaded, showAll, packageFilter) {
+        loaded?.let { list -> if (showAll) list else list.filter { it.packageName == packageFilter } }
+    }
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(entries != null, showAll) { runCatching { firstFocus.requestFocus() } }
+    FranklinInitialFocusEffect(
+        requester = firstFocus,
+        key = (entries?.isNotEmpty() == true) to showAll,
+        enabled = !entries.isNullOrEmpty(),
+    )
 
     fun apply(entry: AccessAppEntry, allowed: Boolean) {
         pending[entry.key] = allowed
@@ -266,7 +299,7 @@ private fun SpecialAccessList(
     fun request(entry: AccessAppEntry, allowed: Boolean) {
         when {
             entry.lockedReason != null -> toast(entry.lockedReason, FranklinTone.Info)
-            allowed && type in setOf(SpecialAccessType.DeviceAdmin, SpecialAccessType.NotificationAccess, SpecialAccessType.AllFiles) ->
+            allowed && type in ConfirmSpecialTypes ->
                 confirm = entry to true
             !allowed && type == SpecialAccessType.DeviceAdmin -> confirm = entry to false
             allowed && type == SpecialAccessType.InstallUnknown ->
@@ -276,57 +309,54 @@ private fun SpecialAccessList(
     }
 
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Box(Modifier.padding(bottom = 13.dp)) {
                 SettingsSubpageHeader(
                     title = type.title,
                     subtitle = when {
                         entries == null -> type.summary
-                        else -> "${type.summary} · ${loaded.count { it.allowed }} of ${loaded.size} ${type.allowedVerb}"
+                        else -> "${type.summary} · ${loaded?.count { it.allowed } ?: 0} of ${loaded?.size ?: 0} ${type.allowedVerb}"
                     },
                     onBack = onBack,
                 )
             }
         }
         when {
-            entries == null -> item(key = "loading") { LoadingRow(Modifier.focusRequester(firstFocus)) }
-            entries.isEmpty() -> item(key = "empty") {
-                FranklinSettingRow(
-                    title = if (packageFilter != null && !showAll) "This app doesn't request ${type.title.lowercase()}" else "No apps use this",
-                    subtitle = when (type) {
-                        SpecialAccessType.DeviceAdmin -> "Apps with a device admin receiver appear here"
-                        SpecialAccessType.NotificationAccess -> "Apps with a notification listener appear here"
-                        SpecialAccessType.PictureInPicture -> "Apps whose players support picture-in-picture appear here"
-                        else -> "Apps that request this access appear here"
-                    },
-                    position = FranklinShapes.GroupPosition.Single,
-                    showChevron = false,
-                    onClick = {},
-                    modifier = Modifier.focusRequester(firstFocus),
-                )
+            entries == null -> item(key = "loading", contentType = "loading") { LoadingRow() }
+            entries.isEmpty() -> item(key = "empty", contentType = "empty") {
+                val emptyText = if (packageFilter != null && !showAll) {
+                    "This app doesn't request ${type.title.lowercase()}."
+                } else {
+                    when (type) {
+                        SpecialAccessType.DeviceAdmin -> "No device admin apps installed."
+                        SpecialAccessType.NotificationAccess -> "No apps request notification access."
+                        SpecialAccessType.PictureInPicture -> "No installed apps support picture-in-picture."
+                        else -> "No installed apps request ${type.title.lowercase()}."
+                    }
+                }
+                SettingsNoteRow(text = emptyText, icon = type.icon)
             }
             else -> {
-                itemsIndexed(entries, key = { _, e -> e.key }) { idx, entry ->
+                itemsIndexed(entries, key = { _, e -> e.key }, contentType = { _, _ -> "access_app" }) { idx, entry ->
                     val checked = pending[entry.key] ?: entry.allowed
-                    FranklinSettingRow(
+                    FranklinToggleRow(
                         title = entry.label,
                         subtitle = entry.lockedReason ?: entry.detail,
-                        leadingContent = { AppIconBadge(entry.packageName) },
+                        checked = checked,
+                        leadingContent = { AppIconBadge(entry.packageName, context = context) },
                         position = FranklinShapes.groupPosition(idx, entries.size),
-                        showChevron = false,
-                        onClick = { request(entry, !checked) },
-                        trailingContent = switchTrailing(checked),
+                        onToggle = { request(entry, it) },
                         modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
                     )
                 }
             }
         }
         if (!showAll && loaded != null) {
-            item(key = "show_all") {
+            item(key = "show_all", contentType = "action") {
                 Box(Modifier.padding(top = 13.dp)) {
                     FranklinSettingRow(
                         title = "Show all apps",
@@ -406,20 +436,28 @@ private fun PermissionsHub(
     val context = LocalContext.current
     val toast = LocalSettingsToast.current
     val groups = rememberLoaded(Unit) { AppAccess.loadPermissionGroupSummaries(it) }
+    val restoreIdx = remember(groups, focusKey) {
+        if (focusKey == null || groups == null) null
+        else groups.indexOfFirst { it.group.id == focusKey }.takeIf { it >= 0 }
+    }
+    val listState = rememberLazyListState()
     val firstFocus = remember { FocusRequester() }
     val restoreFocus = remember { FocusRequester() }
-    LaunchedEffect(groups != null) {
-        runCatching {
-            if (focusKey != null && groups?.any { it.group.id == focusKey } == true) restoreFocus.requestFocus()
-            else firstFocus.requestFocus()
-        }
+    LaunchedEffect(restoreIdx) {
+        if (restoreIdx != null) listState.scrollToItem(restoreIdx + 1)
     }
+    FranklinInitialFocusEffect(
+        requester = if (restoreIdx != null) restoreFocus else firstFocus,
+        key = (groups != null) to focusKey,
+        enabled = !groups.isNullOrEmpty(),
+    )
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        state = listState,
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Box(Modifier.padding(bottom = 13.dp)) {
                 SettingsSubpageHeader(
                     title = "App permissions",
@@ -429,8 +467,8 @@ private fun PermissionsHub(
             }
         }
         when {
-            groups == null -> item(key = "loading") { LoadingRow(Modifier.focusRequester(firstFocus)) }
-            else -> itemsIndexed(groups, key = { _, g -> g.group.id }) { idx, g ->
+            groups == null -> item(key = "loading", contentType = "loading") { LoadingRow() }
+            else -> itemsIndexed(groups, key = { _, g -> g.group.id }, contentType = { _, _ -> "perm_group" }) { idx, g ->
                 FranklinSettingRow(
                     title = g.group.label,
                     leadingIcon = g.group.icon,
@@ -447,21 +485,14 @@ private fun PermissionsHub(
             }
         }
         sectionLabel("more_label", "More")
-        item(key = "platform") {
+        item(key = "platform", contentType = "external") {
             FranklinSettingRow(
                 title = "Permission manager",
                 subtitle = "System permission manager: one-time grants, background location, usage history",
                 leadingIcon = FranklinIcons.Key,
                 position = FranklinShapes.GroupPosition.Single,
                 onClick = { openPermissionController(context, Intent(ACTION_MANAGE_PERMISSIONS), toast) },
-                trailingContent = { focused ->
-                    Icon(
-                        imageVector = FranklinIcons.OpenExternal,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = if (focused) FranklinTheme.colors.onPrimary else FranklinTheme.colors.onSurfaceMuted,
-                    )
-                },
+                trailingContent = ExternalLinkTrailing,
             )
         }
     }
@@ -470,6 +501,7 @@ private fun PermissionsHub(
 private fun grantLabel(g: AppGroupGrant): String = when (g.state) {
     GrantState.Allowed -> if (g.group.background.isNotEmpty()) "Allowed all the time" else "Allowed"
     GrantState.AllowedForeground -> "Allowed while in use"
+    GrantState.AllowedSelected -> "Allowed (selected)"
     GrantState.AskEveryTime -> "Ask every time"
     GrantState.Denied -> "Not allowed"
 }
@@ -478,9 +510,6 @@ private fun grantLabel(g: AppGroupGrant): String = when (g.state) {
 private fun PermissionGroupApps(
     groupId: String,
     onBack: () -> Unit,
-    onNavigate: (AccessRoute) -> Unit,
-    focusKey: String?,
-    onFocusKey: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val toast = LocalSettingsToast.current
@@ -489,8 +518,26 @@ private fun PermissionGroupApps(
     var refresh by remember { mutableIntStateOf(0) }
     val apps = rememberLoaded(groupId, refresh) { AppAccess.loadGroupApps(it, groupId) }
     val pending = remember(groupId) { mutableStateMapOf<String, Boolean>() }
+    // Pin initial sort order while on this page so toggling an app never teleports the focused row.
+    val pinnedOrder = remember(groupId) { HashMap<String, Int>() }
+    val orderedApps = remember(apps) {
+        val list = apps ?: return@remember null
+        if (pinnedOrder.isEmpty()) {
+            list.sortedWith(
+                compareByDescending<AppGroupGrant> { it.granted }
+                    .thenBy { it.isSystem }
+                    .thenBy { it.label.lowercase() },
+            ).forEachIndexed { idx, item -> pinnedOrder[item.packageName] = idx }
+        }
+        list.sortedBy { pinnedOrder[it.packageName] ?: Int.MAX_VALUE }
+    }
+    val allowedCount = orderedApps?.count { pending[it.packageName] ?: it.granted } ?: 0
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(apps != null) { runCatching { firstFocus.requestFocus() } }
+    FranklinInitialFocusEffect(
+        requester = firstFocus,
+        key = orderedApps?.isNotEmpty() == true,
+        enabled = !orderedApps.isNullOrEmpty(),
+    )
 
     fun toggle(g: AppGroupGrant) {
         if (g.lockedReason != null) {
@@ -511,56 +558,45 @@ private fun PermissionGroupApps(
         }
     }
 
-    val allowed = apps?.filter { pending[it.packageName] ?: it.granted }.orEmpty()
-    val denied = apps?.filter { !(pending[it.packageName] ?: it.granted) }.orEmpty()
-
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             SettingsSubpageHeader(
                 title = group?.label ?: "Permission",
-                subtitle = apps?.let { "${allowed.size} of ${it.size} apps allowed · press OK to allow or deny" } ?: "Loading…",
+                subtitle = orderedApps?.let { "$allowedCount of ${it.size} apps allowed · press OK to allow or deny" } ?: "Loading…",
                 onBack = onBack,
             )
         }
-        if (apps == null) {
-            item(key = "loading") { Box(Modifier.padding(top = 13.dp)) { LoadingRow(Modifier.focusRequester(firstFocus)) } }
-        } else {
-            listOf("Allowed" to allowed, "Not allowed" to denied).forEachIndexed { sectionIdx, (title, list) ->
-                if (list.isEmpty()) return@forEachIndexed
-                sectionLabel("label_$title", title, "${list.size} APPS")
-                itemsIndexed(list, key = { _, g -> "${g.packageName}" }) { idx, g ->
-                    val checked = pending[g.packageName] ?: g.granted
-                    val isFirst = (sectionIdx == 0 || allowed.isEmpty()) && idx == 0
-                    FranklinSettingRow(
-                        title = g.label,
-                        subtitle = g.lockedReason ?: (grantLabel(g) + if (g.isSystem) " · System app" else ""),
-                        leadingContent = { AppIconBadge(g.packageName) },
-                        position = FranklinShapes.groupPosition(idx, list.size),
-                        showChevron = false,
-                        onClick = { toggle(g) },
-                        trailingContent = switchTrailing(checked),
-                        modifier = if (isFirst) Modifier.focusRequester(firstFocus) else Modifier,
-                    )
+        when {
+            orderedApps == null -> item(key = "loading", contentType = "loading") {
+                Box(Modifier.padding(top = 13.dp)) { LoadingRow() }
+            }
+            orderedApps.isEmpty() -> item(key = "empty", contentType = "empty") {
+                Box(Modifier.padding(top = 13.dp)) {
+                    SettingsNoteRow(text = "No apps request this permission.", icon = group?.icon)
                 }
             }
-            if (apps.isEmpty()) {
-                item(key = "empty") {
-                    FranklinSettingRow(
-                        title = "No apps request this permission",
-                        position = FranklinShapes.GroupPosition.Single,
-                        showChevron = false,
-                        onClick = {},
-                        modifier = Modifier.focusRequester(firstFocus),
+            else -> {
+                sectionLabel("label_apps", "Apps", "${orderedApps.size} APPS")
+                itemsIndexed(orderedApps, key = { _, g -> g.packageName }, contentType = { _, _ -> "perm_app" }) { idx, g ->
+                    val checked = pending[g.packageName] ?: g.granted
+                    FranklinToggleRow(
+                        title = g.label,
+                        subtitle = g.lockedReason ?: (grantLabel(g) + if (g.isSystem) " · System app" else ""),
+                        checked = checked,
+                        leadingContent = { AppIconBadge(g.packageName, context = context) },
+                        position = FranklinShapes.groupPosition(idx, orderedApps.size),
+                        onToggle = { toggle(g) },
+                        modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
                     )
                 }
             }
         }
         sectionLabel("more_label", "More")
-        item(key = "platform") {
+        item(key = "platform", contentType = "external") {
             FranklinSettingRow(
                 title = "Open in permission manager",
                 subtitle = "Background access, one-time grants and per-app usage history",
@@ -571,14 +607,7 @@ private fun PermissionGroupApps(
                         .putExtra(EXTRA_PERMISSION_GROUP_NAME, platformGroupNames[groupId] ?: groupId)
                     openPermissionController(context, intent, toast)
                 },
-                trailingContent = { focused ->
-                    Icon(
-                        imageVector = FranklinIcons.OpenExternal,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = if (focused) FranklinTheme.colors.onPrimary else FranklinTheme.colors.onSurfaceMuted,
-                    )
-                },
+                trailingContent = ExternalLinkTrailing,
             )
         }
     }
@@ -596,7 +625,11 @@ internal fun AppPermissionsPage(packageName: String, onBack: () -> Unit) {
     val groups = rememberLoaded(packageName, refresh) { AppAccess.loadAppGroups(it, packageName) }
     val pending = remember(packageName) { mutableStateMapOf<String, Boolean>() }
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(groups != null) { runCatching { firstFocus.requestFocus() } }
+    FranklinInitialFocusEffect(
+        requester = firstFocus,
+        key = groups?.isNotEmpty() == true,
+        enabled = !groups.isNullOrEmpty(),
+    )
 
     fun toggle(g: AppGroupGrant) {
         if (g.lockedReason != null) {
@@ -618,11 +651,11 @@ internal fun AppPermissionsPage(packageName: String, onBack: () -> Unit) {
     }
 
     LazyColumn(
-        modifier = Modifier.focusRestorer(),
+        modifier = Modifier.focusGroup().focusRestorer(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Box(Modifier.padding(bottom = 13.dp)) {
                 SettingsSubpageHeader(
                     title = "Permissions",
@@ -632,33 +665,25 @@ internal fun AppPermissionsPage(packageName: String, onBack: () -> Unit) {
             }
         }
         when {
-            groups == null -> item(key = "loading") { LoadingRow(Modifier.focusRequester(firstFocus)) }
-            groups.isEmpty() -> item(key = "empty") {
-                FranklinSettingRow(
-                    title = "No permissions requested",
-                    subtitle = "$label doesn't ask for any runtime permission",
-                    position = FranklinShapes.GroupPosition.Single,
-                    showChevron = false,
-                    onClick = {},
-                    modifier = Modifier.focusRequester(firstFocus),
-                )
+            groups == null -> item(key = "loading", contentType = "loading") { LoadingRow() }
+            groups.isEmpty() -> item(key = "empty", contentType = "empty") {
+                SettingsNoteRow(text = "$label doesn't ask for any runtime permission.", icon = FranklinIcons.Info)
             }
-            else -> itemsIndexed(groups, key = { _, g -> g.group.id }) { idx, g ->
+            else -> itemsIndexed(groups, key = { _, g -> g.group.id }, contentType = { _, _ -> "app_perm" }) { idx, g ->
                 val checked = pending[g.group.id] ?: g.granted
-                FranklinSettingRow(
+                FranklinToggleRow(
                     title = g.group.label,
                     subtitle = g.lockedReason ?: grantLabel(g),
+                    checked = checked,
                     leadingIcon = g.group.icon,
                     position = FranklinShapes.groupPosition(idx, groups.size),
-                    showChevron = false,
-                    onClick = { toggle(g) },
-                    trailingContent = switchTrailing(checked),
+                    onToggle = { toggle(g) },
                     modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
                 )
             }
         }
         sectionLabel("more_label", "More")
-        item(key = "platform") {
+        item(key = "platform", contentType = "external") {
             FranklinSettingRow(
                 title = "Open in permission manager",
                 subtitle = "All the time / while in use, one-time grants and more",
@@ -667,14 +692,7 @@ internal fun AppPermissionsPage(packageName: String, onBack: () -> Unit) {
                 onClick = {
                     openPermissionController(context, Intent(ACTION_MANAGE_APP_PERMISSIONS).putExtra(EXTRA_PACKAGE_NAME, packageName), toast)
                 },
-                trailingContent = { focused ->
-                    Icon(
-                        imageVector = FranklinIcons.OpenExternal,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = if (focused) FranklinTheme.colors.onPrimary else FranklinTheme.colors.onSurfaceMuted,
-                    )
-                },
+                trailingContent = ExternalLinkTrailing,
             )
         }
     }

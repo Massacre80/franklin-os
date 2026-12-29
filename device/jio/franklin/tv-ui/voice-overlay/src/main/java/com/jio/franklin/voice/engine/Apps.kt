@@ -1,17 +1,51 @@
 package com.jio.franklin.voice.engine
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import java.text.Normalizer
 import java.util.Locale
 
 data class AppEntry(val label: String, val packageName: String, val launch: Intent)
 
-/** Launchable TV apps, matched by spoken name. */
+/** Launchable TV apps, matched by spoken name. Refreshes on package changes instead of per-invocation IPC. */
 class AppIndex(private val context: Context) {
 
+    private val appContext = context.applicationContext
     @Volatile private var cache: List<AppEntry>? = null
+    @Volatile private var registered = false
+
+    private val pkgReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            cache = null
+        }
+    }
+
+    init {
+        registerReceiver()
+    }
+
+    private fun registerReceiver() {
+        if (registered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        runCatching {
+            appContext.registerReceiver(pkgReceiver, filter, Context.RECEIVER_EXPORTED)
+            registered = true
+        }
+    }
+
+    fun destroy() {
+        if (!registered) return
+        registered = false
+        runCatching { appContext.unregisterReceiver(pkgReceiver) }
+    }
 
     fun all(): List<AppEntry> = cache ?: load().also { cache = it }
 
